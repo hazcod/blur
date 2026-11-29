@@ -3,11 +3,75 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
+
+type constrainedDocumentCounter struct{ pairTokens int }
+
+func (c constrainedDocumentCounter) CountInputTokens(_ context.Context, _, user string) (int, error) {
+	var p documentPayload
+	if err := json.Unmarshal([]byte(user), &p); err != nil {
+		return 0, err
+	}
+	if len(p.Evidence) > 1 {
+		return c.pairTokens, nil
+	}
+	return 100, nil
+}
+
+type boundedDocumentGenerator struct{ calls int }
+
+var errDocumentRepeated = errors.New("document reduction did not converge")
+
+func (g *boundedDocumentGenerator) Generate(_ context.Context, p PackedContext, _ int) (ModelAnswer, error) {
+	g.calls++
+	if g.calls > 20 {
+		return ModelAnswer{}, errDocumentRepeated
+	}
+	return ModelAnswer{Text: "A supported detail.", SourceIDs: append([]string(nil), p.SourceIDs...)}, nil
+}
+
+func TestDocumentReductionMakesProgressOrStopsAtBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		pairTokens int
+		wantBudget bool
+	}{
+		{"reduced output reserve permits merge", 600, false},
+		{"even compact merge exceeds budget", 1000, true},
+	} {
+		for _, count := range []int{2, wholeDocumentFanout} {
+			t.Run(tc.name+"/"+strconv.Itoa(count), func(t *testing.T) {
+				g := &boundedDocumentGenerator{}
+				r := &documentReducer{ctx: context.Background(), plan: Plan{Question: "Summarize"}, service: &Service{generator: g, counter: constrainedDocumentCounter{tc.pairTokens}, contextLimit: PromptTemplateReserve + wholeDocumentMapOut + 300}}
+				for i := 0; i < count; i++ {
+					id := strings.Repeat(strconv.FormatInt(int64(i+1), 16), 64)
+					err := r.pushAt(0, documentNode{input: documentInput{id: id, text: "A supported detail.", origins: []string{id}}})
+					if err != nil {
+						if tc.wantBudget && errors.Is(err, ErrTokenBudget) {
+							return
+						}
+						t.Fatalf("push: %v", err)
+					}
+				}
+				root, err := r.finish()
+				if tc.wantBudget {
+					if !errors.Is(err, ErrTokenBudget) {
+						t.Fatalf("error = %v; want token budget", err)
+					}
+					return
+				}
+				if err != nil || len(root.input.origins) != count {
+					t.Fatalf("root origins = %v, error = %v", root.input.origins, err)
+				}
+			})
+		}
+	}
+}
 
 type documentTestCounter struct{}
 

@@ -57,6 +57,39 @@ func TestAppleNativeSyntheticLongEvidenceUsesAvailableContext(t *testing.T) {
 	}
 }
 
+// The artificial counter forces the constrained reduction path while the
+// generator and all three model responses come from the real local helper.
+func TestAppleNativeSyntheticCompactDocumentReduction(t *testing.T) {
+	if os.Getenv("BLUR_TEST_APPLE_HELPER") == "" {
+		t.Skip("requires the canonical helper beside the test binary")
+	}
+	generator, err := NewAppleGenerator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	diagnostic := &appleVoiceNativeDiagnostic{LocalCompletion: generator.client}
+	generator.client = diagnostic
+	r := &documentReducer{ctx: t.Context(), plan: Plan{Question: "Who owns the rollout and when is the deadline?"}, service: &Service{generator: generator, counter: constrainedDocumentCounter{pairTokens: 600}, contextLimit: PromptTemplateReserve + wholeDocumentMapOut + 300}}
+	for i, detail := range []string{"Mira owns the rollout.", "The deadline is Friday."} {
+		id := strings.Repeat(strconv.Itoa(i+1), 64)
+		if err := r.pushAt(0, documentNode{input: documentInput{id: id, text: detail, origins: []string{id}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := r.finish()
+	if err != nil {
+		for i, response := range diagnostic.responses {
+			t.Logf("synthetic native response %d: %s", i+1, response.Text)
+		}
+		t.Fatalf("compact native reduction: %v", err)
+	}
+	text := strings.ToLower(root.input.text)
+	if len(root.input.origins) != 2 || !strings.Contains(text, "mira") || !strings.Contains(text, "friday") {
+		t.Fatalf("compact native reduction lost synthetic facts or source lineage: %q, origins=%d", root.input.text, len(root.input.origins))
+	}
+	t.Logf("compact native reduction retained both synthetic facts and %d sources in %d model calls", len(root.input.origins), r.requests)
+}
+
 func TestAppleNativeSyntheticLongGeneralQuestionUsesTokenBudget(t *testing.T) {
 	if os.Getenv("BLUR_TEST_APPLE_HELPER") == "" {
 		t.Skip("requires the canonical helper beside the test binary")
