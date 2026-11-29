@@ -88,12 +88,38 @@ func (s *Store) TryChronicleAcquisition(at time.Time) (chronicle.AcquisitionRece
 	return s.tryChronicleAcquisitionAt(at, time.Now().UTC())
 }
 
+// TryChronicleAcquisitionNow snapshots available receipts before sampling the
+// acquisition time. The caller must invoke it before reading content.
+func (s *Store) TryChronicleAcquisitionNow() (time.Time, chronicle.AcquisitionReceipt, bool) {
+	return s.tryChronicleAcquisitionNow(func() time.Time { return time.Now().UTC() })
+}
+
+func (s *Store) tryChronicleAcquisitionNow(clock func() time.Time) (time.Time, chronicle.AcquisitionReceipt, bool) {
+	if s == nil || s.state == nil || s.state.chronicleOriginClosed.Load() {
+		return clock().UTC(), chronicle.AcquisitionReceipt{}, false
+	}
+	// Maintenance publishes current before next. Loading in reverse order
+	// retains the boundary receipt when those publications straddle this read.
+	next := s.state.chronicleOriginNext.Load()
+	current := s.state.chronicleOriginCache.Load()
+	at := clock().UTC().Round(0)
+	receipt, ok := s.selectChronicleAcquisition(at, at, current, next)
+	return at, receipt, ok
+}
+
 func (s *Store) tryChronicleAcquisitionAt(at, now time.Time) (chronicle.AcquisitionReceipt, bool) {
-	if s == nil || s.state == nil || s.state.chronicleOriginClosed.Load() || !validCaptureTime(at) || at.After(now) || observationTimelineHourID(at) != observationTimelineHourID(now) {
+	if s == nil || s.state == nil {
+		return chronicle.AcquisitionReceipt{}, false
+	}
+	return s.selectChronicleAcquisition(at, now, s.state.chronicleOriginCache.Load(), s.state.chronicleOriginNext.Load())
+}
+
+func (s *Store) selectChronicleAcquisition(at, now time.Time, current, next *chronicleAcquisitionCacheEntry) (chronicle.AcquisitionReceipt, bool) {
+	if s.state.chronicleOriginClosed.Load() || !validCaptureTime(at) || at.After(now) || observationTimelineHourID(at) != observationTimelineHourID(now) {
 		return chronicle.AcquisitionReceipt{}, false
 	}
 	var selected *chronicleAcquisitionCacheEntry
-	for _, value := range []*chronicleAcquisitionCacheEntry{s.state.chronicleOriginCache.Load(), s.state.chronicleOriginNext.Load()} {
+	for _, value := range []*chronicleAcquisitionCacheEntry{current, next} {
 		if value == nil || at.Before(value.receipt.NotBefore) || observationTimelineHourID(at) != value.receipt.Generation.HourID {
 			continue
 		}

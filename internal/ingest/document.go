@@ -82,7 +82,9 @@ func (s *Service) captureDocumentCurrent(ctx context.Context) (bool, HealthState
 		var origin chronicle.AcquisitionReceipt
 		if _, canPublish := s.sink.(chronicleDocumentSink); canPublish {
 			if originSink, ok := s.sink.(chronicleOriginSink); ok {
-				if candidate, available := originSink.TryChronicleAcquisition(at); available {
+				acquiredAt, candidate, available := acquireChronicleOrigin(originSink)
+				at = acquiredAt
+				if available {
 					origin = candidate
 				}
 			}

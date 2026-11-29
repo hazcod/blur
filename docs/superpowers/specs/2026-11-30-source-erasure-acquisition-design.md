@@ -1,0 +1,53 @@
+# Source erasure and in-flight acquisition
+
+An encrypted temporary-store regression (`/tmp/blur-source-erasure-race-overlay.json`)
+starts native bounded acquisition, deletes the existing observation during the
+capture read through the ordinary deletion service, then completes the read.
+The deleted observation is saved again. The same failure was reproduced with
+the direct observation deletion API. This is separate from recap authority:
+rejecting the chronicle receipt alone still saves the source.
+
+A candidate repair is a process- and store-instance-bound capture generation,
+acquired without blocking before any native content read and checked under the
+same publication lock and transaction as every native source or sighting write.
+On a mismatch, discard the whole acquired result, including feed and activity
+notifications; an expected deletion race must not report a permanent storage
+failure. A newly acquired post-deletion visit remains permitted. One global
+counter conservatively discards unrelated in-flight captures too, which avoids
+needing the source identity before reading; measure and report that tradeoff.
+
+Advance the generation after successful deletion commit, while still holding
+the same publication lock. Bumping it before commit permits a capture to sample
+the new value while deletion is still pending. An active staged-erasure gate
+must prevent acquisition throughout the whole gated interval, with a race-safe
+check at both edges. Counters must not silently wrap or transfer between store
+instances. Do not rely on wall-clock timestamps to establish ordering.
+
+Audit all deletion intents, not only the reproduced call: atomic direct and
+batch deletion and the conditional atomic path reach `deleteObservationRecord`;
+new staged source journals, capture-family/retention journals, tombstones and
+bulk deletion need their own transaction-visible fencing before enumeration.
+A bulk operation can miss a source absent from an earlier page if it fences only
+the individual IDs it happens to enumerate. Preserve existing conditional
+cutoff semantics for newer captures and avoid treating a failed, uncommitted
+deletion as proof of success. An instance-local fence must be invalid after
+reopening and cannot replace durable replication or deletion authority.
+
+Multipart requires the same pre-open fence throughout begin, append and publish.
+Stopping publication is insufficient to prove deletion erased all content:
+private stage parts may already contain the deleted text. Coordinate capture
+cancellation and bounded stage cleanup with individual deletion if the erasure
+contract requires those in-flight copies gone when deletion returns. Otherwise
+explicitly report deferred cleanup; never claim full source erasure from a
+publication fence alone. Startup currently resumes source erasure and drains
+pending capture stages before opening the store, but all alternate publication
+and recovery routes must be checked before relying on that lifecycle.
+
+Regression coverage must include barriers before read, after deletion commit,
+during staged intent, before gate release, and at source/publication commit;
+normal deletion, bulk and conditional paths; rollback and cancellation; a new
+post-deletion visit; unrelated captures; multipart partial stages and cleanup;
+restart and store replacement; and no callbacks or background indexing for
+rejected acquisitions. Add encrypted-store and native-sink integration tests,
+then run focused race checks and a fresh full suite. This is a design candidate,
+not a claim that the race or in-flight stage erasure has been fixed.

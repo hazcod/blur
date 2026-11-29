@@ -186,6 +186,20 @@ func (s *nativeCaptureCommitSink) TryChronicleAcquisition(at time.Time) (chronic
 	}
 	return chronicle.AcquisitionReceipt{}, false
 }
+func (*nativeCaptureCommitSink) UseChronicleSnapshotClock() {}
+
+func (s *nativeCaptureCommitSink) TryChronicleAcquisitionNow() (time.Time, chronicle.AcquisitionReceipt, bool) {
+	if s != nil {
+		// Use the direct store only: a wrapper embedding it may restrict the
+		// timestamped method while accidentally promoting the clocked method.
+		if store, ok := s.store.(*durable.Store); ok {
+			return store.TryChronicleAcquisitionNow()
+		}
+	}
+	at := time.Now().UTC()
+	receipt, ok := s.TryChronicleAcquisition(at)
+	return at, receipt, ok
+}
 func (s *nativeCaptureCommitSink) PutObservationAtWithChronicleOrigin(ctx context.Context, o capture.SanitizedObservation, at time.Time, receipt chronicle.AcquisitionReceipt) (eligible bool, err error) {
 	err = s.admit(ctx, o.AppID(), o.Domain(), func(ctx context.Context) error {
 		if store, ok := s.store.(nativeChronicleOriginStore); ok {

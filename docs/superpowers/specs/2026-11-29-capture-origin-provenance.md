@@ -75,8 +75,14 @@ observation writes. Model-independent maintenance also prepares the next UTC
 hour and refreshes both slots periodically. A cached receipt is not returned
 for a future caller timestamp or a different current hour; acquisition still
 relies on a trusted in-process caller to request it before reading content.
-Sleep, clock changes, contention, stale epochs, and a timestamp sampled before
-a concurrent cache replacement can still leave a visit unverified. For known
+The macOS adapter for bounded and multipart capture snapshots the cache before sampling the
+acquisition time, retaining a prepared receipt across a concurrent replacement.
+Adapters using the older timestamped lookup can still race replacement. The native adapter explicitly opts into the clocked method; embedding the
+store alone cannot opt a restricting wrapper into it. A wrapper embedding an
+already opted-in sink inherits both the marker and clocked method and must
+override the latter when restricting acquisition. Sleep,
+clock changes, contention, stale epochs, and bounded reads spanning hours can
+still leave a visit unverified. For known
 explicit deletions, closed-hour recovery selects matching observation origins
 before ranking, preserves the original generation fence across bounded scan
 retries, and conservatively reports limited coverage. Unrelated writes can

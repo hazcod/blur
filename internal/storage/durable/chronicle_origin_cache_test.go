@@ -484,3 +484,68 @@ func TestChronicleOriginWarmupPhysicalBudgetRetriesSourceOnly(t *testing.T) {
 		t.Fatalf("did not exhaust budget during warmup: success boundary=%d eligible=%v warmBudget=%v", low, eligible, warmBudget)
 	}
 }
+
+func TestChronicleOriginNowKeepsPreparedReceiptAcrossConcurrentRolloverRefresh(t *testing.T) {
+	ctx := context.Background()
+	s := openReplicaTestStore(t)
+	boundary := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	at, receipt, ok := s.tryChronicleAcquisitionNow(func() time.Time {
+		// Model a maintenance refresh after the caller samples the boundary.
+		if !s.warmChronicleAcquisitionAt(ctx, boundary.Add(time.Second)) {
+			t.Fatal("rollover maintenance failed")
+		}
+		return boundary
+	})
+	if !ok || !at.Equal(boundary) || !receipt.NotBefore.Equal(boundary) {
+		t.Fatalf("prepared boundary receipt lost to refresh: %v %+v %v", at, receipt, ok)
+	}
+	o, _ := capture.SanitizeObservation("reader.app", "example.test", "A first visit racing the hour refresh", 512)
+	if eligible, err := s.PutObservationAtWithChronicleOrigin(ctx, o, at, receipt); err != nil || !eligible {
+		t.Fatalf("first visit was not eligible: %v %v", eligible, err)
+	}
+}
+
+func TestChronicleOriginNowRevalidatesDeletionAfterSnapshot(t *testing.T) {
+	ctx := context.Background()
+	s := openReplicaTestStore(t)
+	at, receipt, ok := s.tryChronicleAcquisitionNow(func() time.Time {
+		now := time.Now().UTC()
+		if err := s.DeleteChronicle(ctx, observationTimelineHourID(now)); err != nil {
+			t.Fatal(err)
+		}
+		return now
+	})
+	if !ok {
+		t.Fatal("expected the retained snapshot to be selected")
+	}
+	o, _ := capture.SanitizeObservation("reader.app", "example.test", "A synthetic visit with a stale snapshot", 512)
+	if eligible, err := s.PutObservationAtWithChronicleOrigin(ctx, o, at, receipt); err != nil || eligible {
+		t.Fatalf("intervening deletion authorized stale snapshot: %v %v", eligible, err)
+	}
+}
+func TestChronicleOriginNowRejectsConcurrentClose(t *testing.T) {
+	s := openReplicaTestStore(t)
+	_, _, ok := s.tryChronicleAcquisitionNow(func() time.Time {
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return time.Now().UTC()
+	})
+	if ok {
+		t.Fatal("closed store returned a snapshot receipt")
+	}
+}
+
+func TestChronicleOriginSnapshotRetainsRolloverReceiptBetweenSlotLoads(t *testing.T) {
+	s := openReplicaTestStore(t)
+	boundary := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	next := s.state.chronicleOriginNext.Load()
+	if !s.warmChronicleAcquisitionAt(context.Background(), boundary.Add(time.Second)) {
+		t.Fatal("rollover refresh failed")
+	}
+	current := s.state.chronicleOriginCache.Load()
+	receipt, ok := s.selectChronicleAcquisition(boundary, boundary, current, next)
+	if !ok || !receipt.NotBefore.Equal(boundary) {
+		t.Fatalf("interleaved slot loads lost prepared receipt: %+v %v", receipt, ok)
+	}
+}

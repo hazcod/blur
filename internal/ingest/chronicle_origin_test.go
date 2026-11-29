@@ -156,3 +156,39 @@ func TestChronicleNotificationDoesNotAuthorizeUnavailableOrigin(t *testing.T) {
 		t.Fatalf("source not saved: %v %v", found, err)
 	}
 }
+
+type clockedOriginFixture struct {
+	*durable.Store
+	called bool
+}
+
+func (s *clockedOriginFixture) TryChronicleAcquisition(time.Time) (chronicle.AcquisitionReceipt, bool) {
+	panic("timestamped lookup used instead of snapshot-clock acquisition")
+}
+func (*clockedOriginFixture) UseChronicleSnapshotClock() {}
+
+func (s *clockedOriginFixture) TryChronicleAcquisitionNow() (time.Time, chronicle.AcquisitionReceipt, bool) {
+	s.called = true
+	return s.Store.TryChronicleAcquisitionNow()
+}
+func TestBoundedCaptureUsesSnapshotClockBeforeReading(t *testing.T) {
+	store := openTestStore(t)
+	sink := &clockedOriginFixture{Store: store}
+	o, _ := capture.SanitizeObservation("reader.app", "example.com", "A page acquired with the snapshot clock", 512)
+	source := &eventSource{probe: platform.CaptureProbe{TargetID: "opaque", AppID: o.AppID()}, events: make(chan platform.CaptureEvent)}
+	service, err := newService(source, captureFunc(func(context.Context) (capture.SanitizedObservation, error) {
+		if !sink.called {
+			t.Fatal("receipt requested after reading")
+		}
+		return o, nil
+	}), sink, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.captureCurrent(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.ChronicleObservationOrigin(context.Background(), o.ContentID(), time.Now().UTC()); err != nil || !found {
+		t.Fatalf("snapshot-clock visit not saved: %v %v", found, err)
+	}
+}

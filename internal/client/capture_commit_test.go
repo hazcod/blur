@@ -11,6 +11,8 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/preferences"
+	"github.com/hazcod/blur/internal/securestore"
+	"github.com/hazcod/blur/internal/storage/durable"
 )
 
 type nativePolicyStore struct{ writes, visits, segments int }
@@ -260,5 +262,37 @@ func TestNativeVisualAcquisitionLinearizesPreferenceSaveAndHonorsCancellation(t 
 	var rejected *capture.CaptureError
 	if !errors.As(err, &rejected) || rejected.Code != capture.Excluded || reads != 0 {
 		t.Fatal("old preference allowed pixel acquisition after Save", err)
+	}
+}
+
+type nativeClockedOriginPolicyStore struct {
+	nativeOriginPolicyStore
+	at    time.Time
+	calls int
+}
+
+func (s *nativeClockedOriginPolicyStore) TryChronicleAcquisitionNow() (time.Time, chronicle.AcquisitionReceipt, bool) {
+	s.calls++
+	return s.at, s.receipt, true
+}
+func TestNativeCaptureDoesNotBypassWrappedAcquisition(t *testing.T) {
+	at := time.Now().UTC()
+	spy := &nativeClockedOriginPolicyStore{nativeOriginPolicyStore: nativeOriginPolicyStore{receipt: chronicle.AcquisitionReceipt{NotBefore: at}}, at: at}
+	sink := &nativeCaptureCommitSink{store: spy}
+	_, receipt, ok := sink.TryChronicleAcquisitionNow()
+	if !ok || receipt != spy.receipt || spy.calls != 0 {
+		t.Fatalf("wrapper was bypassed: %+v %v calls=%d", receipt, ok, spy.calls)
+	}
+}
+func TestNativeCaptureForwardsDirectStoreSnapshotClock(t *testing.T) {
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	sink := &nativeCaptureCommitSink{store: store}
+	at, receipt, ok := sink.TryChronicleAcquisitionNow()
+	if !ok || at.IsZero() || receipt.NotBefore.After(at) {
+		t.Fatalf("direct store clock unavailable: %v %+v %v", at, receipt, ok)
 	}
 }

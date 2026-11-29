@@ -91,3 +91,37 @@ func TestDocumentOriginUnavailableReceiptCannotAuthorizeSavedVisit(t *testing.T)
 		t.Fatal("publication callback not delivered")
 	}
 }
+
+type clockedDocumentOriginFixtureSink struct {
+	*documentOriginFixtureSink
+	at time.Time
+}
+
+func (s *clockedDocumentOriginFixtureSink) TryChronicleAcquisition(time.Time) (chronicle.AcquisitionReceipt, bool) {
+	panic("document used timestamped lookup instead of snapshot clock")
+}
+func (*clockedDocumentOriginFixtureSink) UseChronicleSnapshotClock() {}
+
+func (s *clockedDocumentOriginFixtureSink) TryChronicleAcquisitionNow() (time.Time, chronicle.AcquisitionReceipt, bool) {
+	at, receipt, ok := s.Store.TryChronicleAcquisitionNow()
+	s.at = at
+	return at, receipt, ok
+}
+func TestDocumentCaptureUsesSnapshotClockBeforeOpening(t *testing.T) {
+	store := openTestStore(t)
+	source := &eventSource{probe: platform.CaptureProbe{TargetID: "fixture", AppID: "org.example.editor"}, events: make(chan platform.CaptureEvent)}
+	capturer := &documentFixtureCapturer{raw: strings.Repeat("Synthetic document text ", 4000)}
+	sink := &clockedDocumentOriginFixtureSink{documentOriginFixtureSink: &documentOriginFixtureSink{&documentFixtureSink{Store: store}}}
+	service, err := newService(source, capturer, sink, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handled, state, _, err := service.captureDocumentCurrent(context.Background())
+	if err != nil || !handled || state != HealthReading {
+		t.Fatalf("first round: %v %v %v", handled, state, err)
+	}
+	defer service.closeDocument()
+	if sink.at.IsZero() || !service.document.Header().CapturedAt().Equal(sink.at) || service.documentOrigin.NotBefore.IsZero() {
+		t.Fatalf("document did not retain the pre-open clock and receipt: %v %+v", sink.at, service.documentOrigin)
+	}
+}

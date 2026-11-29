@@ -46,6 +46,25 @@ type chronicleOriginSink interface {
 	RecordObservationSightingWithChronicleOrigin(context.Context, capture.SanitizedObservation, time.Time, chronicle.AcquisitionReceipt) (bool, error)
 }
 
+// snapshotClockOriginSink opts in to sampling time after retaining the cache.
+// The separate marker prevents embedding a clocked store from silently
+// bypassing a wrapper's restricted timestamped acquisition method. A wrapper
+// embedding an already opted-in sink inherits the marker and must override
+// the clocked method if it restricts acquisition.
+type snapshotClockOriginSink interface {
+	UseChronicleSnapshotClock()
+	TryChronicleAcquisitionNow() (time.Time, chronicle.AcquisitionReceipt, bool)
+}
+
+func acquireChronicleOrigin(sink chronicleOriginSink) (time.Time, chronicle.AcquisitionReceipt, bool) {
+	if clocked, ok := sink.(snapshotClockOriginSink); ok {
+		return clocked.TryChronicleAcquisitionNow()
+	}
+	at := time.Now().UTC()
+	receipt, ok := sink.TryChronicleAcquisition(at)
+	return at, receipt, ok
+}
+
 type ActivitySink interface {
 	EncryptedAtRest() bool
 	PutActivitySegment(context.Context, activity.Segment) error
@@ -345,7 +364,7 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 			// Copy only a receipt already available before reading the content.
 			// A cold or stale cache never delays ordinary capture.
 			var available bool
-			origin, available = originSink.TryChronicleAcquisition(time.Now().UTC())
+			_, origin, available = acquireChronicleOrigin(originSink)
 			if !available {
 				origin = chronicle.AcquisitionReceipt{}
 			}
