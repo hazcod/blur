@@ -91,10 +91,7 @@ func (s *Service) ProcessSavedNote(ctx context.Context, sourceID string, guards 
 		if !found || current.ContentID() != sourceID || !savedAt.Equal(at) {
 			return ErrSourceUnavailable
 		}
-		if len(result.Proposals) == 0 {
-			return nil
-		}
-		return s.repository.SaveProposals(ctx, sourceID, result.Proposals)
+		return s.savePreparedSuggestions(ctx, source, at, &result)
 	}
 	if len(guards) == 1 {
 		err = guards[0](write)
@@ -102,7 +99,10 @@ func (s *Service) ProcessSavedNote(ctx context.Context, sourceID string, guards 
 		err = write()
 	}
 	if err != nil {
-		result.Processing = ProcessingSuggestionsUnavailable
+		result.Processing = suggestionSaveState(err)
+		if errors.Is(err, ErrSuggestionCapacity) {
+			return result, nil
+		}
 	}
 	return result, err
 }

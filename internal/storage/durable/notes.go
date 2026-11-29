@@ -123,7 +123,10 @@ func (s *Store) SaveProposals(ctx context.Context, sourceID string, proposals []
 		text := proposal.Text
 		switch proposal.Kind {
 		case notes.Question:
-			if !hasQuestion(snapshot.Questions, proposal.ID) && len(snapshot.Questions) < today.MaxQuestions {
+			if !hasQuestion(snapshot.Questions, proposal.ID) {
+				if len(snapshot.Questions) >= today.MaxQuestions {
+					return notes.ErrSuggestionCapacity
+				}
 				snapshot.Questions = append(snapshot.Questions, today.Question{ID: proposal.ID, Text: proposal.Text, Reason: "Possible missing follow-up after this meeting.", SourceIDs: []string{sourceID}, CreatedAt: proposal.CreatedAt})
 			}
 			continue
@@ -138,7 +141,10 @@ func (s *Store) SaveProposals(ctx context.Context, sourceID string, proposals []
 		if len(text) > today.MaxTextBytes {
 			text = truncateNoteText(text, today.MaxTextBytes)
 		}
-		if !hasTodo(snapshot.TodoCandidates, proposal.ID) && len(snapshot.TodoCandidates) < today.MaxTodos {
+		if !hasTodo(snapshot.TodoCandidates, proposal.ID) && !hasTodo(snapshot.DismissedTodos, proposal.ID) {
+			if len(snapshot.TodoCandidates) >= today.MaxTodos {
+				return notes.ErrSuggestionCapacity
+			}
 			snapshot.TodoCandidates = append(snapshot.TodoCandidates, today.Todo{ID: proposal.ID, Text: text, SourceIDs: []string{sourceID}})
 		}
 	}

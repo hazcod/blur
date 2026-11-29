@@ -25,6 +25,10 @@ const (
 
 var ErrInvalid = errors.New("notes: invalid note")
 
+// ErrSuggestionCapacity means saved suggestions could not all fit in the
+// current projection. The original source remains available for recovery.
+var ErrSuggestionCapacity = errors.New("notes: suggestion projection is full")
+
 type Kind string
 
 const (
@@ -46,6 +50,8 @@ type Proposal struct {
 
 type Repository interface {
 	SaveNote(context.Context, capture.SanitizedObservation, time.Time) error
+	// SaveProposals is idempotent by proposal identity. A capacity error leaves
+	// the submitted batch unchanged so callers may retry smaller pages.
 	SaveProposals(context.Context, string, []Proposal) error
 }
 
@@ -64,14 +70,17 @@ const (
 	ProcessingInvalidOutput          ProcessingState = "invalid_output"
 	ProcessingBudget                 ProcessingState = "model_budget_exceeded"
 	ProcessingSuggestionsUnavailable ProcessingState = "suggestions_unavailable"
+	ProcessingSuggestionCapacity     ProcessingState = "suggestion_capacity"
 	ProcessingQueued                 ProcessingState = "model_queued"
 )
 
 type Result struct {
-	SourceID   string          `json:"source_id"`
-	CreatedAt  time.Time       `json:"created_at"`
-	Proposals  []Proposal      `json:"proposals"`
-	Processing ProcessingState `json:"processing"`
+	SourceID           string          `json:"source_id"`
+	CreatedAt          time.Time       `json:"created_at"`
+	Proposals          []Proposal      `json:"proposals"`
+	ProposalsPaged     bool            `json:"proposals_paged,omitempty"` // receipt may omit suggestions saved in later pages
+	Processing         ProcessingState `json:"processing"`
+	deterministicCount int
 }
 
 type Service struct {
@@ -163,12 +172,13 @@ func (s *Service) add(ctx context.Context, text string, extract bool) (Result, e
 		if result.Processing == ProcessingModel && (s.modelCtx != generation || generation.Err() != nil || ctx.Err() != nil) {
 			result.Processing = ProcessingUnavailable
 			result.Proposals, _ = deterministic(observation.Text(), observation.ContentID(), at)
+			result.deterministicCount = len(result.Proposals)
 		}
 	}
-	if len(result.Proposals) > 0 {
-		if err := s.repository.SaveProposals(ctx, observation.ContentID(), result.Proposals); err != nil {
-			result.Processing = ProcessingUnavailable
-			if !extract {
+	if result.Processing != ProcessingInvalidOutput {
+		if err := s.savePreparedSuggestions(ctx, observation, at, &result); err != nil {
+			result.Processing = suggestionSaveState(err)
+			if !extract && !errors.Is(err, ErrSuggestionCapacity) {
 				result.Processing = ProcessingSuggestionsUnavailable
 			}
 		}
@@ -184,6 +194,7 @@ func (s *Service) prepare(ctx context.Context, observation capture.SanitizedObse
 		proposals = nil
 		state = ProcessingInvalidOutput
 	}
+	deterministicCount := len(proposals)
 	s.mu.RLock()
 	extractor, modelCtx := s.extractor, s.modelCtx
 	s.mu.RUnlock()
@@ -223,10 +234,7 @@ func (s *Service) prepare(ctx context.Context, observation capture.SanitizedObse
 			}
 		}
 	}
-	if len(proposals) > MaxProposals {
-		proposals = proposals[:MaxProposals]
-	}
-	return Result{SourceID: observation.ContentID(), CreatedAt: at, Proposals: proposals, Processing: state}, modelCtx, deferred
+	return Result{SourceID: observation.ContentID(), CreatedAt: at, Proposals: proposals, Processing: state, deterministicCount: deterministicCount}, modelCtx, deferred
 }
 
 // extractNoteSuggestions retries a context-budget refusal by splitting the
@@ -324,37 +332,57 @@ func meetingContext(text string) bool {
 
 func deterministic(text, sourceID string, at time.Time) ([]Proposal, bool) {
 	var out []Proposal
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		var candidate string
-		kind := Task
-		lower := strings.ToLower(line)
-		switch {
-		case strings.HasPrefix(lower, "- [ ]"):
-			candidate = strings.TrimSpace(strings.TrimPrefix(line, "- [ ]"))
-		case strings.HasPrefix(lower, "todo:"):
-			candidate = strings.TrimSpace(line[len("todo:"):])
-		case strings.HasPrefix(lower, "reminder:"):
-			kind = Reminder
-			candidate = strings.TrimSpace(line[len("reminder:"):])
-		case strings.HasPrefix(lower, "remind me to "):
-			kind = Reminder
-			candidate = strings.TrimSpace(line[len("remind me to "):])
+	for offset := 0; offset < len(text); {
+		end := strings.IndexByte(text[offset:], '\n')
+		next := len(text)
+		if end >= 0 {
+			end += offset
+			next = end + 1
+		} else {
+			end = len(text)
 		}
-		if candidate == "" {
-			continue
-		}
-		if len(candidate) > MaxProposalBytes || !validProposalText(candidate) {
+		p, present, valid := deterministicLine(text[offset:end], sourceID, at)
+		if !valid {
 			return nil, false
 		}
-		p := Proposal{Kind: kind, Text: candidate, SourceID: sourceID, CreatedAt: at}
-		p.ID = proposalID(sourceID, p.Kind, p.Text)
+		offset = next
+		if !present {
+			continue
+		}
 		out = appendUnique(out, p)
 		if len(out) >= MaxProposals {
 			break
 		}
 	}
 	return out, true
+}
+
+func deterministicLine(line, sourceID string, at time.Time) (Proposal, bool, bool) {
+	line = strings.TrimSpace(line)
+	var candidate string
+	kind := Task
+	lower := strings.ToLower(line)
+	switch {
+	case strings.HasPrefix(lower, "- [ ]"):
+		candidate = strings.TrimSpace(strings.TrimPrefix(line, "- [ ]"))
+	case strings.HasPrefix(lower, "todo:"):
+		candidate = strings.TrimSpace(line[len("todo:"):])
+	case strings.HasPrefix(lower, "reminder:"):
+		kind = Reminder
+		candidate = strings.TrimSpace(line[len("reminder:"):])
+	case strings.HasPrefix(lower, "remind me to "):
+		kind = Reminder
+		candidate = strings.TrimSpace(line[len("remind me to "):])
+	}
+	if candidate == "" {
+		return Proposal{}, false, true
+	}
+	if len(candidate) > MaxProposalBytes || !validProposalText(candidate) {
+		return Proposal{}, false, false
+	}
+	p := Proposal{Kind: kind, Text: candidate, SourceID: sourceID, CreatedAt: at}
+	p.ID = proposalID(sourceID, p.Kind, p.Text)
+	return p, true, true
 }
 
 func validateModelOutput(proposals []Proposal) ([]Proposal, bool) {

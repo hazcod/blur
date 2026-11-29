@@ -23,6 +23,9 @@ type Document struct {
 	Text      string    `json:"-"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// SuggestionCapacity reports an incomplete suggestion projection for this
+	// save receipt. It is not part of the durable document revision.
+	SuggestionCapacity bool `json:"-"`
 }
 
 type DocumentPageRequest struct {

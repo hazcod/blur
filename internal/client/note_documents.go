@@ -81,6 +81,7 @@ func (c *Client) CreateNoteDocument(ctx context.Context, text string) (notes.Doc
 			result = receipt
 		}
 	}
+	d.SuggestionCapacity = result.Processing == notes.ProcessingSuggestionCapacity
 	c.queueNoteProcessing(ctx, result, epoch)
 	return d, nil
 }
@@ -141,6 +142,7 @@ func (c *Client) UpdateNoteDocument(ctx context.Context, id string, expected uin
 			result = receipt
 		}
 	}
+	d.SuggestionCapacity = result.Processing == notes.ProcessingSuggestionCapacity
 	epoch, stable := c.BeginMemoryRead()
 	if stable {
 		c.queueNoteProcessing(ctx, result, epoch)

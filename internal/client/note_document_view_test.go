@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,23 @@ import (
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/hazcod/blur/internal/deletion"
 )
+
+func TestNoteEditorReportsSuggestionCapacityWithoutLosingText(t *testing.T) {
+	c, _, _, _ := noteProcessingFixture(t)
+	app := &meetingOperationTestApp{posted: make(chan func(), 64)}
+	d := &desktop{app: app, client: c, page: "Ask", tokens: themePalette(false)}
+	var draft strings.Builder
+	for i := 0; i < 65; i++ {
+		fmt.Fprintf(&draft, "TODO: Complete editor item %d\n", i)
+	}
+	d.newNoteDocument()
+	d.noteUI.draft = draft.String()
+	d.saveNoteDocument()
+	finishNoteDocumentWork(t, app, d)
+	if !strings.Contains(d.noteUI.status, "some suggestions could not be added") || d.noteUI.document.Text != draft.String() {
+		t.Fatalf("editor did not report the incomplete suggestion projection: status=%q", d.noteUI.status)
+	}
+}
 
 func finishNoteDocumentWork(t *testing.T, app *meetingOperationTestApp, d *desktop) {
 	t.Helper()

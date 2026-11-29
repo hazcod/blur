@@ -1730,6 +1730,8 @@ func (d *desktop) addNoteWithDraftRevision(quickDraftRevision uint64) {
 					d.status = "Saved. Blur could not create task suggestions from this note."
 				case notes.ProcessingSuggestionsUnavailable:
 					d.status = "Saved. Task suggestions could not be updated."
+				case notes.ProcessingSuggestionCapacity:
+					d.status = "Saved. Today is full, so some suggestions could not be added."
 				case notes.ProcessingQueued:
 					d.status = "Saved. Preparing suggestions…"
 				case notes.ProcessingModel:

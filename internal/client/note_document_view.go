@@ -247,6 +247,9 @@ func (d *desktop) saveNoteDocument() {
 				u.open = true
 				u.document, u.draft, u.sourceID = current, current.Text, current.SourceID
 				u.status = "Saved."
+				if saved.SuggestionCapacity {
+					u.status = "Saved. Today is full, so some suggestions could not be added."
+				}
 				u.loading, u.discardPending = false, false
 			}) {
 				d.invalidateNoteDocumentView()

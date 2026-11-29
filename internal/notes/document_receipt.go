@@ -20,8 +20,13 @@ func (s *Service) ProcessSavedNoteReceipt(ctx context.Context, sourceID string) 
 		return Result{}, ErrSourceUnavailable
 	}
 	result, _, _ := s.prepare(ctx, o, at, false)
-	if len(result.Proposals) > 0 {
-		if err := s.repository.SaveProposals(ctx, sourceID, result.Proposals); err != nil {
+	if result.Processing != ProcessingDeterministic {
+		return result, nil
+	}
+	err = s.savePreparedSuggestions(ctx, o, at, &result)
+	if err != nil {
+		result.Processing = suggestionSaveState(err)
+		if result.Processing != ProcessingSuggestionCapacity {
 			return result, err
 		}
 	}

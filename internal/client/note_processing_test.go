@@ -396,3 +396,103 @@ func TestMixedNoteEditRetiresOldBackgroundExtraction(t *testing.T) {
 		t.Fatalf("new revision lost its implicit suggestion: %+v", snapshot.TodoCandidates)
 	}
 }
+
+func TestExplicitNoteSuggestionsContinuePastModelPageSize(t *testing.T) {
+	c, store, _, path := noteProcessingFixture(t)
+	c.localAI.mu.Lock()
+	c.localAI.settings.Enabled = false
+	c.localAI.mu.Unlock()
+	var note strings.Builder
+	for i := 0; i < 9; i++ {
+		fmt.Fprintf(&note, "TODO: Complete synthetic item %d\n", i)
+	}
+	receipt, err := c.AddNote(note.String())
+	if err != nil || !receipt.ProposalsPaged {
+		t.Fatalf("receipt did not disclose its proposal page: %+v %v", receipt, err)
+	}
+	date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+	snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 9 {
+		t.Fatalf("nine explicit tasks were not all saved: count=%d found=%t err=%v", len(snapshot.TodoCandidates), found, err)
+	}
+	c.Close()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	snapshot, found, err = reopened.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 9 {
+		t.Fatalf("reopen lost paged suggestions: count=%d found=%t err=%v", len(snapshot.TodoCandidates), found, err)
+	}
+	for _, candidate := range snapshot.TodoCandidates {
+		if len(candidate.SourceIDs) != 1 || candidate.SourceIDs[0] != receipt.SourceID {
+			t.Fatalf("paged suggestion lost source attribution: %+v", candidate)
+		}
+	}
+}
+
+func TestExplicitNoteSuggestionCapacityIsReportedWithoutLosingSource(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	var note strings.Builder
+	for i := 0; i < 65; i++ {
+		fmt.Fprintf(&note, "TODO: Complete synthetic item %d\n", i)
+	}
+	receipt, err := c.AddNote(note.String())
+	if err != nil || receipt.Processing != notes.ProcessingState("suggestion_capacity") {
+		t.Fatalf("capacity was not reported in save receipt: %+v %v", receipt, err)
+	}
+	source, found, err := store.GetObservation(context.Background(), receipt.SourceID)
+	if err != nil || !found || source.Text() != note.String() {
+		t.Fatal("capacity discarded original note", found, err)
+	}
+	date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+	snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 64 {
+		t.Fatalf("capacity discarded admitted candidates: count=%d found=%t err=%v", len(snapshot.TodoCandidates), found, err)
+	}
+}
+
+func TestBackgroundModelSuggestionDoesNotDisappearBehindEightExplicitTodos(t *testing.T) {
+	c, store, extractor, _ := noteProcessingFixture(t)
+	var note strings.Builder
+	for i := 0; i < 8; i++ {
+		fmt.Fprintf(&note, "TODO: Complete synthetic item %d\n", i)
+	}
+	note.WriteString("After our meeting, send the revised draft.\n")
+	receipt, err := c.AddNote(note.String())
+	if err != nil || receipt.Processing != notes.ProcessingQueued {
+		t.Fatal(receipt, err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(time.Second):
+		t.Fatal("background inference did not start")
+	}
+	extractor.unblock()
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+	snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 9 {
+		t.Fatalf("model suggestion was dropped behind explicit todos: count=%d found=%t err=%v", len(snapshot.TodoCandidates), found, err)
+	}
+}
+
+func TestNoteDocumentReportsSuggestionCapacity(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	var note strings.Builder
+	for i := 0; i < 65; i++ {
+		fmt.Fprintf(&note, "TODO: Complete synthetic document item %d\n", i)
+	}
+	document, err := c.CreateNoteDocument(context.Background(), note.String())
+	if err != nil || !document.SuggestionCapacity {
+		t.Fatalf("document save hid suggestion capacity: %+v %v", document, err)
+	}
+	source, found, err := store.GetObservation(context.Background(), document.SourceID)
+	if err != nil || !found || source.Text() != note.String() {
+		t.Fatal("document save lost the full original", found, err)
+	}
+}
