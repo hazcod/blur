@@ -38,8 +38,14 @@ func TestChronicleFeedCurrentHourIsDeepCopyAndPurged(t *testing.T) {
 		t.Fatalf("hour=%+v ok=%v", hour, ok)
 	}
 	hour.Evidence[0].Salience = 99
+	if hour.Generation == nil {
+		t.Fatal("feed did not carry its generation receipt")
+	}
+	hour.Generation.HourID = "hour:20260101T00Z"
 	if again, _ := feed.CurrentHour(); again.Evidence[0].Salience == 99 {
 		t.Fatal("CurrentHour exposed internal evidence")
+	} else if again.Generation == nil || again.Generation.HourID == hour.Generation.HourID {
+		t.Fatal("CurrentHour exposed the internal generation receipt")
 	}
 	feed.Purge()
 	if _, ok := feed.CurrentHour(); ok {

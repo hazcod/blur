@@ -80,6 +80,10 @@ func (f *chronicleFeed) CurrentHour() (chronicle.Hour, bool) {
 	}
 	n := min(len(f.current.Evidence), chronicle.MaxEvidence)
 	hour := chronicle.Hour{Start: f.current.Start, End: f.current.End, Evidence: make([]chronicle.Evidence, n), SourceLimitReached: f.current.SourceLimitReached || f.capturePendingForHourLocked(f.current.Start, f.current.End)}
+	if f.current.Generation != nil {
+		receipt := *f.current.Generation
+		hour.Generation = &receipt
+	}
 	for i := 0; i < n; i++ {
 		item := f.current.Evidence[i]
 		hour.Evidence[i] = item.Clone()
@@ -162,6 +166,10 @@ func (f *chronicleFeed) accept(item capturedEvidence) {
 	start := at.Truncate(time.Hour)
 	f.mu.Lock()
 	worker := f.worker
+	if f.ctx == nil {
+		f.mu.Unlock()
+		return
+	}
 	if item.generation != 0 && item.generation != f.generation {
 		f.mu.Unlock()
 		return
@@ -171,8 +179,32 @@ func (f *chronicleFeed) accept(item capturedEvidence) {
 		f.mu.Unlock()
 		return
 	}
+	if f.current != nil && at.Before(f.current.Start) {
+		f.mu.Unlock()
+		return
+	}
+	var receipt *chronicle.GenerationReceipt
+	if f.current == nil || !at.Before(f.current.End) {
+		// This runs on the feed worker, not the capture callback. Do not hold
+		// the feed lock over storage I/O; a concurrent purge or worker change
+		// invalidates the item before it can enter a new buffered hour.
+		generation := f.generation
+		f.mu.Unlock()
+		var err error
+		receipt, err = worker.BeginHourGeneration(f.ctx, start)
+		f.mu.Lock()
+		if f.generation != generation || f.worker != worker || f.ctx.Err() != nil {
+			f.mu.Unlock()
+			return
+		}
+		if err != nil {
+			f.markLimitedLocked(at)
+			f.mu.Unlock()
+			return
+		}
+	}
 	if f.current == nil {
-		f.current = &chronicle.Hour{Start: start, End: start.Add(time.Hour), SourceLimitReached: f.sourceLimitReachedLocked(start)}
+		f.current = &chronicle.Hour{Start: start, End: start.Add(time.Hour), Generation: receipt, SourceLimitReached: f.sourceLimitReachedLocked(start)}
 		f.appendEvidence(item)
 		f.startBoundaryTimerLocked()
 		f.mu.Unlock()
@@ -190,13 +222,14 @@ func (f *chronicleFeed) accept(item capturedEvidence) {
 			f.timer.Stop()
 			f.timer = nil
 		}
-		f.current = &chronicle.Hour{Start: start, End: start.Add(time.Hour), SourceLimitReached: f.sourceLimitReachedLocked(start)}
+		f.current = &chronicle.Hour{Start: start, End: start.Add(time.Hour), Generation: receipt, SourceLimitReached: f.sourceLimitReachedLocked(start)}
 		f.appendEvidence(item)
 		f.startBoundaryTimerLocked()
 		f.mu.Unlock()
 		f.schedule(worker, closed)
 		return
 	}
+
 	f.appendEvidence(item)
 	f.mu.Unlock()
 }

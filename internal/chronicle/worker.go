@@ -273,6 +273,20 @@ func (w *Worker) generationReceipt(ctx context.Context, hour string) (*Generatio
 	return &receipt, nil
 }
 
+// BeginHourGeneration fences an in-memory hour before the feed retains its
+// first item. It performs no model work. Legacy repositories return nil.
+func (w *Worker) BeginHourGeneration(ctx context.Context, start time.Time) (*GenerationReceipt, error) {
+	if w == nil || ctx == nil || ctx.Err() != nil || !w.enabled() {
+		return nil, ErrWorkerDisabled
+	}
+	hour := Hour{Start: start, End: start.Add(time.Hour)}
+	id, err := hour.ID()
+	if err != nil {
+		return nil, err
+	}
+	return w.generationReceipt(ctx, id)
+}
+
 func (w *Worker) receiptForHour(ctx context.Context, hour string, acquired *GenerationReceipt) (*GenerationReceipt, error) {
 	if acquired == nil {
 		return w.generationReceipt(ctx, hour)

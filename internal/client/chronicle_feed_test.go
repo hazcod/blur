@@ -179,7 +179,7 @@ func TestChronicleFeedQueueRetainsOnlyBoundedLargeSourceProjection(t *testing.T)
 func TestChronicleFeedReportsQueueOmissionBeforeFirstEventIsAccepted(t *testing.T) {
 	worker := newTestWorker()
 	defer worker.Close()
-	feed := &chronicleFeed{worker: worker, queue: make(chan capturedEvidence, maxChronicleFeedQueue)}
+	feed := &chronicleFeed{worker: worker, ctx: context.Background(), queue: make(chan capturedEvidence, maxChronicleFeedQueue)}
 	defer feed.Purge()
 	start := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Hour)
 	for i := 0; i < maxChronicleFeedQueue+1; i++ {
