@@ -119,8 +119,8 @@ func TestChronicleNotificationUsesCommittedPreReadReceiptForEachVisit(t *testing
 	if err := service.captureCurrent(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(receipts) != 2 || receipts[1] != nil {
-		t.Fatalf("stale cached receipt was authorized: %+v", receipts)
+	if len(receipts) != 2 || receipts[1] == nil || receipts[1].Generation == receipts[0].Generation {
+		t.Fatalf("first post-deletion visit missing refreshed receipt: %+v", receipts)
 	}
 	if err := service.captureCurrent(ctx); err != nil {
 		t.Fatal(err)

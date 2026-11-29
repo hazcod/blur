@@ -46,13 +46,20 @@ The direct-download `make macos-app-stable` bundle inspected on 2026-11-29 has
 no embedded Safari extension or shared-group configuration. Its active browser
 path is native Accessibility capture and the guarded visible-text fallback;
 Safari extension tests do not establish coverage in that installed build. A
-completed explicit recap deletion now attempts to refresh the current-hour
-acquisition cache before returning, including bulk maintenance and interrupted
-single-hour recovery. The optional read never waits for the store's state or
-publication lock; if it cannot run, capture still saves without asserting stale
-authority. A first capture can still miss eligibility after lock contention, an
-hour rollover, source-driven generation invalidation, or an interrupted
-erasure completed through other recovery paths; those cases remain open.
+completed explicit recap deletion now attempts to refresh the current- and
+next-hour acquisition cache before returning, including bulk maintenance and
+interrupted single-hour recovery. Model-independent local maintenance refreshes
+both hours periodically, so the first ordinary visit after an hour rollover can
+use a prepared receipt. The optional read does not wait for the store's state
+or publication lock; stale receipts remain subject to transactional deletion
+checks. A cold cache, contention, sleep across multiple hours, a clock change,
+source-driven invalidation, or a capture timestamp racing cache replacement can
+still omit recap eligibility. In those cases the source remains saved without
+claiming stale authority. This is not a guarantee of complete recap coverage.
+The full suite on `4c2d519` exposed an obsolete ingest assertion that expected
+the first post-deletion visit to be unverified even after the cache refresh; it
+now checks the new generation, while deletion during a read remains covered
+separately.
 
 Observation and combined evidence-window scans could deadlock with a writer and
 store close because their lock order was reversed. Real scans reproduced the

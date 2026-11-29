@@ -40,6 +40,10 @@ type noteRetirementSweepStore interface {
 	ResumeNoteClaimRetirement(context.Context) (more, changed, incomplete bool, err error)
 }
 
+type chronicleAcquisitionMaintenanceStore interface {
+	WarmChronicleAcquisition(context.Context) bool
+}
+
 // Exact indexing is a local storage service. It runs even when all AI models
 // and automatic Library enrichment are disabled.
 type exactIndexController struct {
@@ -58,7 +62,8 @@ func newExactIndexController(store exactIndexStore, canRead func() bool, onChang
 		defer close(c.done)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
-		var nextNoteSweep time.Time
+		var nextNoteSweep, nextChronicleWarm time.Time
+		chronicleRetryDelay := time.Second
 		var noteDirty, noteChanged bool
 		var quickNotePasses int
 		for {
@@ -71,6 +76,19 @@ func newExactIndexController(store exactIndexStore, canRead func() bool, onChang
 				// Finish a pending privacy operation before ordinary index work.
 				// This service exists even when every AI feature is disabled.
 				if err == nil && !more {
+					if warmer, ok := store.(chronicleAcquisitionMaintenanceStore); ok && !time.Now().Before(nextChronicleWarm) {
+						delay := chronicleRetryDelay
+						if warmer.WarmChronicleAcquisition(ctx) {
+							delay = time.Minute
+							chronicleRetryDelay = time.Second
+						} else if chronicleRetryDelay < time.Minute {
+							chronicleRetryDelay *= 2
+							if chronicleRetryDelay > time.Minute {
+								chronicleRetryDelay = time.Minute
+							}
+						}
+						nextChronicleWarm = time.Now().Add(delay)
+					}
 					exactPending, exactErr := store.ExactIndexPending(ctx)
 					pending, err = pending || exactPending, exactErr
 					if err == nil && exactPending {

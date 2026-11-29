@@ -29,6 +29,84 @@ type originCacheReader interface {
 	TryChronicleAcquisition(time.Time) (chronicle.AcquisitionReceipt, bool)
 }
 
+func TestChronicleOriginCachePreparesFirstVisitAcrossHourBoundary(t *testing.T) {
+	ctx := context.Background()
+	s := openReplicaTestStore(t)
+	if err := s.DeleteAllChronicles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	if _, ok := s.tryChronicleAcquisitionAt(at, at.Add(-time.Nanosecond)); ok {
+		t.Fatal("future receipt exposed before the hour")
+	}
+	receipt, ok := s.tryChronicleAcquisitionAt(at, at)
+	if !ok || !receipt.NotBefore.Equal(at) {
+		t.Fatalf("no next-hour authority: %+v %v", receipt, ok)
+	}
+	o, _ := capture.SanitizeObservation("reader.app", "example.test", "First new visit in the next hour", 512)
+	eligible, err := s.PutObservationAtWithChronicleOrigin(ctx, o, at, receipt)
+	if err != nil || !eligible {
+		t.Fatalf("first next-hour visit lost authority: %v %v", eligible, err)
+	}
+	if _, ok := s.tryChronicleAcquisitionAt(at.Add(time.Hour), at.Add(time.Hour)); ok {
+		t.Fatal("unprepared later hour was authorized")
+	}
+}
+
+func TestChronicleOriginPreparedFutureVisitCannotBypassDeletion(t *testing.T) {
+	ctx := context.Background()
+	s := openReplicaTestStore(t)
+	at := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	stale, ok := s.tryChronicleAcquisitionAt(at, at)
+	if !ok {
+		t.Fatal("missing prepared future receipt")
+	}
+	if err := s.DeleteChronicle(ctx, observationTimelineHourID(at)); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := capture.SanitizeObservation("reader.app", "example.test", "A stale future visit after deletion", 512)
+	eligible, err := s.PutObservationAtWithChronicleOrigin(ctx, o, at, stale)
+	if err != nil || eligible {
+		t.Fatalf("stale future receipt granted authority: %v %v", eligible, err)
+	}
+	fresh, ok := s.tryChronicleAcquisitionAt(at, at)
+	if !ok || fresh.ExplicitHour != stale.ExplicitHour+1 {
+		t.Fatalf("future authority not refreshed: %+v %v", fresh, ok)
+	}
+	other, _ := capture.SanitizeObservation("reader.app", "example.test", "A fresh future visit after deletion", 512)
+	eligible, err = s.PutObservationAtWithChronicleOrigin(ctx, other, at.Add(time.Second), fresh)
+	if err != nil || !eligible {
+		t.Fatalf("fresh future receipt rejected: %v %v", eligible, err)
+	}
+}
+
+func TestChronicleOriginCacheMaintenanceAdvancesAcrossHoursAndPrefersNewest(t *testing.T) {
+	ctx := context.Background()
+	s := openReplicaTestStore(t)
+	next := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
+	old, ok := s.tryChronicleAcquisitionAt(next, next)
+	if !ok {
+		t.Fatal("initial future receipt missing")
+	}
+	if !s.warmChronicleAcquisitionAt(ctx, next.Add(time.Minute)) {
+		t.Fatal("next-hour maintenance did not advance")
+	}
+	current, ok := s.tryChronicleAcquisitionAt(next.Add(time.Minute), next.Add(time.Minute))
+	if !ok || !current.NotBefore.Equal(next.Add(time.Minute)) {
+		t.Fatalf("older future receipt displaced newer current receipt: %+v", current)
+	}
+	future, ok := s.tryChronicleAcquisitionAt(next.Add(time.Hour), next.Add(time.Hour))
+	if !ok || !future.NotBefore.Equal(next.Add(time.Hour)) {
+		t.Fatalf("following hour not prewarmed: %+v", future)
+	}
+	staleSeq := s.state.chronicleOriginSequence.Load() - 1
+	s.publishChronicleAcquisitionNext(old, staleSeq)
+	after, ok := s.tryChronicleAcquisitionAt(next.Add(time.Hour), next.Add(time.Hour))
+	if !ok || after != future {
+		t.Fatal("delayed older future publication displaced newer receipt")
+	}
+}
+
 func TestChronicleOriginCacheAllowsFirstCaptureAfterRecapErasure(t *testing.T) {
 	for _, bulk := range []bool{false, true} {
 		t.Run(map[bool]string{false: "hour", true: "all"}[bulk], func(t *testing.T) {
@@ -224,8 +302,8 @@ func TestChronicleOriginCacheWarmsWithoutReadOnCapture(t *testing.T) {
 	if !ok || receipt.Generation.HourID != observationTimelineHourID(at) {
 		t.Fatalf("open did not warm current hour: %+v %v", receipt, ok)
 	}
-	if _, ok := reader.TryChronicleAcquisition(at.Add(time.Hour)); ok {
-		t.Fatal("cache accepted different hour")
+	if _, ok := reader.TryChronicleAcquisition(at.Add(2 * time.Hour)); ok {
+		t.Fatal("cache accepted unprepared hour")
 	}
 	if err := s.DeleteChronicle(ctx, receipt.Generation.HourID); err != nil {
 		t.Fatal(err)
@@ -309,6 +387,7 @@ func TestChronicleOriginCacheDoesNotSurviveConcurrentClose(t *testing.T) {
 			defer wg.Done()
 			<-start
 			s.publishChronicleAcquisition(receipt, s.state.chronicleOriginSequence.Add(1))
+			s.publishChronicleAcquisitionNext(receipt, s.state.chronicleOriginSequence.Add(1))
 		}()
 	}
 	close(start)
@@ -316,7 +395,7 @@ func TestChronicleOriginCacheDoesNotSurviveConcurrentClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	wg.Wait()
-	if s.state.chronicleOriginCache.Load() != nil {
+	if s.state.chronicleOriginCache.Load() != nil || s.state.chronicleOriginNext.Load() != nil {
 		t.Fatal("closed store retained a concurrently published cache")
 	}
 	if _, ok := s.TryChronicleAcquisition(time.Now().UTC()); ok {

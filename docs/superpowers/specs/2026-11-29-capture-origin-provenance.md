@@ -70,7 +70,13 @@ The trusted observation APIs now persist and revalidate visit-level origin in
 schema 19, including first sightings and source-owned erasure. Bounded native
 observation capture uses a nonblocking cached receipt taken before the read;
 a cold, stale or wrong-hour cache saves the source without claiming origin.
-The cache is warmed at store open and by later observation writes. For known
+The cache is warmed at store open, after relevant erasures and by later
+observation writes. Model-independent maintenance also prepares the next UTC
+hour and refreshes both slots periodically. A cached receipt is not returned
+for a future caller timestamp or a different current hour; acquisition still
+relies on a trusted in-process caller to request it before reading content.
+Sleep, clock changes, contention, stale epochs, and a timestamp sampled before
+a concurrent cache replacement can still leave a visit unverified. For known
 explicit deletions, closed-hour recovery selects matching observation origins
 before ranking, preserves the original generation fence across bounded scan
 retries, and conservatively reports limited coverage. Unrelated writes can

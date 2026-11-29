@@ -2,6 +2,7 @@ package durable
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/hazcod/blur/internal/chronicle"
@@ -84,53 +85,92 @@ type chronicleAcquisitionCacheEntry struct {
 }
 
 func (s *Store) TryChronicleAcquisition(at time.Time) (chronicle.AcquisitionReceipt, bool) {
-	if s == nil || s.state == nil || s.state.chronicleOriginClosed.Load() || !validCaptureTime(at) {
-		return chronicle.AcquisitionReceipt{}, false
-	}
-	value := s.state.chronicleOriginCache.Load()
-	if value == nil || at.Before(value.receipt.NotBefore) || observationTimelineHourID(at) != value.receipt.Generation.HourID {
-		return chronicle.AcquisitionReceipt{}, false
-	}
-	if s.state.chronicleOriginClosed.Load() {
-		return chronicle.AcquisitionReceipt{}, false
-	}
-	return value.receipt, true
+	return s.tryChronicleAcquisitionAt(at, time.Now().UTC())
 }
 
-// Refresh after an erasure has completed, outside the capture event loop.
-// Try the store locks without waiting; deletion must not wait for unrelated
-// work after it has committed. Serialize the read and sequence allocation
-// with writers so delayed publication cannot replace a newer receipt. Failure
-// leaves the old receipt in place, where publication validation rejects it.
-func (s *Store) warmChronicleAcquisition(ctx context.Context) {
-	if ctx == nil || ctx.Err() != nil || s == nil || s.state == nil || s.state.deletionPending.Load() {
-		return
+func (s *Store) tryChronicleAcquisitionAt(at, now time.Time) (chronicle.AcquisitionReceipt, bool) {
+	if s == nil || s.state == nil || s.state.chronicleOriginClosed.Load() || !validCaptureTime(at) || at.After(now) || observationTimelineHourID(at) != observationTimelineHourID(now) {
+		return chronicle.AcquisitionReceipt{}, false
+	}
+	var selected *chronicleAcquisitionCacheEntry
+	for _, value := range []*chronicleAcquisitionCacheEntry{s.state.chronicleOriginCache.Load(), s.state.chronicleOriginNext.Load()} {
+		if value == nil || at.Before(value.receipt.NotBefore) || observationTimelineHourID(at) != value.receipt.Generation.HourID {
+			continue
+		}
+		if selected == nil || value.sequence > selected.sequence {
+			selected = value
+		}
+	}
+	if selected == nil || s.state.chronicleOriginClosed.Load() {
+		return chronicle.AcquisitionReceipt{}, false
+	}
+	return selected.receipt, true
+}
+
+// WarmChronicleAcquisition refreshes the current and next hour without waiting
+// for store locks. It is optional background work; false requests a later retry.
+// Reads and sequence allocation are serialized with writers so delayed
+// publication cannot replace a newer receipt. Old receipts remain subject to
+// transactional validation when their associated content is saved.
+func (s *Store) WarmChronicleAcquisition(ctx context.Context) bool {
+	return s.warmChronicleAcquisition(ctx)
+}
+
+func (s *Store) warmChronicleAcquisition(ctx context.Context) bool {
+	return s.warmChronicleAcquisitionAt(ctx, time.Now().UTC().Round(0))
+}
+
+func (s *Store) warmChronicleAcquisitionAt(ctx context.Context, at time.Time) bool {
+	if ctx == nil || ctx.Err() != nil || s == nil || s.state == nil || s.state.deletionPending.Load() || !validCaptureTime(at) {
+		return false
 	}
 	state := s.state
 	if !state.mu.TryRLock() {
-		return
+		return false
 	}
 	defer state.mu.RUnlock()
 	if state.closed || state.db == nil || state.deletionPending.Load() || !state.publicationMu.TryLock() {
-		return
+		return false
 	}
 	defer state.publicationMu.Unlock()
-	var receipt chronicle.AcquisitionReceipt
+	var current, next chronicle.AcquisitionReceipt
 	var sequence uint64
+	var nextReady bool
 	err := state.db.View(ctx, func(reader bolt.Reader) error {
+		at = at.UTC().Round(0)
 		var err error
-		receipt, err = s.chronicleAcquisitionReceiptReader(reader, time.Now().UTC())
-		if err == nil {
-			sequence = state.chronicleOriginSequence.Add(1)
+		current, err = s.chronicleAcquisitionReceiptReader(reader, at)
+		if err != nil {
+			return err
 		}
-		return err
+		next, err = s.chronicleAcquisitionReceiptReader(reader, at.Truncate(time.Hour).Add(time.Hour))
+		nextReady = err == nil
+		sequence = state.chronicleOriginSequence.Add(1)
+		return nil
 	})
-	if err == nil {
-		s.publishChronicleAcquisition(receipt, sequence)
+	if err != nil || sequence == 0 {
+		return false
 	}
+	s.publishChronicleAcquisition(current, sequence)
+	if nextReady {
+		s.publishChronicleAcquisitionNext(next, sequence)
+	}
+	return nextReady
 }
 
 func (s *Store) publishChronicleAcquisition(receipt chronicle.AcquisitionReceipt, sequence uint64) {
+	if s != nil && s.state != nil {
+		s.publishChronicleCache(&s.state.chronicleOriginCache, receipt, sequence)
+	}
+}
+
+func (s *Store) publishChronicleAcquisitionNext(receipt chronicle.AcquisitionReceipt, sequence uint64) {
+	if s != nil && s.state != nil {
+		s.publishChronicleCache(&s.state.chronicleOriginNext, receipt, sequence)
+	}
+}
+
+func (s *Store) publishChronicleCache(slot *atomic.Pointer[chronicleAcquisitionCacheEntry], receipt chronicle.AcquisitionReceipt, sequence uint64) {
 	if s == nil || s.state == nil || s.state.chronicleOriginClosed.Load() || sequence == 0 {
 		return
 	}
@@ -139,13 +179,13 @@ func (s *Store) publishChronicleAcquisition(receipt chronicle.AcquisitionReceipt
 		if s.state.chronicleOriginClosed.Load() {
 			return
 		}
-		previous := s.state.chronicleOriginCache.Load()
+		previous := slot.Load()
 		if previous != nil && previous.sequence >= sequence {
 			return
 		}
-		if s.state.chronicleOriginCache.CompareAndSwap(previous, value) {
+		if slot.CompareAndSwap(previous, value) {
 			if s.state.chronicleOriginClosed.Load() {
-				s.state.chronicleOriginCache.CompareAndSwap(value, nil)
+				slot.CompareAndSwap(value, nil)
 			}
 			return
 		}

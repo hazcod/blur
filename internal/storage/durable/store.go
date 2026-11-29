@@ -140,6 +140,7 @@ type storeState struct {
 	closed                  bool
 	deletionPending         atomic.Bool
 	chronicleOriginCache    atomic.Pointer[chronicleAcquisitionCacheEntry]
+	chronicleOriginNext     atomic.Pointer[chronicleAcquisitionCacheEntry]
 	chronicleOriginClosed   atomic.Bool
 	chronicleOriginSequence atomic.Uint64
 	// rollupZone names the zone that dates hour recaps into local day rollups.
@@ -251,6 +252,7 @@ func openDurableWithHooks(path string, key securestore.Key, mode OpenMode, migra
 	if receipt, err := store.BeginChronicleAcquisition(context.Background(), time.Now().UTC()); err == nil {
 		store.publishChronicleAcquisition(receipt, store.state.chronicleOriginSequence.Add(1))
 	}
+	store.warmChronicleAcquisition(context.Background())
 	return store, nil
 }
 
@@ -919,6 +921,7 @@ func (s *Store) Close() error {
 	state.closed = true
 	state.chronicleOriginClosed.Store(true)
 	state.chronicleOriginCache.Store(nil)
+	state.chronicleOriginNext.Store(nil)
 	state.deletionPending.Store(false)
 	database := state.db
 	state.db = nil
