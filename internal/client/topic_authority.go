@@ -26,7 +26,7 @@ func topicRequestsHistoricalSource(question string) bool {
 	for i, word := range words {
 		if i > 0 {
 			switch word {
-			case "what", "who", "where", "when", "why", "how", "which", "but", "now", "current", "currently", "owns", "is", "are":
+			case "what", "who", "where", "when", "why", "how", "which", "but", "now", "current", "currently", "owns", "is", "are", "tell", "say", "explain", "describe":
 				return false
 			}
 		}

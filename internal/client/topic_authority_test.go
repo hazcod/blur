@@ -56,6 +56,8 @@ func TestTopicAuthorityKeepsOriginalOnlyForUnmixedHistoricalRequests(t *testing.
 		{"What did I read about Mira?", true},
 		{"What did I read today about Mira and Bob?", true},
 		{"What did I read about Mira? What's her role?", false},
+		{"What did I read about Mira, tell me her role?", false},
+		{"Show the original source for Mira, explain her role?", false},
 		{"What did I read about Mira and her current role?", false},
 		{"Show the original source; what is her role?", false},
 		{"Show the original source for Mira", true},

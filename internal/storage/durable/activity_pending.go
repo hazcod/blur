@@ -67,6 +67,9 @@ func (s *Store) StageActivitySegment(ctx context.Context, segment activity.Segme
 	if ctx == nil || segment.Validate() != nil {
 		return &storage.StoreError{Code: storage.Invalid}
 	}
+	// Staging only changes the private pending journal. Searchable activity
+	// changes later, when PutActivitySegment commits the segment itself.
+	ctx = context.WithValue(ctx, topicSafeAppendKey{}, true)
 	return s.Update(ctx, func(tx *Tx) error {
 		if err := tx.validateActivitySources(segment, true); err != nil {
 			return err

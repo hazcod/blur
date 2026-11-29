@@ -1,6 +1,7 @@
 package durable
 
-// Only fixed, append-only store entry points may carry this private marker.
+// Only fixed entry points that cannot change searchable authority or activity
+// may carry this private marker.
 type topicSafeAppendKey struct{}
 
 // BeginPublicationRead captures the committed-write epoch without storage IO.

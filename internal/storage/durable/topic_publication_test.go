@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hazcod/blur/internal/activity"
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/knowledge"
 	"github.com/hazcod/blur/internal/knowledge/derive"
@@ -41,6 +42,26 @@ func TestTopicPublicationAllowsIndependentAppendButFencesAuthorityChanges(t *tes
 	}
 	if !s.PublishTopicRead(epoch, func() {}) {
 		t.Fatal("independent source append invalidated topic authority")
+	}
+	// The pending activity journal is not yet searchable activity evidence.
+	// Recording it must not cancel an otherwise current topic answer.
+	at := time.Now()
+	segment := activity.Segment{ID: "pending-topic-activity", WallStart: at, WallEnd: at.Add(time.Second), Duration: int64(time.Second), AppID: "editor.app", SourceIDs: []string{other.ContentID()}}
+	if err := s.StageActivitySegment(ctx, segment); err != nil {
+		t.Fatal(err)
+	}
+	if !s.PublishTopicRead(epoch, func() {}) {
+		t.Fatal("pending activity invalidated topic authority")
+	}
+	if err := s.PutActivitySegment(ctx, segment); err != nil {
+		t.Fatal(err)
+	}
+	if s.PublishTopicRead(epoch, func() {}) {
+		t.Fatal("published activity failed to invalidate the topic read")
+	}
+	epoch, ok = s.BeginTopicPublicationRead()
+	if !ok {
+		t.Fatal("no fresh topic read after activity")
 	}
 	next, accepted, err := s.AppendQuestionAtTopicRead(ctx, storage.QuestionRecord{Question: "Who owns Atlas?", AskedAt: time.Now(), PlanKind: "lookup"}, epoch)
 	if err != nil || !accepted || next != epoch || !s.PublishTopicRead(next, func() {}) {

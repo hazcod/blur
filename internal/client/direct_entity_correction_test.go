@@ -446,13 +446,18 @@ func TestDirectEntityBudgetFallbackWithUnreadCorrectionDoesNotAssertStaleFacts(t
 	if err != nil || !slices.ContainsFunc(historical.Evidence, func(item assistant.Evidence) bool { return item.SourceID == lastID }) {
 		t.Fatalf("historical source request lost original evidence: %+v err=%v", historical, err)
 	}
-	mixedPlan := lookupPlan
-	mixedPlan.Question = "What did I read about Mira project detail 128, and who owns it now?"
-	mixed, err := lookup.RetrievePlan(ctx, mixedPlan)
-	if err != nil || slices.ContainsFunc(mixed.Evidence, func(item assistant.Evidence) bool {
-		return item.SourceID == lastID || strings.Contains(item.Text, lastText)
-	}) {
-		t.Fatalf("mixed historical and current request leaked superseded claim: %+v err=%v", mixed, err)
+	for _, question := range []string{
+		"What did I read about Mira project detail 128, and who owns it now?",
+		"What did I read about Mira project detail 128, tell me her role?",
+	} {
+		mixedPlan := lookupPlan
+		mixedPlan.Question = question
+		mixed, err := lookup.RetrievePlan(ctx, mixedPlan)
+		if err != nil || slices.ContainsFunc(mixed.Evidence, func(item assistant.Evidence) bool {
+			return item.SourceID == lastID || strings.Contains(item.Text, lastText)
+		}) {
+			t.Fatalf("mixed historical and current request %q leaked superseded claim: %+v err=%v", question, mixed, err)
+		}
 	}
 	original, err := store.SearchExact(ctx, search.ExactQuery{Terms: []string{"128", "detail", "mira", "project"}, AppID: "editor.app", Domain: "blocked.example", TopK: 3, MaxRows: 48, MaxBytes: search.MaxIndexBytes})
 	if err != nil || len(original.Hits) != 1 || original.Hits[0].SourceID != lastID {
