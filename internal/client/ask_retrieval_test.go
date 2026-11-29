@@ -125,11 +125,11 @@ func TestAskKeepsPartialTermCandidatesWhenExactResultsFillRankerPool(t *testing.
 	for i := range exact {
 		exact[i] = search.IndexHit{SourceID: strings.Repeat(string(rune('a'+i)), 64), Bytes: 128, Score: 10}
 	}
-	partialID := strings.Repeat("f", 64)
+	partialID := strings.Repeat("0", 64)
 	partial := search.IndexHit{SourceID: partialID, Bytes: 128, Score: 1}
 	data := &testData{pages: []search.ExactPage{
 		{Hits: exact},
-		{Hits: append(append([]search.IndexHit(nil), exact...), partial)},
+		{Hits: []search.IndexHit{partial}},
 	}}
 	client := NewClient(data)
 	plan := assistant.Plan{Question: "What was in security news?", Terms: []string{"news", "security"}}
@@ -138,7 +138,7 @@ func TestAskKeepsPartialTermCandidatesWhenExactResultsFillRankerPool(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(data.queries) != 2 || data.queries[0].MinTermMatches != 0 || data.queries[0].PartialOnly || data.queries[1].MinTermMatches != 1 || !data.queries[1].PartialOnly {
+	if len(data.queries) < 2 || data.queries[0].MinTermMatches != 0 || data.queries[0].PartialOnly || data.queries[1].MinTermMatches != 1 || !data.queries[1].PartialOnly {
 		t.Fatalf("Ask candidate queries = %+v, want strict then bounded partial-only retrieval", data.queries)
 	}
 	for _, hit := range page.Hits {

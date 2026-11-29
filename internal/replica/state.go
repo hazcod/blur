@@ -199,10 +199,11 @@ func (f *StateFile) updateCurrent(ctx context.Context, snapshot State, fn func(*
 
 func cloneState(s State) State {
 	s.ObservationCursor = append([]byte(nil), s.ObservationCursor...)
-	s.CaptureImported = make(map[string]uint64, len(s.CaptureImported))
+	captureImported := make(map[string]uint64, len(s.CaptureImported))
 	for k, v := range s.CaptureImported {
-		s.CaptureImported[k] = v
+		captureImported[k] = v
 	}
+	s.CaptureImported = captureImported
 	s.Bookmark = append([]byte(nil), s.Bookmark...)
 	imported := make(map[string]uint64, len(s.Imported))
 	for k, v := range s.Imported {

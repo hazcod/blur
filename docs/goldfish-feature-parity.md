@@ -47,9 +47,12 @@ Unicode code point after sanitization; the former 32-character gate is removed.
 Encrypted Terminal persistence/reopen/recall and signed multi-batch browser tests
 cover the change. Cross-part exact indexing also preserves words and technical
 identifiers across physical boundaries, citing original ranges through native
-Ask/Search and MCP. Sync recovery now uses exact-revision receipts and immutable
-retry segments, but multipart capture transport remains an explicit open gap.
-See the functional review for current verification and activation status.
+Ask/Search and MCP. Sync uses exact-revision receipts and immutable retry
+segments. A newer capture sidecar transports multipart publications alongside
+the legacy observation format; its basic two-device round trip and deletion
+have automated coverage. Broader recovery, erasure and mixed-version acceptance
+remain open. See the functional review for current verification and activation
+status.
 
 | Area | Goldfish evidence | Blur status |
 | --- | --- | --- |

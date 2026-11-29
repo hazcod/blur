@@ -337,6 +337,9 @@ func (c *Client) indexedMeetingTopicEvidence(ctx context.Context, plan assistant
 			MaxRows: min(search.MaxIndexRows, pool*16), MaxBytes: search.MaxIndexBytes,
 		}, windows)
 		if err == nil && !plan.Literal {
+			// A topical query can miss related speech that uses different words,
+			// even when every exact match fits in the returned page.
+			page.CoverageLimited = true
 			scope := semantic.Query{Limit: planEvidenceItems, AppIDs: []string{"sh.blur.meetings"}, Start: start, End: end}
 			if start.IsZero() {
 				scope.End = time.Time{}

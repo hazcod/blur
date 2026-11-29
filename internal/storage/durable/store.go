@@ -392,7 +392,7 @@ func (s *Store) validateAndMigrate(ctx context.Context, migrationHook func() err
 	}
 	for version < OpenSchemaVersion {
 		switch version {
-		case 1, 2, 3, 4, 5, 6, 7, 8:
+		case 1, 2, 3, 4, 5, 6, 7, 8, 9:
 			if err := s.migrateSchema(ctx, version, OpenSchemaVersion, migrationHook); err != nil {
 				return err
 			}

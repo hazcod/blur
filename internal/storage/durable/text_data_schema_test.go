@@ -50,6 +50,45 @@ func TestTextDataSchemaEightUpgradePreservesHistoryAndRollsBackAtomically(t *tes
 	assertProcessingSchemaHistory(t, s, fixture)
 }
 
+func TestSchemaNineUpgradePreservesHistoryAndRollsBackAtomically(t *testing.T) {
+	path, key := durableTestPath(t), durableTestKey(t, 0x8c)
+	fixture := writeProcessingSchemaVersion(t, path, key, 9)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloads := processingSchemaPayloads(t, path)
+	opened, err := openDurableWithHook(path, key, OpenExisting, func() error { return context.Canceled })
+	if opened != nil {
+		_ = opened.Close()
+		t.Fatal("interrupted upgrade opened memory")
+	}
+	if !errors.Is(err, ErrMigration) {
+		t.Fatalf("interrupted schema-9 upgrade: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("failed migration changed retained memory bytes", err)
+	}
+	s, err := OpenDurable(path, key, OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProcessingSchemaHistory(t, s, fixture)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(processingSchemaPayloads(t, path), payloads) {
+		t.Fatal("schema-9 migration rewrote historical payload ciphertext")
+	}
+	s, err = OpenDurable(path, key, OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	assertProcessingSchemaHistory(t, s, fixture)
+}
+
 func TestTextDataSchemaRejectsAuthenticatedEightReaderBeforeMutations(t *testing.T) {
 	path, key := durableTestPath(t), durableTestKey(t, 0x8a)
 	s, err := OpenDurable(path, key, CreateNew)

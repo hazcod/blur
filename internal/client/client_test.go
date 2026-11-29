@@ -814,8 +814,8 @@ func TestHandleMCPReadReturnsOnlyBoundedSanitizedMemory(t *testing.T) {
 	if len(response.Results) != 2 || len(response.Results[0].Excerpt) > searchExcerptBytes || response.Results[0].Excerpt == "" || !response.Truncated || len(got) > maxMCPReadOutputBytes {
 		t.Fatalf("MCP response was not bounded/truncated: count=%d excerptBytes=%d responseTruncated=%t bytes=%d", len(response.Results), len(response.Results[0].Excerpt), response.Truncated, len(got))
 	}
-	if data.query.TopK != searchPoolSize(2) || data.query.MaxRows != searchRowBudget(2) || len(data.readSourceIDs) != 2 || !slices.Contains(data.readSourceIDs, first.ContentID()) || !slices.Contains(data.readSourceIDs, second.ContentID()) {
-		t.Fatalf("MCP read escaped candidate/source budget: query=%+v hydrated=%v", data.query, data.readSourceIDs)
+	if len(data.queries) == 0 || data.queries[0].TopK != searchPoolSize(2) || data.queries[0].MaxRows != searchRowBudget(2) || len(data.readSourceIDs) != 2 || !slices.Contains(data.readSourceIDs, first.ContentID()) || !slices.Contains(data.readSourceIDs, second.ContentID()) {
+		t.Fatalf("MCP read escaped candidate/source budget: queries=%+v hydrated=%v", data.queries, data.readSourceIDs)
 	}
 }
 
@@ -1291,8 +1291,8 @@ func TestAskUsesLocalExactRetrievalAndReturnsCitedSources(t *testing.T) {
 	if got.Answer.Text != "The launch decision was recorded." || len(got.Sources) != 1 || got.Sources[0].SourceID != observation.ContentID() || got.Sources[0].Text != observation.Text() {
 		t.Fatalf("Ask did not return the exact cited local source: %+v", got)
 	}
-	if strings.Join(data.query.Terms, " ") != "decision launch" {
-		t.Fatalf("natural-language question did not become a bounded exact query: %v", data.query.Terms)
+	if len(data.queries) == 0 || strings.Join(data.queries[0].Terms, " ") != "decision launch" {
+		t.Fatalf("natural-language question did not become a bounded exact query: %+v", data.queries)
 	}
 }
 

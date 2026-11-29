@@ -250,6 +250,22 @@ func TestPublishedMultipartCaptureSyncsWithPublicationAndDeletion(t *testing.T) 
 	if err != nil || !found || got.Publication != origin.Publication {
 		t.Fatalf("origin publication not preserved: %+v found=%v err=%v", got, found, err)
 	}
+	// A later pass and a reopened state file must continue after the imported
+	// sidecar, rather than repeatedly consuming the same bounded import budget.
+	res, err = b.im.Run(ctx)
+	if err != nil || res.Segments != 0 {
+		t.Fatalf("capture import replayed on next pass: %+v, %v", res, err)
+	}
+	reopened, err := OpenState(b.state.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.im.State = reopened
+	res, err = b.im.Run(ctx)
+	if err != nil || res.Segments != 0 {
+		t.Fatalf("capture import replayed after reopen: %+v, %v", res, err)
+	}
+	b.im.State = b.state
 	if _, err := b.w.Flush(ctx); err != nil {
 		t.Fatalf("imported capture echo check: %v", err)
 	}

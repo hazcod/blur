@@ -1,5 +1,20 @@
 # Goldfish local architecture inspection
 
+## Installed version check (2026-11-29)
+
+The installed bundle identifies itself as 0.1.71. Read-only inspection of its
+current daemon strings still identifies the model2vec `potion-base-32M` Wiki
+embedding representation. The main executable links Core Audio and AVFoundation;
+neither the main executable nor daemon directly links FoundationModels. These
+static observations do not rule out dynamically loaded frameworks or identify
+the actual language-model provider, transcription pipeline, ranking weights or
+runtime behavior. No private memory rows were read in this check. Further
+runtime comparison is needed before claiming current-version parity.
+The main binary also contains dictation queue/retry and transcription-provider
+markers, including an online transcription model name. Those strings establish
+possible dictation paths, not the provider or privacy behavior of every voice
+note; meeting recording and transcription control flow remain unverified.
+
 Inspected the installed Goldfish 0.1.69 bundle and local database read-only on 2026-11-12, after the settings UI audit. This is a structural inspection, not a complete reconstruction of its control flow or proof of runtime correctness. No credentials were read, no database was copied, no captured text was dumped, and no Goldfish configuration was changed.
 
 ## Directly observed
