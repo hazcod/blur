@@ -87,3 +87,20 @@ func TestExcerptThresholdSizesNeverDropTextSilently(t *testing.T) {
 		}
 	}
 }
+
+func TestExcerptClipsOnlyAtUTF8SourceBoundaries(t *testing.T) {
+	pieces := []string{"🙂甲", "é乙", "界🙂", "ñ丙"}
+	var refs []excerptPartRef
+	var text strings.Builder
+	for i, piece := range pieces {
+		start := text.Len()
+		text.WriteString(piece)
+		refs = append(refs, excerptPartRef{id: string(rune('a' + i)), start: start, end: text.Len()})
+	}
+	all := text.String()
+	head, headStart := clipExcerptSources(all, 0, refs, 2, false)
+	tail, tailStart := clipExcerptSources(all, 0, refs, 2, true)
+	if !utf8.ValidString(head) || !utf8.ValidString(tail) || head != pieces[0]+pieces[1] || tail != pieces[2]+pieces[3] || headStart != 0 || tailStart != len(head) {
+		t.Fatalf("source clipping split UTF-8 or selected the wrong parts: head=%q tail=%q starts=%d,%d", head, tail, headStart, tailStart)
+	}
+}

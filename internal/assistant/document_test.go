@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -132,6 +133,17 @@ type documentTestRetriever struct {
 	parts      []Evidence
 	candidates []Evidence
 	byID       map[string]Evidence
+}
+
+type cancelingDocumentRetriever struct {
+	*documentTestRetriever
+	cancel context.CancelFunc
+}
+
+func (r *cancelingDocumentRetriever) RetrieveSources(ctx context.Context, plan Plan, ids []string) (Retrieval, error) {
+	result, err := r.documentTestRetriever.RetrieveSources(ctx, plan, ids)
+	r.cancel()
+	return result, err
 }
 
 func (r *documentTestRetriever) Retrieve(context.Context, string) ([]Evidence, error) {
@@ -283,13 +295,182 @@ func TestWholeDocumentAskWithoutModelReturnsLabelledExcerptOfBothEnds(t *testing
 		t.Fatal(err)
 	}
 	text := result.Answer.Text
-	if result.Answer.InsufficientEvidence || !result.CoverageLimited || len(result.Sources) != 1 || result.Sources[0].SourceID != parts[0].SourceID {
-		t.Fatalf("unexpected result flags or citation: %+v", result)
+	if result.Answer.InsufficientEvidence || !result.CoverageLimited || len(result.Sources) != 2 || result.Sources[0].SourceID != parts[0].SourceID || result.Sources[1].SourceID != parts[1].SourceID || len(result.Answer.SourceIDs) != 2 || result.Answer.SourceIDs[1] != parts[1].SourceID {
+		t.Fatalf("unexpected result flags or citations: insufficient=%t limited=%t source_count=%d ids=%v", result.Answer.InsufficientEvidence, result.CoverageLimited, len(result.Sources), result.Answer.SourceIDs)
 	}
 	if !strings.Contains(text, "OPENING_MARK") || !strings.Contains(text, "CLOSING_MARK") || !strings.Contains(text, "No AI model is configured") {
 		t.Fatalf("excerpt lost an end or its model-less label: %q", text)
 	}
 	if len(text) > 1200+400+400 {
 		t.Fatalf("excerpt not bounded: %d bytes", len(text))
+	}
+	retriever.candidates = []Evidence{parts[1]} // Search may select a tail part first.
+	again, err := service.Ask(context.Background(), "Summarize the page about architecture")
+	if err != nil || len(again.Sources) != 2 || again.Sources[0].SourceID != parts[0].SourceID || again.Sources[1].SourceID != parts[1].SourceID {
+		t.Fatalf("selected tail part replaced the true excerpt sources: ids=%v err=%v", again.Answer.SourceIDs, err)
+	}
+}
+
+func TestModelFreeWholeDocumentExcerptsNeverQuoteUncitedParts(t *testing.T) {
+	const count = 30
+	family, edition, publication := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	var parts []Evidence
+	byID := make(map[string]Evidence)
+	for i := 0; i < count; i++ {
+		id := fmt.Sprintf("%064x", i+1)
+		text := fmt.Sprintf("PART%02d ", i)
+		part := Evidence{SourceID: id, AppID: "com.example.Browser", Text: text, Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartIndex: int64(i), PartCount: count, TotalBytes: count * int64(len(text)), Start: int64(i * len(text)), End: int64((i + 1) * len(text))}}
+		parts = append(parts, part)
+		byID[id] = part
+	}
+	r := &documentTestRetriever{parts: parts, candidates: []Evidence{parts[0]}, byID: byID}
+	result, err := NewService(r, nil, nil, 2048).Ask(context.Background(), "Summarize the whole page")
+	if err != nil || result.Answer.InsufficientEvidence || !result.CoverageLimited || len(result.Sources) == 0 || len(result.Sources) > MaxEvidenceItems || !strings.Contains(result.Answer.Text, "excerpt") || !strings.Contains(result.Answer.Text, "PART00") || !strings.Contains(result.Answer.Text, "PART29") {
+		t.Fatalf("many-part excerpt was not bounded and honestly labelled: %+v err=%v", result, err)
+	}
+	cited := make(map[string]bool)
+	for _, id := range result.Answer.SourceIDs {
+		cited[id] = true
+	}
+	for _, part := range parts {
+		quoted := strings.Contains(result.Answer.Text, strings.TrimSpace(part.Text))
+		if quoted && !cited[part.SourceID] {
+			t.Fatalf("quoted %q without its original source", part.Text)
+		}
+	}
+}
+
+func TestWholeDocumentDisclosesSampledSourcesForManySmallParts(t *testing.T) {
+	const count = 30
+	family, edition, publication := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	text := "The rollout owner is Mira. "
+	var parts []Evidence
+	byID := make(map[string]Evidence)
+	for i := 0; i < count; i++ {
+		id := fmt.Sprintf("%064x", i+1)
+		part := Evidence{SourceID: id, AppID: "com.example.Browser", Text: text, Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartIndex: int64(i), PartCount: count, TotalBytes: count * int64(len(text)), Start: int64(i * len(text)), End: int64((i + 1) * len(text))}}
+		parts = append(parts, part)
+		byID[id] = part
+	}
+	r := &documentTestRetriever{parts: parts, candidates: []Evidence{parts[0]}, byID: byID}
+	g := &documentTestGenerator{}
+	result, err := NewService(r, g, documentTestCounter{}, 2048).Ask(context.Background(), "Summarize the whole page")
+	if err != nil || result.Answer.InsufficientEvidence || !result.CoverageLimited || len(result.Sources) != MaxEvidenceItems || !strings.Contains(strings.ToLower(result.Answer.Text), "representative") || !strings.Contains(result.Answer.Text, "Mira") {
+		t.Fatalf("sampled source provenance was not disclosed: answer=%q source_count=%d limited=%t err=%v", result.Answer.Text, len(result.Sources), result.CoverageLimited, err)
+	}
+	if seen := strings.Count(strings.Join(g.seen, ""), text); seen != count {
+		t.Fatalf("model saw %d of %d original parts", seen, count)
+	}
+}
+
+func TestWholeDocumentRejectsDiscontinuousOrReplacedPart(t *testing.T) {
+	for _, mode := range []string{"model", "extractive"} {
+		for _, mutation := range []string{"offset", "publication"} {
+			t.Run(mode+"/"+mutation, func(t *testing.T) {
+				family, edition, publication := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+				parts := []Evidence{
+					{SourceID: strings.Repeat("1", 64), Text: "First part. ", Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartIndex: 0, PartCount: 2, TotalBytes: 24, Start: 0, End: 12}},
+					{SourceID: strings.Repeat("2", 64), Text: "Second part!", Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartIndex: 1, PartCount: 2, TotalBytes: 24, Start: 12, End: 24}},
+				}
+				if mutation == "offset" {
+					parts[1].Document.Start, parts[1].Document.End = 0, 12
+				} else {
+					parts[1].Document.Publication = strings.Repeat("d", 64)
+				}
+				r := &documentTestRetriever{parts: parts, candidates: []Evidence{parts[0]}, byID: map[string]Evidence{parts[0].SourceID: parts[0], parts[1].SourceID: parts[1]}}
+				var g Generator
+				var counter TokenCounter
+				if mode == "model" {
+					g, counter = &documentTestGenerator{}, documentTestCounter{}
+				}
+				result, err := NewService(r, g, counter, 2048).Ask(context.Background(), "Summarize the whole page")
+				if !errors.Is(err, ErrContext) || result.Answer.Text != "" {
+					t.Fatalf("changed part was published: answer=%q err=%v", result.Answer.Text, err)
+				}
+			})
+		}
+	}
+}
+
+func TestModelFreeWholeDocumentHandlesWhitespaceAtEitherEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, last, marker string
+		wantPart                  int
+	}{
+		{"trailing", "Beginning marker. " + strings.Repeat("x", 1600), strings.Repeat(" ", 1000), "Beginning marker.", 0},
+		{"leading", strings.Repeat(" ", 1600), "Ending marker.", "Ending marker.", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			total := len(tc.first) + len(tc.last)
+			family, edition, publication := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+			parts := []Evidence{
+				{SourceID: strings.Repeat("1", 64), Text: tc.first, Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartCount: 2, TotalBytes: int64(total), End: int64(len(tc.first))}},
+				{SourceID: strings.Repeat("2", 64), Text: tc.last, Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartIndex: 1, PartCount: 2, TotalBytes: int64(total), Start: int64(len(tc.first)), End: int64(total)}},
+			}
+			r := &documentTestRetriever{parts: parts, candidates: []Evidence{parts[0]}, byID: map[string]Evidence{parts[0].SourceID: parts[0], parts[1].SourceID: parts[1]}}
+			result, err := NewService(r, nil, nil, 2048).Ask(context.Background(), "Summarize the whole page")
+			if err != nil || !result.CoverageLimited || !strings.Contains(result.Answer.Text, tc.marker) || len(result.Answer.SourceIDs) != 1 || result.Answer.SourceIDs[0] != parts[tc.wantPart].SourceID {
+				t.Fatalf("whitespace obscured an available sourced excerpt: text=%q ids=%v err=%v", result.Answer.Text, result.Answer.SourceIDs, err)
+			}
+		})
+	}
+}
+
+func TestModelFreeWholeDocumentFindsTextBetweenWhitespaceEnds(t *testing.T) {
+	family, edition, publication := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	texts := []string{strings.Repeat(" ", 1600), "Middle marker.", strings.Repeat(" ", 1000)}
+	total := len(texts[0]) + len(texts[1]) + len(texts[2])
+	var parts []Evidence
+	byID := make(map[string]Evidence)
+	offset := 0
+	for i, text := range texts {
+		id := fmt.Sprintf("%064x", i+1)
+		part := Evidence{SourceID: id, Text: text, Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartIndex: int64(i), PartCount: 3, TotalBytes: int64(total), Start: int64(offset), End: int64(offset + len(text))}}
+		parts, byID[id], offset = append(parts, part), part, offset+len(text)
+	}
+	r := &documentTestRetriever{parts: parts, candidates: []Evidence{parts[0]}, byID: byID}
+	result, err := NewService(r, nil, nil, 2048).Ask(context.Background(), "Summarize the whole page")
+	if err != nil || !result.CoverageLimited || !strings.Contains(result.Answer.Text, "Middle marker.") || len(result.Answer.SourceIDs) != 1 || result.Answer.SourceIDs[0] != parts[1].SourceID {
+		t.Fatalf("middle text was not shown with its source: text=%q ids=%v err=%v", result.Answer.Text, result.Answer.SourceIDs, err)
+	}
+}
+
+func TestModelFreeWholeDocumentRejectsMissingOriginalOnReload(t *testing.T) {
+	family, edition, publication := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	first, last := "Beginning. "+strings.Repeat("x", 1600), "End marker."
+	total := len(first) + len(last)
+	parts := []Evidence{
+		{SourceID: strings.Repeat("1", 64), Text: first, Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartCount: 2, TotalBytes: int64(total), End: int64(len(first))}},
+		{SourceID: strings.Repeat("2", 64), Text: last, Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartIndex: 1, PartCount: 2, TotalBytes: int64(total), Start: int64(len(first)), End: int64(total)}},
+	}
+	r := &documentTestRetriever{parts: parts, candidates: []Evidence{parts[0]}, byID: map[string]Evidence{parts[0].SourceID: parts[0]}}
+	result, err := NewService(r, nil, nil, 2048).Ask(context.Background(), "Summarize the whole page")
+	if !errors.Is(err, ErrWholeDocumentChanged) || result.Answer.Text != "" {
+		t.Fatalf("missing tail source was published: text=%q err=%v", result.Answer.Text, err)
+	}
+}
+
+func TestModelFreeShortWholePageCitesEveryQuotedPart(t *testing.T) {
+	family, edition, publication := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	parts := []Evidence{
+		{SourceID: strings.Repeat("1", 64), Text: "First part. ", Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartCount: 2, TotalBytes: 24, End: 12}},
+		{SourceID: strings.Repeat("2", 64), Text: "Second part!", Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartIndex: 1, PartCount: 2, TotalBytes: 24, Start: 12, End: 24}},
+	}
+	r := &documentTestRetriever{parts: parts, candidates: []Evidence{parts[1]}, byID: map[string]Evidence{parts[0].SourceID: parts[0], parts[1].SourceID: parts[1]}}
+	result, err := NewService(r, nil, nil, 2048).Ask(context.Background(), "Summarize the whole page")
+	if err != nil || !strings.Contains(result.Answer.Text, "First part. Second part!") || len(result.Answer.SourceIDs) != 2 || result.Answer.SourceIDs[0] != parts[0].SourceID || result.Answer.SourceIDs[1] != parts[1].SourceID {
+		t.Fatalf("short page was missing original citations: text=%q ids=%v err=%v", result.Answer.Text, result.Answer.SourceIDs, err)
+	}
+}
+
+func TestModelFreeWholePageCancellationDuringSourceReloadDoesNotPublish(t *testing.T) {
+	id := strings.Repeat("1", 64)
+	source := Evidence{SourceID: id, Text: "A saved source."}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	retriever := &cancelingDocumentRetriever{documentTestRetriever: &documentTestRetriever{byID: map[string]Evidence{id: source}}, cancel: cancel}
+	result, err := NewService(retriever, nil, nil, 2048).extractiveWholeDocument(ctx, Plan{WholeDocument: true}, source)
+	if !errors.Is(err, context.Canceled) || result.Answer.Text != "" {
+		t.Fatalf("source reload cancellation published text: %q err=%v", result.Answer.Text, err)
 	}
 }

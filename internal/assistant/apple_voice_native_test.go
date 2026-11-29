@@ -90,6 +90,33 @@ func TestAppleNativeSyntheticCompactDocumentReduction(t *testing.T) {
 	t.Logf("compact native reduction retained both synthetic facts and %d sources in %d model calls", len(root.input.origins), r.requests)
 }
 
+func TestAppleNativeSyntheticWholePageUsesOriginalPartCitations(t *testing.T) {
+	if os.Getenv("BLUR_TEST_APPLE_HELPER") == "" {
+		t.Skip("requires the canonical helper beside the test binary")
+	}
+	first, last := "The Polaris rollout owner is Mira. ", "The release deadline is Friday."
+	family, edition, publication := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	parts := []Evidence{
+		{SourceID: strings.Repeat("1", 64), AppID: "com.example.synthetic", Text: first, Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartCount: 2, TotalBytes: int64(len(first) + len(last)), End: int64(len(first))}},
+		{SourceID: strings.Repeat("2", 64), AppID: "com.example.synthetic", Text: last, Document: DocumentProvenance{EditionID: edition, FamilyID: family, Publication: publication, PartIndex: 1, PartCount: 2, TotalBytes: int64(len(first) + len(last)), Start: int64(len(first)), End: int64(len(first) + len(last))}},
+	}
+	r := &documentTestRetriever{parts: parts, candidates: []Evidence{parts[0]}, byID: map[string]Evidence{parts[0].SourceID: parts[0], parts[1].SourceID: parts[1]}}
+	model, err := NewAppleGenerator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer model.CloseIdleConnections()
+	diagnostic := &appleVoiceNativeDiagnostic{LocalCompletion: model.client}
+	model.client = diagnostic
+	result, err := NewService(r, model, model, ContextTokenLimit).Ask(t.Context(), "Summarize the entire page about Polaris")
+	if err != nil || result.Direct || result.Answer.InsufficientEvidence || len(result.Sources) != 2 || !strings.Contains(strings.ToLower(result.Answer.Text), "mira") || !strings.Contains(strings.ToLower(result.Answer.Text), "friday") {
+		for i, response := range diagnostic.responses {
+			t.Logf("synthetic response %d: %s", i+1, response.Text)
+		}
+		t.Fatalf("native whole-page answer lost facts or source parts: text=%q sources=%d err=%v", result.Answer.Text, len(result.Sources), err)
+	}
+}
+
 func TestAppleNativeSyntheticLongGeneralQuestionUsesTokenBudget(t *testing.T) {
 	if os.Getenv("BLUR_TEST_APPLE_HELPER") == "" {
 		t.Skip("requires the canonical helper beside the test binary")

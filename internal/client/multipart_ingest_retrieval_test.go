@@ -207,12 +207,36 @@ func TestNativeMultipartTailReachesPublicSearchAndAskThenWholeSourceDeletion(t *
 	if wholeGenerator.mapText.String() != documentText {
 		t.Fatalf("selected model did not receive every captured byte in order: got %d, want %d", wholeGenerator.mapText.Len(), len(documentText))
 	}
+	offline, err := assistant.NewService(client, nil, nil, assistant.ContextTokenLimit).Ask(ctx, "Summarize the entire page")
+	if err != nil || !offline.Direct || !offline.CoverageLimited || len(offline.Sources) < 2 || !slices.Contains(offline.Answer.SourceIDs, hits[0].SourceID) || !strings.Contains(offline.Answer.Text, "rollback owner is Mira") {
+		t.Fatalf("model-free page excerpt lost its original tail citation: sources=%d ids=%v err=%v", len(offline.Sources), offline.Answer.SourceIDs, err)
+	}
+	if !strings.Contains(offline.Sources[0].Text, "Compiler implementation details") {
+		t.Fatal("model-free page excerpt did not cite its beginning")
+	}
+	dated, err := assistant.NewService(client, nil, nil, assistant.ContextTokenLimit).Ask(ctx, "Summarize the entire page from today")
+	if err != nil || !dated.Direct || !slices.Contains(dated.Answer.SourceIDs, hits[0].SourceID) || !strings.Contains(dated.Answer.Text, "rollback owner is Mira") {
+		t.Fatalf("dated model-free page lost its original tail citation: sources=%d ids=%v err=%v", len(dated.Sources), dated.Answer.SourceIDs, err)
+	}
+	if dated.Publication == nil || !dated.Publication.Publish(func() {}) {
+		t.Fatal("whole-document result did not retain a live publication fence")
+	}
+	if _, _, err := client.RetrieveWholeDocumentSources(ctx, wrongPublication, dated.Answer.SourceIDs); !errors.Is(err, assistant.ErrWholeDocumentChanged) {
+		t.Fatalf("source reload accepted a different publication: %v", err)
+	}
+	nativeAsk, err := client.AskMemory(ctx, "Summarize the entire page from today")
+	if err != nil || nativeAsk.Publication == nil || !nativeAsk.Publication.Publish(func() {}) || !slices.Contains(nativeAsk.Answer.SourceIDs, hits[0].SourceID) {
+		t.Fatalf("native Ask did not retain its exact source publication: ids=%v err=%v", nativeAsk.Answer.SourceIDs, err)
+	}
 	deleter, err := deletion.NewService(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = deleter.DeleteSource(ctx, hits[0].SourceID); err != nil {
 		t.Fatal(err)
+	}
+	if nativeAsk.Publication.Publish(func() {}) {
+		t.Fatal("deleted document remained publishable through an old result")
 	}
 	if _, found, err := store.GetCapture(ctx, summary.ContentID()); err != nil || found {
 		t.Fatal("deleting tail retained whole source", found, err)
