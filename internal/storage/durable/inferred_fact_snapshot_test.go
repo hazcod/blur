@@ -3,6 +3,8 @@ package durable
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hazcod/blur/internal/knowledge"
@@ -239,5 +241,228 @@ func TestOverflowConfirmationPreservesLegacyFactCursor(t *testing.T) {
 	}
 	if _, err = s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{After: snapshot.Next, Revision: snapshot.Revision, Limit: 1}); !errors.Is(err, enrich.ErrStale) {
 		t.Fatalf("confirmation did not fence snapshot: %v", err)
+	}
+}
+
+func TestInferredFactSnapshotResumesAtPhysicalReadBudget(t *testing.T) {
+	ctx := context.Background()
+	path, key := durableTestPath(t), durableTestKey(t, 0xe8)
+	s, err := OpenDurable(path, key, CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
+	seedSparseInferredFacts(t, s, id, 30, 1)
+	var revision, after string
+	var facts []knowledge.Fact
+	for step := 0; ; step++ {
+		if step > 30 {
+			t.Fatal("snapshot did not make bounded progress")
+		}
+		page, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{After: after, Revision: revision, Limit: 30, MaxReadOps: 3, MaxReadBytes: 6 << 20})
+		if err != nil {
+			t.Fatalf("page %d: %v", step, err)
+		}
+		if page.Revision == "" || revision != "" && page.Revision != revision {
+			t.Fatalf("revision changed: %+v", page)
+		}
+		revision = page.Revision
+		facts = append(facts, page.Facts...)
+		if !page.HasMore {
+			break
+		}
+		if page.Next == "" || page.Next == after {
+			t.Fatalf("cursor did not advance: %+v", page)
+		}
+		after = page.Next
+		if step == 0 {
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			s, err = OpenDurable(path, key, OpenExisting)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if len(facts) != 30 {
+		t.Fatalf("read %d facts, want 30", len(facts))
+	}
+	for i, fact := range facts {
+		if fact.ID != fmt.Sprintf("fact-%03d", i) {
+			t.Fatalf("fact %d: %+v", i, fact)
+		}
+	}
+}
+
+func TestInferredFactSnapshotBudgetNeverPublishesPartiallyCheckedFact(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xe9), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
+	seedSparseInferredFacts(t, s, id, 2, 1)
+	source := strings.Repeat("a", 64)
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		record, _, err := s.readInferredRecord(tx.writer, id)
+		if err != nil {
+			return err
+		}
+		if err := tx.appendInferredSource(&record, source); err != nil {
+			return err
+		}
+		page, err := s.readInferredFactPage(tx.writer, id, 1)
+		if err != nil {
+			return err
+		}
+		page.Facts[0].Sources = []knowledge.Source{{ID: source}}
+		if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, 1), mustJSON(page)); err != nil {
+			return err
+		}
+		return tx.putInferredRecord(record, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{Limit: 2, MaxReadOps: 3, MaxReadBytes: 6 << 20})
+	if err != nil || !first.HasMore || len(first.Facts) != 1 || first.Facts[0].ID != "fact-000" {
+		t.Fatalf("partially checked claim escaped: %+v, %v", first, err)
+	}
+	second, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{After: first.Next, Revision: first.Revision, Limit: 2, MaxReadOps: 3, MaxReadBytes: 6 << 20})
+	if err != nil || second.HasMore || len(second.Facts) != 1 || second.Facts[0].ID != "fact-001" {
+		t.Fatalf("unchecked claim did not resume: %+v, %v", second, err)
+	}
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		record, _, err := s.readInferredRecord(tx.writer, id)
+		if err != nil {
+			return err
+		}
+		if err := tx.appendInferredFact(&record, knowledge.Fact{ID: "late", Text: "A later correction", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}); err != nil {
+			return err
+		}
+		return tx.putInferredRecord(record, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{After: first.Next, Revision: first.Revision, Limit: 2, MaxReadOps: 3, MaxReadBytes: 6 << 20})
+	if !errors.Is(err, enrich.ErrStale) || len(stale.Facts) != 0 {
+		t.Fatalf("old snapshot survived mutation: %+v, %v", stale, err)
+	}
+}
+
+func TestInferredFactSnapshotResumesBudgetedSourceDirectory(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xea), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id, original := seedLargeSourceFactCursor(t, s)
+	var revision, after string
+	for step := 0; ; step++ {
+		if step > 100 {
+			t.Fatal("source-directory scan did not advance")
+		}
+		page, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{After: after, Revision: revision, Limit: 1, MaxReadOps: 8, MaxReadBytes: 6 << 20})
+		if err != nil {
+			t.Fatalf("source scan step %d: %v", step, err)
+		}
+		if page.Revision == "" || revision != "" && revision != page.Revision {
+			t.Fatalf("snapshot revision changed: %+v", page)
+		}
+		revision = page.Revision
+		if page.HasMore {
+			if len(page.Facts) != 0 || page.Next == "" || page.Next == after {
+				t.Fatalf("unverified fact or nonadvancing scan: %+v", page)
+			}
+			after = page.Next
+			continue
+		}
+		if len(page.Facts) != 1 || len(page.Facts[0].Sources) != 3 || page.Facts[0].Sources[0] != original.Sources[0] || page.Facts[0].Sources[1] != original.Sources[1] || !page.Facts[0].Sources[2].UserAuthored {
+			t.Fatalf("source verification lost or invented support: %+v", page)
+		}
+		break
+	}
+}
+
+func TestBudgetedSourceCursorRejectsTamperingAndMutation(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xeb), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id, _ := seedLargeSourceFactCursor(t, s)
+	first, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{Limit: 1, MaxReadOps: 8, MaxReadBytes: 6 << 20})
+	if err != nil || !first.HasMore || first.Next == "" || len(first.Facts) != 0 {
+		t.Fatalf("initial budgeted scan: %+v, %v", first, err)
+	}
+	tampered := []byte(first.Next)
+	if tampered[8] == 'A' {
+		tampered[8] = 'B'
+	} else {
+		tampered[8] = 'A'
+	}
+	if page, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{After: string(tampered), Revision: first.Revision, Limit: 1, MaxReadOps: 8, MaxReadBytes: 6 << 20}); !errors.Is(err, enrich.ErrInvalid) || len(page.Facts) != 0 {
+		t.Fatalf("tampered cursor accepted: %+v, %v", page, err)
+	}
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		record, _, err := s.readInferredRecord(tx.writer, id)
+		if err != nil {
+			return err
+		}
+		if err := tx.appendInferredSource(&record, strings.Repeat("b", 64)); err != nil {
+			return err
+		}
+		return tx.putInferredRecord(record, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{After: first.Next, Revision: first.Revision, Limit: 1, MaxReadOps: 8, MaxReadBytes: 6 << 20}); !errors.Is(err, enrich.ErrStale) || len(page.Facts) != 0 {
+		t.Fatalf("stale source cursor survived mutation: %+v, %v", page, err)
+	}
+}
+
+func TestInferredFactSnapshotResumesBudgetedMediumSourceDirectory(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xec), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id, original := seedLargeSourceFactCursor(t, s)
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		record, _, err := s.readInferredRecord(tx.writer, id)
+		if err != nil {
+			return err
+		}
+		record.SourcePageCount, record.SourceCount = 12, 12
+		return tx.putInferredRecord(record, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var revision, after string
+	for step := 0; ; step++ {
+		if step > 20 {
+			t.Fatal("medium directory did not advance")
+		}
+		page, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{After: after, Revision: revision, Limit: 1, MaxReadOps: 8, MaxReadBytes: 6 << 20})
+		if err != nil {
+			t.Fatalf("medium source scan step %d: %v", step, err)
+		}
+		revision = page.Revision
+		if page.HasMore {
+			if len(page.Facts) != 0 || page.Next == "" || page.Next == after {
+				t.Fatalf("unverified or stalled scan: %+v", page)
+			}
+			after = page.Next
+			continue
+		}
+		if len(page.Facts) != 1 || len(page.Facts[0].Sources) != 2 || page.Facts[0].Sources[0] != original.Sources[0] || !page.Facts[0].Sources[1].UserAuthored {
+			t.Fatalf("incorrect medium directory support: %+v", page)
+		}
+		break
 	}
 }

@@ -625,7 +625,7 @@ func TestNameLookupsReportIncompleteFactWindows(t *testing.T) {
 	}
 }
 
-func TestNameLookupsReportFilteredWindowWithoutExposingObsoleteSubject(t *testing.T) {
+func TestNameLookupsRetainContinuationWithoutExposingObsoleteFacts(t *testing.T) {
 	ctx := context.Background()
 	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x94), CreateNew)
 	if err != nil {
@@ -666,12 +666,18 @@ func TestNameLookupsReportFilteredWindowWithoutExposingObsoleteSubject(t *testin
 		t.Fatal(err)
 	}
 	entities, limited, err := s.FindInferredKnowledgeByNames(ctx, []string{"Atlas"}, 8)
-	if err != nil || len(entities) != 0 || !limited {
-		t.Fatalf("exact lookup exposed stale subject or claimed complete recall: entities=%+v limited=%t err=%v", entities, limited, err)
+	if err != nil || len(entities) != 1 || len(entities[0].Facts) != 0 || !entities[0].FactsHasMore || !limited {
+		t.Fatalf("exact lookup exposed stale facts or lost its continuation: entities=%+v limited=%t err=%v", entities, limited, err)
 	}
 	parts, limited, err := s.FindInferredKnowledgeByNamePartsInScope(ctx, []string{"Atlas"}, 8, nil, nil, nil, nil)
-	if err != nil || len(parts) != 0 || !limited {
-		t.Fatalf("name-part lookup exposed stale subject or claimed complete recall: entities=%+v limited=%t err=%v", parts, limited, err)
+	if err != nil || len(parts) != 1 || len(parts[0].Facts) != 0 || !parts[0].FactsHasMore || !limited {
+		t.Fatalf("name-part lookup exposed stale facts or lost its continuation: entities=%+v limited=%t err=%v", parts, limited, err)
+	}
+	for _, entity := range []knowledge.Entity{entities[0], parts[0]} {
+		page, err := s.ListInferredFactsPage(ctx, id, knowledge.FactPageRequest{After: entity.FactsNext, Limit: 8})
+		if err != nil || len(page.Facts) != 1 || page.Facts[0].ID != "fact-136" || page.HasMore {
+			t.Fatalf("continuation did not reach the current fact: %+v err=%v", page, err)
+		}
 	}
 }
 

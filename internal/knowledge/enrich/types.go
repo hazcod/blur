@@ -118,7 +118,8 @@ type FactSnapshotRequest struct {
 	Revision string
 	Limit    int
 	// Optional physical read limits; both must be set together. Exhaustion
-	// returns ErrCapacity without publishing a partial page.
+	// returns a checked prefix and advancing cursor when possible, otherwise
+	// ErrCapacity. A partially checked fact is never returned.
 	MaxReadOps   int
 	MaxReadBytes int
 }

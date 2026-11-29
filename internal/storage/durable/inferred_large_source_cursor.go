@@ -153,10 +153,16 @@ func (s *Store) scanLargeFactSources(reader bolt.Reader, record inferredRecord, 
 		}
 		return true
 	}
+	scanStart := cursor.Scan
 	for cursor.Scan < record.SourcePageCount && reads < maxFactContinuationSourcePages && !allLinked() {
 		index := cursor.Scan
 		stored, err := read(index)
 		if err != nil {
+			// Previously authenticated hints were rechecked above. Preserve only
+			// fully scanned pages; an unfinished page must be retried.
+			if budget, ok := reader.(*inferredReadBudget); ok && budget.exhausted && cursor.Scan > scanStart {
+				return cursor, linked, false, nil
+			}
 			return largeSourceFactCursor{}, nil, false, err
 		}
 		for i, source := range fact.Sources {

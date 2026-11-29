@@ -353,12 +353,24 @@ func (s *Store) deferLargeSourceInferredRecord(reader bolt.Reader, record *infer
 	if !deferSubject {
 		return false, nil
 	}
+	deferUnloadedInferredRecord(record)
+	return true, nil
+}
+
+// A name can still identify a subject when bounded reads cannot hydrate its
+// facts. Expose a cursor from the beginning, not unchecked derived claims.
+func maskUnverifiedInferredRecord(record *inferredRecord) {
 	record.Entity.Facts = nil
+	record.Entity.OpenLoops = nil
+	record.Entity.RelatedIDs = nil
 	record.Entity.ActivitySourceIDs = nil
 	record.Sources = nil
+}
+
+func deferUnloadedInferredRecord(record *inferredRecord) {
+	maskUnverifiedInferredRecord(record)
 	record.factWindowPage, record.factWindowOffset = 0, 0
 	record.factWindowMore = record.FactCount > 0
-	return true, nil
 }
 
 func (s *Store) loadInferredFactWindow(reader bolt.Reader, record *inferredRecord) error {
@@ -703,6 +715,28 @@ const (
 	maxFactContinuationSourceChecks = 256
 )
 
+// Small physical budgets may require the authenticated directory cursor even
+// for fewer than 128 pages. Reserve enough room for the worst-case page and
+// note-currentness reads instead of repeatedly restarting an oversized load.
+func boundedFactSourceScan(reader bolt.Reader, pages, sources int) bool {
+	if pages > maxFactContinuationSourcePages {
+		return true
+	}
+	budget, ok := reader.(*inferredReadBudget)
+	if !ok {
+		return false
+	}
+	if pages > budget.maxOps-budget.ops-2*sources {
+		return true
+	}
+	maxBytes := budget.maxBytes
+	if maxBytes == 0 {
+		maxBytes = bolt.MaxTransactionBytes
+	}
+	remaining := maxBytes - budget.bytes - bolt.MaxValueBytes - bolt.MaxKeyBytes - 2*sources*(bolt.MaxKeyBytes+2048)
+	return remaining < 0 || pages > remaining/((16<<10)+bolt.MaxKeyBytes+1024)
+}
+
 func (s *Store) ListInferredFactsPage(ctx context.Context, entityID string, request knowledge.FactPageRequest) (knowledge.FactPage, error) {
 	page, _, err := s.listInferredFactsPage(ctx, entityID, request, "", false, 0, 0)
 	return page, err
@@ -736,6 +770,7 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 	page := knowledge.FactPage{Facts: []knowledge.Fact{}}
 	revision := ""
 	var budget *inferredReadBudget
+	var resumeNext, resumeSourceNext string
 	err = s.view(ctx, func(reader bolt.Reader) error {
 		if maxReadOps > 0 {
 			budget = &inferredReadBudget{reader: reader, maxOps: maxReadOps, maxBytes: maxReadBytes}
@@ -808,6 +843,10 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 		}
 		currentSources := make(map[string]bool)
 		progressed := false
+		// Only checkpoint after a whole fact or physical page was processed.
+		// In particular, a budget exhausted halfway through a fact must retry
+		// that fact instead of publishing incomplete source validation.
+		checkpoint := func() { resumeNext = inferredFactCursor(record, pageIndex, position) }
 	readPages:
 		for pagesRead := 0; len(page.Facts) < request.Limit && pagesRead < maxFactContinuationPageReads; pagesRead++ {
 			var facts []knowledge.Fact
@@ -839,7 +878,7 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 						needsDirectory = true
 					}
 				}
-				if needsDirectory && record.SourcePageCount > maxFactContinuationSourcePages {
+				if needsDirectory && boundedFactSourceScan(reader, record.SourcePageCount, len(fact.Sources)) {
 					if progressed {
 						break readPages
 					}
@@ -852,6 +891,10 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 						page.Next = s.encodeLargeSourceFactCursor(next)
 						return nil
 					}
+					// The complete directory scan may still be followed by note
+					// currentness reads. Keep its authenticated checkpoint until
+					// the whole fact has passed those checks.
+					resumeSourceNext = s.encodeLargeSourceFactCursor(next)
 					linkedSources, sourceDirectoryLoaded, largeResolved = linked, true, true
 				}
 				for _, source := range fact.Sources {
@@ -903,6 +946,7 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 				}
 				position++
 				progressed = true
+				checkpoint()
 				if largeResolved {
 					if position == len(facts) {
 						pageIndex++
@@ -917,6 +961,7 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 			pageIndex++
 			position = 0
 			progressed = true
+			checkpoint()
 			if record.FactPagesVersion == 1 && pageIndex >= record.FactPageCount || record.FactPagesVersion == 0 && pageIndex > record.FactPageCount {
 				break
 			}
@@ -930,6 +975,19 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 	if budget != nil && budget.exhausted {
 		if ctx.Err() != nil {
 			return knowledge.FactPage{}, "", ctx.Err()
+		}
+		// A large source-directory scan can checkpoint within a single fact
+		// using its authenticated cursor, before any fact is admitted.
+		if err == nil && page.HasMore && page.Next != "" && page.Next != request.After {
+			return page, revision, nil
+		}
+		if len(page.Facts) == 0 && resumeSourceNext != "" && resumeSourceNext != request.After {
+			page.Next, page.HasMore = resumeSourceNext, true
+			return page, revision, nil
+		}
+		if resumeNext != "" && resumeNext != request.After {
+			page.Next, page.HasMore = resumeNext, true
+			return page, revision, nil
 		}
 		return knowledge.FactPage{}, "", enrich.ErrCapacity
 	}
@@ -1275,6 +1333,9 @@ func (s *Store) ListInferredKnowledge(ctx context.Context, request enrich.PageRe
 				}
 			}
 			if len(record.Entity.Facts) > 0 || record.factWindowMore {
+				if len(record.Entity.Facts) == 0 {
+					maskUnverifiedInferredRecord(&record)
+				}
 				entity := decorateInferredEntity(record)
 				encoded := mustJSON(entity)
 				size := len(encoded) + 1 // Array separator; reserve envelope space below.
@@ -1354,6 +1415,7 @@ func (s *Store) GetInferredKnowledge(ctx context.Context, id string) (knowledge.
 			return nil
 		}
 		if len(record.Entity.Facts) == 0 {
+			maskUnverifiedInferredRecord(&record)
 			return nil // Later pages have not been checked yet.
 		}
 		return s.connectInferred(reader, &record)
@@ -1399,14 +1461,23 @@ func (s *Store) FindInferredKnowledge(ctx context.Context, name string) ([]knowl
 			if !found {
 				return ErrCorrupt
 			}
-			if err := s.loadInferredFactWindow(budget, &record); err != nil {
+			deferred, err := s.deferLargeSourceInferredRecord(budget, &record)
+			if err != nil {
 				return capacity(err)
 			}
-			if err := s.currentInferredRecord(budget, &record); err != nil {
-				return capacity(err)
+			if !deferred {
+				if err := s.loadInferredFactWindow(budget, &record); err != nil {
+					return capacity(err)
+				}
+				if err := s.currentInferredRecord(budget, &record); err != nil {
+					return capacity(err)
+				}
+			}
+			if len(record.Entity.Facts) == 0 && !record.factWindowMore {
+				continue
 			}
 			if len(record.Entity.Facts) == 0 {
-				continue
+				maskUnverifiedInferredRecord(&record)
 			}
 			entity := decorateInferredEntity(record)
 			encoded := mustJSON(entity)
@@ -1491,25 +1562,38 @@ func (s *Store) FindInferredKnowledgeByNamesInScope(ctx context.Context, names [
 			if len(appIDs) > 0 && !slices.Contains(appIDs, app) || len(domains) > 0 && !slices.Contains(domains, domain) {
 				return false, nil
 			}
-			if err := s.loadInferredFactWindow(budget, &record); err != nil {
+			deferred, err := s.deferLargeSourceInferredRecord(budget, &record)
+			if err != nil {
 				if budget.exhausted {
 					hasMore = true
 					return true, nil
 				}
 				return false, err
 			}
-			if err := s.currentInferredRecord(budget, &record); err != nil {
-				if budget.exhausted {
-					hasMore = true
-					return true, nil
+			if !deferred {
+				if err := s.loadInferredFactWindow(budget, &record); err != nil {
+					if budget.exhausted {
+						hasMore = true
+						return true, nil
+					}
+					return false, err
 				}
-				return false, err
+				if err := s.currentInferredRecord(budget, &record); err != nil {
+					if budget.exhausted {
+						hasMore = true
+						return true, nil
+					}
+					return false, err
+				}
 			}
 			// Later pages may contain current evidence or a correction even
 			// when this bounded window is empty after note filtering.
 			hasMore = hasMore || record.factWindowMore
-			if len(record.Entity.Facts) == 0 {
+			if len(record.Entity.Facts) == 0 && !record.factWindowMore {
 				return false, nil
+			}
+			if len(record.Entity.Facts) == 0 {
+				maskUnverifiedInferredRecord(&record)
 			}
 			if len(entities) == limit {
 				hasMore = true

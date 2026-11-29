@@ -416,10 +416,10 @@ type partCandidate struct {
 }
 
 // loadCost bounds the reads loadInferredFactWindow and currentInferredRecord
-// perform for one record: fact pages, source pages, and two note lookups per
-// source.
+// perform for one record: fact pages, a source-page probe and load, and two
+// note lookups per source.
 func loadCost(record inferredRecord) int {
-	return 1 + min(record.FactPageCount, maxFactPageReads) + record.SourcePageCount + 2*(len(record.Sources)+record.SourcePageCount*inferredSourcePageSize)
+	return 1 + min(record.FactPageCount, maxFactPageReads) + 2*record.SourcePageCount + 2*(len(record.Sources)+record.SourcePageCount*inferredSourcePageSize)
 }
 
 // FindInferredKnowledgeByNamePartsInScope finds entities whose names contain
@@ -551,27 +551,43 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 			record := records[id]
 			cost := loadCost(record)
 			if cost > loadBudget {
+				// Metadata is already validated; preserve a resumable identity
+				// instead of dropping a large candidate before its facts are read.
+				deferUnloadedInferredRecord(&record)
 				hasMore = true
-				return nil
-			}
-			loadBudget -= cost
-			if err := s.loadInferredFactWindow(budget, &record); err != nil {
-				if budget.exhausted {
-					hasMore = true
-					return nil
+			} else {
+				loadBudget -= cost
+				deferred, err := s.deferLargeSourceInferredRecord(budget, &record)
+				if err != nil {
+					if budget.exhausted {
+						hasMore = true
+						return nil
+					}
+					return err
 				}
-				return err
-			}
-			if err := s.currentInferredRecord(budget, &record); err != nil {
-				if budget.exhausted {
-					hasMore = true
-					return nil
+				if !deferred {
+					if err := s.loadInferredFactWindow(budget, &record); err != nil {
+						if budget.exhausted {
+							hasMore = true
+							return nil
+						}
+						return err
+					}
+					if err := s.currentInferredRecord(budget, &record); err != nil {
+						if budget.exhausted {
+							hasMore = true
+							return nil
+						}
+						return err
+					}
 				}
-				return err
 			}
 			hasMore = hasMore || record.factWindowMore
-			if len(record.Entity.Facts) == 0 {
+			if len(record.Entity.Facts) == 0 && !record.factWindowMore {
 				continue
+			}
+			if len(record.Entity.Facts) == 0 {
+				maskUnverifiedInferredRecord(&record)
 			}
 			if len(entities) == limit {
 				hasMore = true

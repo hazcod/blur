@@ -64,6 +64,50 @@ func TestNoteRetirementSweepRecoversOldHistoryAfterReopen(t *testing.T) {
 	if err != nil || found && len(before.Facts) != 0 {
 		t.Fatalf("fixture did not hide the current claim: %+v %t %v", before, found, err)
 	}
+	// Name lookup must preserve a resumable subject even when every fact in
+	// its first physical window belongs to an obsolete note revision.
+	byName, err := s.FindInferredKnowledge(ctx, "Atlas")
+	if err != nil || len(byName) != 1 || byName[0].ID != id || !byName[0].FactsHasMore || byName[0].FactsNext == "" {
+		t.Fatalf("name lookup lost deferred subject: %+v %v", byName, err)
+	}
+	byNames, more, err := s.FindInferredKnowledgeByNamesInScope(ctx, []string{"Atlas"}, 4, nil, nil)
+	if err != nil || !more || len(byNames) != 1 || byNames[0].ID != id || !byNames[0].FactsHasMore || byNames[0].FactsNext == "" {
+		t.Fatalf("batch name lookup lost deferred subject: %+v more=%t %v", byNames, more, err)
+	}
+	byPart, more, err := s.FindInferredKnowledgeByNamePartsInScope(ctx, []string{"Atlas"}, 4, nil, nil, []knowledge.Kind{knowledge.Project}, nil)
+	if err != nil || !more || len(byPart) != 1 || byPart[0].ID != id || !byPart[0].FactsHasMore || byPart[0].FactsNext == "" {
+		t.Fatalf("name-part lookup lost deferred subject: %+v more=%t %v", byPart, more, err)
+	}
+	// Even before background repair, bounded snapshot reads can advance past
+	// obsolete revisions and recover the current claim without reviving them.
+	for _, cfg := range []struct{ ops, limit, maxPages int }{{64, 16, 100}, {384, 64, 4}} {
+		var revision, cursor string
+		var current []knowledge.Fact
+		for step := 0; ; step++ {
+			if step >= cfg.maxPages {
+				t.Fatalf("snapshot did not reach current revision within %d pages at %d operations", cfg.maxPages, cfg.ops)
+			}
+			page, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{After: cursor, Revision: revision, Limit: cfg.limit, MaxReadOps: cfg.ops, MaxReadBytes: 6 << 20})
+			if err != nil {
+				t.Fatalf("bounded note snapshot %d: %v", step, err)
+			}
+			if page.Revision == "" || revision != "" && page.Revision != revision {
+				t.Fatalf("inconsistent snapshot revision: %+v", page)
+			}
+			revision = page.Revision
+			current = append(current, page.Facts...)
+			if !page.HasMore {
+				break
+			}
+			if page.Next == "" || page.Next == cursor {
+				t.Fatalf("snapshot failed to advance: %+v", page)
+			}
+			cursor = page.Next
+		}
+		if len(current) != 1 || len(current[0].Sources) != 1 || current[0].Sources[0].ID != doc.SourceID {
+			t.Fatalf("snapshot failed to recover only the current note: %+v", current)
+		}
+	}
 	maintenance, ok := any(s).(interface {
 		ResumeNoteClaimRetirement(context.Context) (bool, bool, bool, error)
 	})
