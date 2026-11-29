@@ -60,19 +60,22 @@ atomically with their claims.
 After retirement, eligible version-1 fact pages are packed atomically in
 existing order, with older continuation cursors fenced. This keeps the current
 fact reachable through at least 300 consecutive note revisions in the tested
-case. Oversized sparse fact layouts now also pack incrementally in order, with
-cursor fencing and restart-safe progress. Packing and subsequent retirement can
-take multiple background passes. Fully occupied or byte-full large layouts, or
-many live facts, can still exhaust the initial scan budget and require staged traversal. Larger
-subjects and subjects whose only obsolete claims are shared still require a
-staged, edge-aware retirement sweep. Legacy duplicate source links are left
+case. Oversized fact layouts now also retire eligible proposed facts from provably
+older note revisions one page at a time, retaining their links and receipts.
+Sparse layouts pack incrementally in order, with cursor fencing and restart-safe
+progress. Both operations can take multiple background passes. Many live facts,
+or obsolete facts protected by confirmations, shared support or correction
+edges, can still exhaust the initial scan budget and require staged traversal.
+Subjects whose only obsolete claims are shared still require a staged,
+edge-aware retirement sweep. Legacy duplicate source links are left
 intact until their counts can be repaired safely.
 
 For oversized source directories, a bounded, restart-safe scan reclaims empty
 pages and moves tail links into available space in earlier pages. It preserves
 source links, duplicate multiplicity and fact cursors, though packing can change
 the activity preview order. Fully occupied or duplicate-blocked large pages
-still require staged cleanup.
+still require staged cleanup; when more than eight such source pages remain,
+ordinary source retirement cannot yet remove their obsolete links or receipts.
 
 A local background sweep resumes the directory after restart without a model
 and revisits subjects periodically, including those whose earlier cleanup was

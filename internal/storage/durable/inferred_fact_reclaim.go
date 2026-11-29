@@ -71,8 +71,14 @@ func (tx *Tx) reclaimSparseInferredFactPage(record inferredRecord) (changed bool
 			scan++
 		}
 		record.ReclaimFactPage, record.ReclaimFactScan = dest, scan
+		priorEpoch := record.FactCursorEpoch
 		if err := rotateInferredFactCursor(&record); err != nil {
 			return false, start, false, err
+		}
+		// The retirement scan is circular. Keep its place across our own
+		// packing; it will revisit any facts moved behind it on the next pass.
+		if record.RetireFactEpoch == priorEpoch {
+			record.RetireFactEpoch = record.FactCursorEpoch
 		}
 		record.ReclaimFactEpoch = record.FactCursorEpoch
 		if err := tx.putInferredRecord(record, true); err != nil {
@@ -100,8 +106,12 @@ func (tx *Tx) reclaimSparseInferredFactPage(record inferredRecord) (changed bool
 		}
 		record.FactPageCount--
 		record.ReclaimFactPage, record.ReclaimFactScan = dest, min(scan, record.FactPageCount)
+		priorEpoch := record.FactCursorEpoch
 		if err := rotateInferredFactCursor(&record); err != nil {
 			return false, start, false, err
+		}
+		if record.RetireFactEpoch == priorEpoch {
+			record.RetireFactEpoch = record.FactCursorEpoch
 		}
 		record.ReclaimFactEpoch = record.FactCursorEpoch
 		if err := tx.putInferredRecord(record, true); err != nil {

@@ -92,16 +92,34 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 		if err != nil || !found {
 			return err
 		}
+		factScanMore := false
+		if record.FactPageCount > maxRetirementFactPages {
+			retired, factScanMore, err = tx.retireOversizedNoteFactPage(&record)
+			if err != nil || retired {
+				done = !factScanMore
+				return err
+			}
+		}
+		sourceScanMore := false
 		if record.SourcePageCount > maxRetirementSourcePages {
 			var more bool
 			retired, startIndex, more, err = tx.reclaimSparseInferredSourcePage(record)
-			done = !more
-			return err
+			sourceScanMore = more
+			if err != nil || retired || record.FactPageCount <= maxRetirementFactPages {
+				done = !more && !factScanMore
+				return err
+			}
+			// The source scan may have persisted its cursor. Reload it before
+			// saving fact-page progress in this same transaction.
+			record, _, err = s.readInferredRecord(tx.writer, id)
+			if err != nil {
+				return err
+			}
 		}
 		if record.FactPageCount > maxRetirementFactPages {
 			var more bool
 			retired, startIndex, more, err = tx.reclaimSparseInferredFactPage(record)
-			done = !more
+			done = !more && !factScanMore && !sourceScanMore
 			return err
 		}
 		if !force && record.FactCount < knowledge.MaxFacts && record.FactPageCount <= maxFactPageReads {
