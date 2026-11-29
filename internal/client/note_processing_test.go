@@ -16,6 +16,7 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/tasks"
 )
 
 type noteProcessingExtractor struct {
@@ -290,5 +291,108 @@ func TestSavedNoteReceiptPrecedesBackgroundTaskSuggestions(t *testing.T) {
 	}
 	if receipt.Processing != notes.ProcessingQueued {
 		t.Fatal("receipt did not distinguish queued work from completed suggestions", receipt.Processing)
+	}
+}
+
+func TestBackgroundNoteSuggestionsIncludeImplicitWorkAlongsideExplicitTodo(t *testing.T) {
+	c, store, extractor, _ := noteProcessingFixture(t)
+	receipt, err := c.AddNote("TODO: Review the draft\nAfter our meeting, send the revised draft.")
+	if err != nil || receipt.Processing != notes.ProcessingQueued || len(receipt.Proposals) != 1 || receipt.Proposals[0].Text != "Review the draft" {
+		t.Fatalf("receipt did not preserve the explicit todo and queue the remaining note: %+v %v", receipt, err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(time.Second):
+		t.Fatal("explicit todo prevented background interpretation of the rest of the note")
+	}
+	extractor.unblock()
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+	snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 2 || len(snapshot.ConfirmedTodos) != 0 {
+		t.Fatalf("saved note did not retain both unconfirmed suggestions: %+v %v", snapshot.TodoCandidates, err)
+	}
+	for _, item := range snapshot.TodoCandidates {
+		if len(item.SourceIDs) != 1 || item.SourceIDs[0] != receipt.SourceID {
+			t.Fatalf("suggestion lost original source: %+v", item)
+		}
+	}
+}
+
+func TestBackgroundNoteSuggestionsRespectExplicitTodoDecision(t *testing.T) {
+	for _, decision := range []string{"confirm", "dismiss"} {
+		t.Run(decision, func(t *testing.T) {
+			c, store, extractor, _ := noteProcessingFixture(t)
+			extractor.proposals = []notes.Proposal{{Kind: notes.Task, Text: "Review the draft"}, {Kind: notes.FollowUp, Text: "Send the revised draft"}}
+			receipt, err := c.AddNote("TODO: Review the draft\nAfter the meeting, send the revised draft.")
+			if err != nil || receipt.Processing != notes.ProcessingQueued || len(receipt.Proposals) != 1 {
+				t.Fatal(receipt, err)
+			}
+			select {
+			case <-extractor.started:
+			case <-time.After(time.Second):
+				t.Fatal("background extraction did not start")
+			}
+			date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+			if decision == "confirm" {
+				err = c.ConfirmProposal(date, receipt.Proposals[0].ID)
+			} else {
+				err = store.DismissTodayTask(context.Background(), tasks.TodayCandidate{Date: date, ID: receipt.Proposals[0].ID, Text: receipt.Proposals[0].Text, SourceIDs: []string{receipt.SourceID}})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			extractor.unblock()
+			waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+			snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+			if err != nil || !found || len(snapshot.TodoCandidates) != 1 || snapshot.TodoCandidates[0].ID == receipt.Proposals[0].ID {
+				t.Fatalf("late extraction revived or duplicated the decided todo: %+v %v", snapshot, err)
+			}
+			if decision == "confirm" && len(snapshot.ConfirmedTodos) != 1 || decision == "dismiss" && len(snapshot.DismissedTodos) != 1 {
+				t.Fatalf("late extraction lost the user's decision: %+v", snapshot)
+			}
+		})
+	}
+}
+
+func TestMixedNoteEditRetiresOldBackgroundExtraction(t *testing.T) {
+	c, store, extractor, _ := noteProcessingFixture(t)
+	ctx := context.Background()
+	first, err := c.CreateNoteDocument(ctx, "TODO: Review the old draft\nAfter the meeting, send the revised draft.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(time.Second):
+		t.Fatal("first revision did not start background extraction")
+	}
+	second, err := c.UpdateNoteDocument(ctx, first.ID, first.Revision, "TODO: Review the new draft\nAfter the meeting, send the revised draft.")
+	if err != nil || second.SourceID == first.SourceID {
+		t.Fatalf("note edit failed: %+v %v", second, err)
+	}
+	extractor.unblock()
+	select {
+	case <-extractor.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("new revision did not reach background extraction")
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	date := second.UpdatedAt.In(time.Local).Format("2006-01-02")
+	snapshot, found, err := store.GetTodaySnapshot(ctx, date)
+	if err != nil || !found {
+		t.Fatal(found, err)
+	}
+	var inferred bool
+	for _, candidate := range snapshot.TodoCandidates {
+		if strings.Contains(candidate.Text, "revised draft") {
+			if len(candidate.SourceIDs) != 1 || candidate.SourceIDs[0] != second.SourceID {
+				t.Fatalf("old revision published a late suggestion: %+v", candidate)
+			}
+			inferred = true
+		}
+	}
+	if !inferred {
+		t.Fatalf("new revision lost its implicit suggestion: %+v", snapshot.TodoCandidates)
 	}
 }

@@ -160,10 +160,13 @@ can report different availability and capacity.
 
 Apple note processing now counts the complete schema and payload against the
 actual runtime token capacity. It does not inherit Ollama's byte estimate.
-Oversized model requests leave the saved source intact and report the processing
-budget. Note proposal extraction does not yet chunk oversized notes; Library
-derivation processes observations in resumable overlapping chunks. Source text
-or evidence omitted from an answer's model input triggers a coverage notice.
+Oversized model requests leave the saved source intact. Note proposal extraction
+can split budget-refused text at UTF-8 and newline boundaries, with at most 128
+model calls per attempt. Its result currently admits at most eight proposals:
+once a chunk fills that limit, later chunks may not be interpreted, and there is
+no durable continuation or per-note completeness receipt for the omitted work.
+Library derivation uses resumable overlapping chunks. Source text or evidence
+omitted from an answer's model input triggers a coverage notice.
 
 Production Accessibility capture uses bounded document rounds and encrypted
 multipart staging, with final focus/privacy validation before publication.

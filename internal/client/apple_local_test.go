@@ -160,3 +160,60 @@ func TestLocalAppleSavedMemoryWithCapturePaused(t *testing.T) {
 		t.Fatalf("natural-language dry-cleaning reminder lost its local time: action=%+v draft=%+v err=%v zoneErr=%v", reminder.Action, reminder.Draft, err, zoneErr)
 	}
 }
+
+// Synthetic saved-note acceptance: opt in with the packaged helper adjacent to
+// this test binary. It never opens the desktop's store or changes its settings.
+func TestLocalAppleMixedExplicitAndImplicitNoteSuggestions(t *testing.T) {
+	if os.Getenv("BLUR_APPLE_MODEL_INTEGRATION") != "1" {
+		t.Skip("requires the installed Apple on-device model and adjacent helper")
+	}
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extractor, err := notes.NewAppleExtractor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := notes.NewService(store, extractor, nil)
+	controller := &localAIController{service: service, settings: LocalAISettings{Enabled: true, Provider: ProviderApple, Model: AppleSystemModel}}
+	c := NewClient(store).WithNotes(service).WithLocalAI(controller)
+	defer func() { c.Close(); controller.Close(); _ = store.Close() }()
+	receipt, err := c.AddNote("TODO: Review the release draft\nAfter the meeting, I need to send the revised launch plan to Mira.")
+	if err != nil || receipt.Processing != notes.ProcessingQueued || len(receipt.Proposals) != 1 {
+		t.Fatalf("mixed note did not retain its immediate TODO and queue interpretation: %+v %v", receipt, err)
+	}
+	deadline := time.NewTimer(2 * time.Minute)
+	defer deadline.Stop()
+	for {
+		status := c.NoteProcessingStatus()
+		if status.Pending == 0 && status.State == "ready" {
+			break
+		}
+		if status.Pending == 0 && status.State == "unavailable" {
+			t.Fatalf("Apple note interpretation did not complete: %+v", status)
+		}
+		select {
+		case <-c.NoteProcessingChanges():
+		case <-deadline.C:
+			t.Fatalf("Apple note interpretation timed out: %+v", status)
+		}
+	}
+	date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+	snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.ConfirmedTodos) != 0 {
+		t.Fatalf("saved note suggestions unavailable: %+v %v", snapshot, err)
+	}
+	var explicit, implicit bool
+	for _, candidate := range snapshot.TodoCandidates {
+		lower := strings.ToLower(candidate.Text)
+		explicit = explicit || candidate.ID == receipt.Proposals[0].ID
+		implicit = implicit || strings.Contains(lower, "plan") && strings.Contains(lower, "mira")
+		if len(candidate.SourceIDs) != 1 || candidate.SourceIDs[0] != receipt.SourceID {
+			t.Fatalf("suggestion lost source attribution: %+v", candidate)
+		}
+	}
+	if !explicit || !implicit {
+		t.Fatalf("Apple did not retain both explicit and implicit suggestions: %+v", snapshot.TodoCandidates)
+	}
+}

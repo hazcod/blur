@@ -90,10 +90,10 @@ func (c *Client) noteProcessingAllowed(service *notes.Service) bool {
 	return !isRemoteCompletionProvider(effectiveProvider(settings)) || settings.RemoteNotesEnabled
 }
 
-// Queue identifiers only, never raw note text. Explicit TODO markers already
-// have durable suggestions, so they do not trigger a second extraction call.
+// Queue identifiers only, never raw note text. Deterministic suggestions are
+// saved with the receipt; the rest of the note can still contain implicit work.
 func (c *Client) queueNoteProcessing(ctx context.Context, result notes.Result, epoch uint64) notes.ProcessingState {
-	if len(result.Proposals) > 0 || result.Processing != notes.ProcessingDeterministic {
+	if result.Processing != notes.ProcessingDeterministic {
 		return result.Processing
 	}
 	service, ok := c.notes.(*notes.Service)
