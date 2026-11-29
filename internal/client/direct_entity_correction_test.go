@@ -608,3 +608,126 @@ func TestDirectEntityRecoveryDoesNotReviveDismissedSubjectClaims(t *testing.T) {
 		t.Fatalf("topic lookup revived a dismissed claim via another source: %+v err=%v", topic, err)
 	}
 }
+
+func TestDirectEntityDoesNotReviveDismissedClaimFromAnotherSource(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	firstID, _ := directEntityCorrectionSource(t, store, "Mira", "editor.app", "work.example", "Mira owns the Orion project.", now)
+	otherText := "Mira owns Orion project delivery."
+	other, err := capture.SanitizeObservation("editor.app", "work.example", otherText, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutObservationAt(ctx, other, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyEnrichment(ctx, enrich.Chunk{SourceID: other.ContentID(), ModelKey: enrich.ModelKey("direct-entity-correction"), End: len(otherText), Next: len(otherText), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Person, Name: "Mira", Fact: otherText, SourceID: other.ContentID()}}}); err != nil {
+		t.Fatal(err)
+	}
+	id := enrich.EntityID(knowledge.Person, "Mira", "editor.app", "work.example")
+	c := NewClient(store)
+	defer c.Close()
+	before, err := c.AskMemory(ctx, "What do you remember about Mira?")
+	if err != nil || before.Answer.InsufficientEvidence || before.Publication == nil || !before.Publication.Publish(func() {}) {
+		t.Fatalf("initial identity answer lacked a current publication guard: %+v err=%v", before, err)
+	}
+	if err := store.DismissInferredFact(ctx, id, enrich.FactID(other.ContentID(), otherText)); err != nil {
+		t.Fatal(err)
+	}
+	if before.Publication.Publish(func() {}) {
+		t.Fatal("dismissal failed to invalidate a previously read identity answer")
+	}
+	answer, err := c.AskMemory(ctx, "What do you remember about Mira?")
+	if err != nil || !answer.Answer.InsufficientEvidence || len(answer.Sources) != 0 || strings.Contains(answer.Answer.Text, "Mira owns") {
+		t.Fatalf("another source revived a dismissed claim: %+v err=%v", answer, err)
+	}
+	original, err := store.SearchExact(ctx, search.ExactQuery{Terms: []string{"mira", "orion"}, TopK: 3, MaxRows: 48, MaxBytes: search.MaxIndexBytes})
+	if err != nil || !slices.ContainsFunc(original.Hits, func(hit search.IndexHit) bool { return hit.SourceID == firstID }) {
+		t.Fatalf("original source disappeared from Search: %+v err=%v", original, err)
+	}
+}
+
+func TestDirectEntityChecksDismissedIdentityAcrossContexts(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	keptID, _ := directEntityCorrectionSource(t, store, "Mira", "editor.app", "work.example", "Mira owns the Orion project.", now)
+	text := "Mira owns Orion project delivery."
+	other, err := capture.SanitizeObservation("editor.app", "other.example", text, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutObservationAt(ctx, other, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyEnrichment(ctx, enrich.Chunk{SourceID: other.ContentID(), ModelKey: enrich.ModelKey("direct-entity-correction"), End: len(text), Next: len(text), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Person, Name: "Mira", Fact: text, SourceID: other.ContentID()}}}); err != nil {
+		t.Fatal(err)
+	}
+	otherID := enrich.EntityID(knowledge.Person, "Mira", "editor.app", "other.example")
+	if err := store.DismissInferredFact(ctx, otherID, enrich.FactID(other.ContentID(), text)); err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(store)
+	defer c.Close()
+	answer, err := c.AskMemory(ctx, "What do you remember about Mira?")
+	if err != nil || !answer.Answer.InsufficientEvidence || len(answer.Sources) != 0 {
+		t.Fatalf("dismissed identity was omitted from authority: %+v err=%v", answer, err)
+	}
+	scoped, handled, err := c.AnswerDirect(ctx, assistant.Plan{Kind: assistant.KindEntity, Entity: "Mira", Question: "What do you remember about Mira?", AppIDs: []string{"editor.app"}, Domains: []string{"work.example"}})
+	if err != nil || !handled || scoped.InsufficientEvidence || len(scoped.Sources) != 1 || scoped.Sources[0].SourceID != keptID {
+		t.Fatalf("unrelated scoped source was lost: %+v handled=%t err=%v", scoped, handled, err)
+	}
+}
+
+type blockingDirectIdentitySearch struct {
+	*durable.Store
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *blockingDirectIdentitySearch) SearchExact(ctx context.Context, query search.ExactQuery) (search.ExactPage, error) {
+	close(s.started)
+	select {
+	case <-s.release:
+		return s.Store.SearchExact(ctx, query)
+	case <-ctx.Done():
+		return search.ExactPage{}, ctx.Err()
+	}
+}
+
+func TestDirectEntityRejectsDismissalDuringSourceSearch(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	_, entity := directEntityCorrectionSource(t, store, "Mira", "editor.app", "work.example", "Mira owns the Orion project.", now)
+	blocking := &blockingDirectIdentitySearch{Store: store, started: make(chan struct{}), release: make(chan struct{})}
+	c := NewClient(blocking)
+	defer c.Close()
+	type outcome struct {
+		answer  assistant.DirectAnswer
+		handled bool
+		err     error
+	}
+	result := make(chan outcome, 1)
+	go func() {
+		answer, handled, err := c.AnswerDirect(ctx, assistant.Plan{Kind: assistant.KindEntity, Entity: "Mira", Question: "What do you remember about Mira?"})
+		result <- outcome{answer, handled, err}
+	}()
+	select {
+	case <-blocking.started:
+	case <-time.After(15 * time.Second):
+		close(blocking.release)
+		t.Fatal("identity search did not start")
+	}
+	if err := store.DismissInferredFact(ctx, entity.ID, entity.Facts[0].ID); err != nil {
+		close(blocking.release)
+		t.Fatal(err)
+	}
+	close(blocking.release)
+	select {
+	case got := <-result:
+		if !errors.Is(got.err, ErrMemoryChanging) || len(got.answer.Sources) != 0 {
+			t.Fatalf("dismissal raced a stale identity answer: %+v", got)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("identity search did not finish")
+	}
+}

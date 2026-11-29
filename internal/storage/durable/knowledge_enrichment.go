@@ -1384,6 +1384,26 @@ func (s *Store) connectInferred(reader bolt.Reader, record *inferredRecord) erro
 	return nil
 }
 
+// GetInferredRejectionState reads only the authenticated subject header; it
+// does not scan fact pages or expose the contents of a user decision.
+func (s *Store) GetInferredRejectionState(ctx context.Context, id string) (rejected, found bool, err error) {
+	if ctx == nil || !enrich.IsEntityID(id) {
+		return false, false, enrich.ErrInvalid
+	}
+	err = s.view(ctx, func(reader bolt.Reader) error {
+		record, ok, err := s.readInferredRecord(reader, id)
+		if err != nil {
+			return err
+		}
+		found = ok
+		if ok {
+			rejected = len(record.Muted) > 0
+		}
+		return nil
+	})
+	return rejected, found, err
+}
+
 func (s *Store) GetInferredKnowledge(ctx context.Context, id string) (knowledge.Entity, bool, error) {
 	if ctx == nil || !enrich.IsEntityID(id) {
 		return knowledge.Entity{}, false, enrich.ErrInvalid
@@ -1549,7 +1569,15 @@ func (s *Store) findInferredKnowledgeByNamesDetailedInScope(ctx context.Context,
 			return err
 		}
 		if strict && lookup.foldedToo {
-			hasMore = true
+			exists, err := libraryEntitiesExist(budget)
+			if err != nil {
+				if budget.exhausted {
+					hasMore = true
+					return nil
+				}
+				return err
+			}
+			hasMore = hasMore || exists
 		}
 		// consider admits one candidate; done reports that the limit is reached.
 		consider := func(id string) (done bool, err error) {

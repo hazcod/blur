@@ -472,7 +472,15 @@ func (s *Store) findInferredKnowledgeByNamePartsDetailedInScope(ctx context.Cont
 				return err
 			}
 			if !cursor.Complete {
-				hasMore = true
+				exists, err := libraryEntitiesExist(budget)
+				if err != nil {
+					if budget.exhausted {
+						hasMore = true
+						return nil
+					}
+					return err
+				}
+				hasMore = hasMore || exists
 			}
 		}
 		type meta struct {

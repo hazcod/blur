@@ -1443,7 +1443,7 @@ func (c *Client) AnswerDirect(ctx context.Context, plan assistant.Plan) (assista
 	return directCaptureEvidence(evidence, scoped, zone, label, subject), true, nil
 }
 
-func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (assistant.DirectAnswer, bool, error) {
+func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (out assistant.DirectAnswer, handled bool, err error) {
 	if plan.Kind != assistant.KindEntity || assistant.IsOutstandingQuestion(plan.Question) || !isEntitySummaryQuestion(plan.Question, plan.Entity) {
 		return assistant.DirectAnswer{}, false, nil
 	}
@@ -1456,6 +1456,20 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 	if err != nil || len(terms) == 0 {
 		return assistant.DirectAnswer{}, false, nil
 	}
+	read, stable := c.beginTopicPublication()
+	if !stable {
+		return assistant.DirectAnswer{}, false, ErrMemoryChanging
+	}
+	defer func() {
+		if err != nil || !handled || out.Publication != nil {
+			return
+		}
+		if !read.publish(c, func() {}) {
+			out, handled, err = assistant.DirectAnswer{}, false, ErrMemoryChanging
+			return
+		}
+		out.Publication = &memoryAnswerPublication{client: c, read: read}
+	}()
 	corrections, superseded, coverageLimited, err := c.directEntityCorrections(ctx, plan)
 	if err != nil {
 		return assistant.DirectAnswer{}, false, err
@@ -1705,7 +1719,25 @@ func (c *Client) directEntityCorrections(ctx context.Context, plan assistant.Pla
 		return nil, nil, false, nil
 	}
 	var diagnosis assistant.Diagnosis
-	entities, err := findInferredKnowledgeFolded(ctx, repository, plan, &diagnosis)
+	entities, missing, factsMore, supported, err := c.detailedEntityCandidates(ctx, plan)
+	state, stateSupported := c.data.(inferredRejectionStateReader)
+	if !supported || !stateSupported {
+		entities, err = findInferredKnowledgeFolded(ctx, repository, plan, &diagnosis)
+	} else {
+		diagnosis.LibraryRecallLimited = missing || factsMore
+		if err == nil && !diagnosis.LibraryRecallLimited {
+			for _, entity := range entities {
+				rejected, found, stateErr := state.GetInferredRejectionState(ctx, entity.ID)
+				if stateErr != nil {
+					return nil, nil, false, stateErr
+				}
+				if !found || rejected {
+					diagnosis.LibraryRecallLimited = true
+					break
+				}
+			}
+		}
+	}
 	if err != nil {
 		return nil, nil, false, err
 	}

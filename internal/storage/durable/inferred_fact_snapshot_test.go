@@ -484,6 +484,9 @@ func TestInferredFactSnapshotReportsUserRejectionsAcrossReopen(t *testing.T) {
 	if err != nil || !before.RejectionStateKnown || before.HasUserRejections {
 		t.Fatalf("initial rejection state: %+v, %v", before, err)
 	}
+	if rejected, found, err := s.GetInferredRejectionState(ctx, id); err != nil || !found || rejected {
+		t.Fatalf("initial rejection header: rejected=%t found=%t err=%v", rejected, found, err)
+	}
 	if err := s.DismissInferredFact(ctx, id, enrich.FactID(chunk.SourceID, "Atlas owns the launch.")); err != nil {
 		t.Fatal(err)
 	}
@@ -500,5 +503,11 @@ func TestInferredFactSnapshotReportsUserRejectionsAcrossReopen(t *testing.T) {
 	after, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{Limit: 1})
 	if err != nil || !after.RejectionStateKnown || !after.HasUserRejections || len(after.Facts) != 0 {
 		t.Fatalf("dismissal state lost after reopen: %+v, %v", after, err)
+	}
+	if rejected, found, err := s.GetInferredRejectionState(ctx, id); err != nil || !found || !rejected {
+		t.Fatalf("rejection header lost after reopen: rejected=%t found=%t err=%v", rejected, found, err)
+	}
+	if _, _, err := s.GetInferredRejectionState(ctx, "invalid"); !errors.Is(err, enrich.ErrInvalid) {
+		t.Fatalf("invalid subject accepted: %v", err)
 	}
 }

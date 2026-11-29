@@ -16,13 +16,39 @@ type inferredKnowledgeDetailedNames interface {
 	FindInferredKnowledgeByNamePartsDetailedInScope(context.Context, []string, int, []string, []string, []knowledge.Kind, []string) ([]knowledge.Entity, bool, bool, error)
 }
 
+type inferredRejectionStateReader interface {
+	GetInferredRejectionState(context.Context, string) (rejected, found bool, err error)
+}
+
+// Discover every matching identity separately from the completeness of its
+// first fact window. A missing candidate set cannot establish authority.
+func (c *Client) detailedEntityCandidates(ctx context.Context, plan assistant.Plan) ([]knowledge.Entity, bool, bool, bool, error) {
+	finder, ok := c.data.(inferredKnowledgeDetailedNames)
+	if !ok {
+		return nil, false, false, false, nil
+	}
+	queries := []string{plan.Entity, search.FoldLower(plan.Entity)}
+	entities, missing, factsMore, err := finder.FindInferredKnowledgeByNamesDetailedInScope(ctx, queries, maxTopicKnowledgeCandidates, plan.AppIDs, plan.Domains)
+	if err != nil {
+		return nil, false, false, true, err
+	}
+	if missing || len(entities) >= maxTopicKnowledgeCandidates {
+		return entities, true, factsMore, true, nil
+	}
+	exclude := make([]string, len(entities))
+	for i, entity := range entities {
+		exclude[i] = entity.ID
+	}
+	parts, missing, partFacts, err := finder.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, queries, maxTopicKnowledgeCandidates-len(entities), plan.AppIDs, plan.Domains, nil, exclude)
+	if err != nil {
+		return nil, false, false, true, err
+	}
+	return append(entities, parts...), missing, factsMore || partFacts, true, nil
+}
+
 // recoverIncompleteEntitySummary admits only fully checked Library facts. It
 // never upgrades a truncated subject search into a complete authority check.
 func (c *Client) recoverIncompleteEntitySummary(ctx context.Context, plan assistant.Plan, terms []string, indexingPending bool) (assistant.DirectAnswer, bool, error) {
-	finder, ok := c.data.(inferredKnowledgeDetailedNames)
-	if !ok {
-		return assistant.DirectAnswer{}, false, nil
-	}
 	repository, ok := c.inferredRepository()
 	if !ok {
 		return assistant.DirectAnswer{}, false, nil
@@ -35,26 +61,13 @@ func (c *Client) recoverIncompleteEntitySummary(ctx context.Context, plan assist
 	if !stable {
 		return assistant.DirectAnswer{}, false, ErrMemoryChanging
 	}
-	queries := []string{plan.Entity, search.FoldLower(plan.Entity)}
-	entities, missing, _, err := finder.FindInferredKnowledgeByNamesDetailedInScope(ctx, queries, maxTopicKnowledgeCandidates, plan.AppIDs, plan.Domains)
+	entities, missing, _, supported, err := c.detailedEntityCandidates(ctx, plan)
 	if err != nil {
 		return assistant.DirectAnswer{}, false, err
 	}
-	if missing || len(entities) >= maxTopicKnowledgeCandidates {
+	if !supported || missing {
 		return assistant.DirectAnswer{}, false, nil
 	}
-	exclude := make([]string, len(entities))
-	for i, entity := range entities {
-		exclude[i] = entity.ID
-	}
-	parts, missing, _, err := finder.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, queries, maxTopicKnowledgeCandidates-len(entities), plan.AppIDs, plan.Domains, nil, exclude)
-	if err != nil {
-		return assistant.DirectAnswer{}, false, err
-	}
-	if missing {
-		return assistant.DirectAnswer{}, false, nil
-	}
-	entities = append(entities, parts...)
 	authority := newTopicAuthority(repository, reader)
 	checked := make([]knowledge.Entity, 0, len(entities))
 	incompleteProjection := false

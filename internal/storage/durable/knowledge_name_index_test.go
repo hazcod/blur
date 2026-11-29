@@ -286,3 +286,18 @@ func TestDetailedNameLookupReportsOmittedCandidatesSeparately(t *testing.T) {
 		t.Fatalf("pending name index claimed complete part discovery: candidates=%t err=%v", candidates, err)
 	}
 }
+
+func TestDetailedNameDiscoveryTreatsEmptyLibraryAsComplete(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xef), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got, candidates, facts, err := s.FindInferredKnowledgeByNamesDetailedInScope(ctx, []string{"Jose"}, 4, nil, nil); err != nil || candidates || facts || len(got) != 0 {
+		t.Fatalf("empty exact lookup reported missing subjects: %+v candidates=%t facts=%t err=%v", got, candidates, facts, err)
+	}
+	if got, candidates, facts, err := s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"Jose"}, 4, nil, nil, nil, nil); err != nil || candidates || facts || len(got) != 0 {
+		t.Fatalf("empty partial lookup reported missing subjects: %+v candidates=%t facts=%t err=%v", got, candidates, facts, err)
+	}
+}
