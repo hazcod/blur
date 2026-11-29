@@ -46,6 +46,7 @@ type inferredRecord struct {
 	SourcePageCount    int              `json:"source_page_count,omitempty"`
 	FactCursorEpoch    string           `json:"fact_cursor_epoch,omitempty"`
 	SourceCursorEpoch  string           `json:"source_cursor_epoch,omitempty"`
+	FactSnapshotEpoch  string           `json:"fact_snapshot_epoch,omitempty"`
 	RetireSourceOffset int              `json:"retire_source_offset,omitempty"`
 	ReclaimSourcePage  int              `json:"reclaim_source_page,omitempty"`
 	ReclaimFactPage    int              `json:"reclaim_fact_page,omitempty"`
@@ -174,7 +175,7 @@ func (s *Store) readInferredRecord(reader bolt.Reader, id string) (inferredRecor
 	}
 	// Removal can leave empty physical pages. Page counts track stable physical
 	// positions and may exceed the number of live facts or source links.
-	if record.FactCursorEpoch != "" && !validFactCursorEpoch(record.FactCursorEpoch) || record.SourceCursorEpoch != "" && !validFactCursorEpoch(record.SourceCursorEpoch) || record.ReclaimFactEpoch != "" && !validFactCursorEpoch(record.ReclaimFactEpoch) || record.RetireFactEpoch != "" && !validFactCursorEpoch(record.RetireFactEpoch) || record.FactPagesVersion > 1 || record.FactCount < len(record.Entity.Facts) || record.FactCount < 0 || record.FactPageCount < 0 || record.RetireSourceOffset < 0 || record.ReclaimSourcePage < 0 || record.ReclaimFactPage < 0 || record.ReclaimFactScan < 0 || record.RetireFactPage < 0 || record.LargeSourcePhase < 0 || record.LargeSourcePhase > 2 || record.SourceCount < len(record.Sources) || record.SourceCount < 0 || record.SourcePageCount < 0 {
+	if record.FactCursorEpoch != "" && !validFactCursorEpoch(record.FactCursorEpoch) || record.SourceCursorEpoch != "" && !validFactCursorEpoch(record.SourceCursorEpoch) || record.FactSnapshotEpoch != "" && !validFactCursorEpoch(record.FactSnapshotEpoch) || record.ReclaimFactEpoch != "" && !validFactCursorEpoch(record.ReclaimFactEpoch) || record.RetireFactEpoch != "" && !validFactCursorEpoch(record.RetireFactEpoch) || record.FactPagesVersion > 1 || record.FactCount < len(record.Entity.Facts) || record.FactCount < 0 || record.FactPageCount < 0 || record.RetireSourceOffset < 0 || record.ReclaimSourcePage < 0 || record.ReclaimFactPage < 0 || record.ReclaimFactScan < 0 || record.RetireFactPage < 0 || record.LargeSourcePhase < 0 || record.LargeSourcePhase > 2 || record.SourceCount < len(record.Sources) || record.SourceCount < 0 || record.SourcePageCount < 0 {
 		return inferredRecord{}, false, ErrCorrupt
 	}
 	return record, true, nil
@@ -323,23 +324,41 @@ func decorateInferredEntity(record inferredRecord) knowledge.Entity {
 	return entity
 }
 
-// Large source directories need their own bounded continuation. Expose an
-// explicitly incomplete subject without treating unverified facts as current.
-func deferLargeSourceInferredRecord(record *inferredRecord) bool {
+// Dense source directories need their own bounded continuation. Inspect page
+// occupancy when the worst case is too large, so sparse historical directories
+// can still expose their current facts in the initial view.
+func (s *Store) deferLargeSourceInferredRecord(reader bolt.Reader, record *inferredRecord) (bool, error) {
 	// Each link can require two current-revision reads and a related-entity
 	// read. Reserve room for fact pages and the other transaction operations.
 	const initialSourceReadBudget = 768
 	perPage := 1 + 3*inferredSourcePageSize
 	if record.SourcePageCount <= initialSourceReadBudget/perPage &&
 		3*len(record.Sources)+record.SourcePageCount*perPage <= initialSourceReadBudget {
-		return false
+		return false, nil
+	}
+	// The probe and the later currentness pass each read every source page.
+	// Link checks require at most two note reads and one relationship read.
+	deferSubject := record.SourcePageCount > initialSourceReadBudget/2
+	if !deferSubject {
+		cost := 2*record.SourcePageCount + 3*len(record.Sources)
+		for index := 0; index < record.SourcePageCount && cost <= initialSourceReadBudget; index++ {
+			page, err := s.readInferredSourcePage(reader, record.Entity.ID, index)
+			if err != nil {
+				return false, err
+			}
+			cost += 3 * len(page.Sources)
+		}
+		deferSubject = cost > initialSourceReadBudget
+	}
+	if !deferSubject {
+		return false, nil
 	}
 	record.Entity.Facts = nil
 	record.Entity.ActivitySourceIDs = nil
 	record.Sources = nil
 	record.factWindowPage, record.factWindowOffset = 0, 0
 	record.factWindowMore = record.FactCount > 0
-	return true
+	return true, nil
 }
 
 func (s *Store) loadInferredFactWindow(reader bolt.Reader, record *inferredRecord) error {
@@ -442,6 +461,19 @@ func (s *Store) inferredNameIDs(reader bolt.Reader, name string) ([]string, erro
 }
 
 func (tx *Tx) putInferredRecord(record inferredRecord, existed bool) error {
+	return tx.putInferredRecordWithMigration(record, existed, true)
+}
+
+// An in-place confirmation must not move a legacy fact window behind an
+// ordinary cursor. It still updates the snapshot revision atomically.
+func (tx *Tx) putInferredRecordWithMigration(record inferredRecord, existed, migrate bool) error {
+	// Every subject write fences readers collecting facts across transactions.
+	// Metadata-only writes may also invalidate a snapshot, conservatively.
+	var snapshot [16]byte
+	if _, err := rand.Read(snapshot[:]); err != nil {
+		return err
+	}
+	record.FactSnapshotEpoch = hex.EncodeToString(snapshot[:])
 	if !existed && record.FactCursorEpoch == "" {
 		if err := rotateInferredFactCursor(&record); err != nil {
 			return err
@@ -451,7 +483,7 @@ func (tx *Tx) putInferredRecord(record inferredRecord, existed bool) error {
 	entity.RelatedIDs = nil // Connections are a view of live shared provenance.
 	entity.ActivitySourceIDs = append([]string(nil), record.Sources...)
 	record.Entity = entity
-	if record.FactPagesVersion == 0 && record.FactPageCount <= maxAtomicLegacyOverflowPages {
+	if migrate && record.FactPagesVersion == 0 && record.FactPageCount <= maxAtomicLegacyOverflowPages {
 		if err := tx.migrateInlineInferredFacts(&record, existed); err != nil {
 			return err
 		}
@@ -672,8 +704,24 @@ const (
 )
 
 func (s *Store) ListInferredFactsPage(ctx context.Context, entityID string, request knowledge.FactPageRequest) (knowledge.FactPage, error) {
+	page, _, err := s.listInferredFactsPage(ctx, entityID, request, "", false)
+	return page, err
+}
+
+func (s *Store) ListInferredFactSnapshot(ctx context.Context, entityID string, request enrich.FactSnapshotRequest) (enrich.FactSnapshotPage, error) {
+	if request.Revision == "" && request.After != "" || request.Revision != "" && request.Revision != "legacy" && !validFactCursorEpoch(request.Revision) {
+		return enrich.FactSnapshotPage{}, enrich.ErrInvalid
+	}
+	page, revision, err := s.listInferredFactsPage(ctx, entityID, knowledge.FactPageRequest{After: request.After, Limit: request.Limit}, request.Revision, true)
+	if err != nil {
+		return enrich.FactSnapshotPage{}, err
+	}
+	return enrich.FactSnapshotPage{FactPage: page, Revision: revision}, nil
+}
+
+func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, request knowledge.FactPageRequest, expectedRevision string, snapshot bool) (knowledge.FactPage, string, error) {
 	if ctx == nil || !enrich.IsEntityID(entityID) || request.Limit < 1 || request.Limit > knowledge.MaxFacts {
-		return knowledge.FactPage{}, enrich.ErrInvalid
+		return knowledge.FactPage{}, "", enrich.ErrInvalid
 	}
 	var epoch string
 	var pageIndex, position int
@@ -682,10 +730,11 @@ func (s *Store) ListInferredFactsPage(ctx context.Context, entityID string, requ
 	if !strings.HasPrefix(request.After, "facts3:") {
 		epoch, pageIndex, position, err = parseInferredFactCursor(request.After, entityID)
 		if err != nil {
-			return knowledge.FactPage{}, err
+			return knowledge.FactPage{}, "", err
 		}
 	}
 	page := knowledge.FactPage{Facts: []knowledge.Fact{}}
+	revision := ""
 	err = s.view(ctx, func(reader bolt.Reader) error {
 		record, found, err := s.readInferredRecord(reader, entityID)
 		if err != nil {
@@ -693,6 +742,15 @@ func (s *Store) ListInferredFactsPage(ctx context.Context, entityID string, requ
 		}
 		if !found {
 			return enrich.ErrInvalid
+		}
+		if snapshot {
+			revision = record.FactSnapshotEpoch
+			if revision == "" {
+				revision = "legacy"
+			}
+			if expectedRevision != "" && expectedRevision != revision {
+				return enrich.ErrStale
+			}
 		}
 		if strings.HasPrefix(request.After, "facts3:") {
 			parsed, err := s.parseLargeSourceFactCursor(request.After, entityID)
@@ -864,7 +922,7 @@ func (s *Store) ListInferredFactsPage(ctx context.Context, entityID string, requ
 		}
 		return nil
 	})
-	return page, err
+	return page, revision, err
 }
 
 func (tx *Tx) deleteInferredIndex(ns, id string) error {
@@ -1184,7 +1242,14 @@ func (s *Store) ListInferredKnowledge(ctx context.Context, request enrich.PageRe
 			if !found {
 				return ErrCorrupt
 			}
-			if !deferLargeSourceInferredRecord(&record) {
+			deferred, err := s.deferLargeSourceInferredRecord(budget, &record)
+			if err != nil {
+				if budget.exhausted {
+					return boundary()
+				}
+				return err
+			}
+			if !deferred {
 				if err := s.loadInferredFactWindow(budget, &record); err != nil {
 					if budget.exhausted {
 						return boundary()
@@ -1257,7 +1322,11 @@ func (s *Store) GetInferredKnowledge(ctx context.Context, id string) (knowledge.
 		if err != nil || !found {
 			return err
 		}
-		if deferLargeSourceInferredRecord(&record) {
+		deferred, err := s.deferLargeSourceInferredRecord(reader, &record)
+		if err != nil {
+			return err
+		}
+		if deferred {
 			if !record.factWindowMore {
 				record, found = inferredRecord{}, false
 			}

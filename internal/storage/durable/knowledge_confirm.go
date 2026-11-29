@@ -79,7 +79,10 @@ func (s *Store) ConfirmInferredFact(ctx context.Context, id string, expected kno
 				page.Facts[i].State = knowledge.Confirmed
 				encoded := mustJSON(page)
 				defer clear(encoded)
-				return tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, pageIndex), encoded)
+				if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, pageIndex), encoded); err != nil {
+					return err
+				}
+				return tx.putInferredRecordWithMigration(record, true, false)
 			}
 		}
 		return enrich.ErrStale

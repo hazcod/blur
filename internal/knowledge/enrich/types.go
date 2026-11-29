@@ -108,6 +108,28 @@ type PageRequest struct {
 	Limit int
 }
 
+// FactSnapshotRequest binds each page to one subject-record revision. An
+// empty revision starts at the beginning; subsequent pages must use the
+// revision returned by the first request. Callers must separately fence note
+// edits, source erasure and shared-source suppression changes, which can alter
+// source currentness or authority independently of the subject record.
+type FactSnapshotRequest struct {
+	After    string
+	Revision string
+	Limit    int
+}
+
+type FactSnapshotPage struct {
+	knowledge.FactPage
+	Revision string
+}
+
+// FactSnapshotReader is optional for adapters that can fence every fact and
+// source-link mutation across separately read pages.
+type FactSnapshotReader interface {
+	ListInferredFactSnapshot(context.Context, string, FactSnapshotRequest) (FactSnapshotPage, error)
+}
+
 type Repository interface {
 	EncryptedAtRest() bool
 	GetEnrichmentProgress(context.Context, string) (Progress, bool, error)

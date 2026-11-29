@@ -689,3 +689,46 @@ func TestPartialSourcePageMovePreservesDuplicateMultiplicity(t *testing.T) {
 		}
 	}
 }
+
+func TestSparseLargeSourceDirectoryKeepsInitialCurrentFact(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xe7), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	doc, err := s.CreateNoteDocument(ctx, "Old note", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := doc.SourceID
+	if _, err = s.UpdateNoteDocument(ctx, doc.ID, doc.Revision, "New note", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
+	fact := knowledge.Fact{ID: "current", Text: "A current authored fact", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
+	err = s.inferredUpdate(ctx, func(tx *Tx) error {
+		if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, 0), mustJSON(inferredFactPage{EntityID: id, Index: 0, Facts: []knowledge.Fact{fact}})); err != nil {
+			return err
+		}
+		for i := 0; i < 129; i++ {
+			page := inferredSourcePage{EntityID: id, Index: i, Sources: []string{old}}
+			if err := tx.putIndexValueLocked(inferredSourcePageNS, inferredPageID(id, i), mustJSON(page)); err != nil {
+				return err
+			}
+		}
+		return tx.putInferredRecord(inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: "Atlas", State: knowledge.Proposed}, FactPagesVersion: 1, FactPageCount: 1, FactCount: 1, SourcePageCount: 129, SourceCount: 129}, false)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entity, found, err := s.GetInferredKnowledge(ctx, id)
+	if err != nil || !found || len(entity.Facts) != 1 || entity.Facts[0].ID != fact.ID || entity.FactsHasMore {
+		t.Fatalf("sparse directory hid the initial fact: %+v %t %v", entity, found, err)
+	}
+	page, err := s.ListInferredKnowledge(ctx, enrich.PageRequest{Limit: 10})
+	if err != nil || len(page.Entities) != 1 || len(page.Entities[0].Facts) != 1 || page.Entities[0].Facts[0].ID != fact.ID {
+		t.Fatalf("sparse directory list: %+v %v", page, err)
+	}
+}
