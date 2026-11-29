@@ -241,7 +241,8 @@ func (c *Client) readRecordedContentEvidence(ctx context.Context, plan assistant
 		}
 		indexedLimited = limited
 		if len(topics) > 0 && !plan.Literal {
-			titled, titleLimited, err := c.titledMeetingEvidence(ctx, plan, topics, start, end)
+			owners := make(map[string]string)
+			titled, titleLimited, err := c.titledMeetingEvidence(ctx, plan, topics, start, end, owners)
 			if err != nil {
 				return nil, false, err
 			}
@@ -251,13 +252,36 @@ func (c *Client) readRecordedContentEvidence(ctx context.Context, plan assistant
 				for _, item := range titled {
 					seen[item.SourceID] = true
 				}
+				replaced := 0
 				for _, item := range indexed {
 					if seen[item.SourceID] {
 						continue
 					}
 					if len(titled) == assistant.MaxEvidenceItems {
 						indexedLimited = true
-						break
+						if item.TermsRelaxed || replaced == 3 {
+							continue
+						}
+						counts := make(map[string]int)
+						for _, selected := range titled {
+							if owner := owners[selected.SourceID]; owner != "" {
+								counts[owner]++
+							}
+						}
+						// A strong indexed match deserves a slot, but do not
+						// erase a recording's only sampled source or the typed
+						// annotation retained by title selection.
+						for i := len(titled) - 1; i >= 0; i-- {
+							old := titled[i]
+							if owner := owners[old.SourceID]; owner != "" && counts[owner] > 1 && !strings.HasPrefix(old.AppName, "Meeting manual note") {
+								delete(seen, old.SourceID)
+								titled[i] = item
+								seen[item.SourceID] = true
+								replaced++
+								break
+							}
+						}
+						continue
 					}
 					titled = append(titled, item)
 					seen[item.SourceID] = true
@@ -362,14 +386,20 @@ func (c *Client) readRecordedContentEvidence(ctx context.Context, plan assistant
 	return nil, indexedLimited || page.More, nil
 }
 
-// titledMeetingEvidence finds older recordings whose title names the topic
-// even when their spoken words do not repeat it. Catalog and transcript reads
-// are bounded independently; all returned evidence is the original record.
-func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan, topics map[string]bool, start, end time.Time) ([]assistant.Evidence, bool, error) {
+// titledMeetingEvidence finds recordings by their authenticated title even
+// when the saved transcript or annotation does not repeat that title. Catalog
+// and record work remain bounded and report incomplete coverage.
+func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan, topics map[string]bool, start, end time.Time, owners map[string]string) ([]assistant.Evidence, bool, error) {
 	const maxCatalogPages, maxRecordPages = 8, 3
+	type cursor struct {
+		meeting meetings.Meeting
+		after   uint64
+		done    bool
+		likely  bool
+	}
+	var matches []cursor
 	var after uint64
-	var evidence []assistant.Evidence
-	recordReads := 0
+	limited := false
 	for catalogReads := 0; catalogReads < maxCatalogPages; catalogReads++ {
 		page, err := c.meetings.repo.ListMeetings(ctx, meetings.PageRequest{After: after, Limit: meetings.MaxPageRows})
 		if err != nil {
@@ -386,51 +416,129 @@ func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan,
 			if !meeting.RecordingStartedAt.IsZero() {
 				anchor = meeting.RecordingStartedAt
 			}
-			if !anchor.Before(end) || !meeting.EndedAt.IsZero() && meeting.EndedAt.Before(start) || meeting.RecordCount == 0 || !voiceRecallTitleMatch(meeting.Title, topics) {
+			if meeting.RecordCount == 0 || !voiceRecallTitleMatch(meeting.Title, topics) {
 				continue
 			}
-			var recordAfter uint64
-			for {
-				if recordReads == maxRecordPages {
-					return evidence, true, nil
+			// A typed annotation has an independent wall time and can fall
+			// outside the recording's start/end. Prefer overlapping recordings,
+			// but filter only after authenticating each record's actual time.
+			likely := anchor.Before(end) && (meeting.EndedAt.IsZero() || !meeting.EndedAt.Before(start))
+			matches = append(matches, cursor{meeting: meeting, likely: likely})
+		}
+		if !page.More {
+			break
+		}
+		after = page.Next
+		if catalogReads == maxCatalogPages-1 {
+			limited = true
+		}
+	}
+	sort.SliceStable(matches, func(i, j int) bool { return matches[i].likely && !matches[j].likely })
+	type selectedSource struct {
+		item      assistant.Evidence
+		meetingID string
+		manual    bool
+	}
+	var selected []selectedSource
+	admit := func(item assistant.Evidence, meetingID string, manual bool) {
+		if len(selected) < assistant.MaxEvidenceItems {
+			selected = append(selected, selectedSource{item, meetingID, manual})
+			return
+		}
+		limited = true
+		counts := make(map[string]int)
+		seenManual, seenMeeting := false, false
+		for _, source := range selected {
+			counts[source.meetingID]++
+			seenManual = seenManual || source.manual && source.meetingID == meetingID
+			seenMeeting = seenMeeting || source.meetingID == meetingID
+		}
+		if !(manual && !seenManual) && seenMeeting {
+			return
+		}
+		// Retain distinct recordings and an annotation from each when a long
+		// transcript would otherwise consume every evidence slot.
+		for i := len(selected) - 1; i >= 0; i-- {
+			if !selected[i].manual && counts[selected[i].meetingID] > 1 {
+				selected[i] = selectedSource{item, meetingID, manual}
+				return
+			}
+		}
+		if !seenMeeting {
+			for i := len(selected) - 1; i >= 0; i-- {
+				if counts[selected[i].meetingID] > 1 {
+					selected[i] = selectedSource{item, meetingID, manual}
+					return
 				}
-				recordReads++
-				rows, err := c.meetings.repo.MeetingRecords(ctx, meeting.ID, meetings.PageRequest{After: recordAfter, Limit: 20, MaxBytes: 128 << 10})
+			}
+		}
+	}
+	reads := 0
+	for {
+		pending := false
+		for i := range matches {
+			current := &matches[i]
+			if current.done {
+				continue
+			}
+			pending = true
+			if reads == maxRecordPages {
+				limited = true
+				break
+			}
+			reads++
+			rows, err := c.meetings.repo.MeetingRecords(ctx, current.meeting.ID, meetings.PageRequest{After: current.after, Limit: 20, MaxBytes: 128 << 10})
+			if err != nil {
+				return nil, false, err
+			}
+			if len(rows.Records) > 20 || rows.More && rows.Next <= current.after {
+				return nil, false, ErrInvalidRequest
+			}
+			for _, row := range rows.Records {
+				if row.Record.Kind != meetings.TranscriptFinal && row.Record.Kind != meetings.UserNote {
+					continue
+				}
+				item, err := c.meetingSummaryEvidence(ctx, current.meeting, row)
 				if err != nil {
 					return nil, false, err
 				}
-				if len(rows.Records) > 20 || rows.More && rows.Next <= recordAfter {
-					return nil, false, ErrInvalidRequest
+				if item.CapturedAt.Before(start) || !item.CapturedAt.Before(end) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, current.meeting.Title) {
+					continue
 				}
-				for _, row := range rows.Records {
-					if row.Record.Kind != meetings.TranscriptFinal {
-						continue
-					}
-					item, err := c.meetingSummaryEvidence(ctx, meeting, row)
-					if err != nil {
-						return nil, false, err
-					}
-					if item.CapturedAt.Before(start) || !item.CapturedAt.Before(end) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, meeting.Title) {
-						continue
-					}
-					item.AppName = "Meeting transcript: " + meeting.Title
-					evidence = append(evidence, item)
-					if len(evidence) == assistant.MaxEvidenceItems {
-						return evidence, true, nil
-					}
-				}
-				if !rows.More {
-					break
-				}
-				recordAfter = rows.Next
+				item.AppName = meetingEvidenceAppName(row.Record.Kind, current.meeting.Title)
+				admit(item, current.meeting.ID, row.Record.Kind == meetings.UserNote)
 			}
+			current.after, current.done = rows.Next, !rows.More
 		}
-		if !page.More {
-			return evidence, false, nil
+		if !pending || reads == maxRecordPages {
+			break
 		}
-		after = page.Next
 	}
-	return evidence, true, nil
+	for _, match := range matches {
+		if !match.done {
+			limited = true
+			break
+		}
+	}
+	evidence := make([]assistant.Evidence, 0, len(selected))
+	for _, source := range selected {
+		evidence = append(evidence, source.item)
+		owners[source.item.SourceID] = source.meetingID
+	}
+	return evidence, limited, nil
+}
+
+// Meeting titles may be longer than the answer context's app-label limit.
+// Keep the full title in storage and use a valid bounded provenance label.
+func meetingEvidenceAppName(kind meetings.RecordKind, title string) string {
+	name := "Meeting transcript"
+	if kind == meetings.UserNote {
+		name = "Meeting manual note"
+	}
+	if strings.TrimSpace(title) != "" {
+		name += ": " + title
+	}
+	return truncateUTF8Bytes(name, assistant.MaxEvidenceAppNameBytes)
 }
 
 // Topic-specific meeting recall uses the encrypted source index, so a relevant
@@ -528,15 +636,10 @@ func (c *Client) indexedMeetingTopicEvidence(ctx context.Context, plan assistant
 			item.TermsRelaxed = true
 		}
 		switch kind {
-		case meetings.TranscriptFinal:
-			item.AppName = "Meeting transcript"
-		case meetings.UserNote:
-			item.AppName = "Meeting manual note"
+		case meetings.TranscriptFinal, meetings.UserNote:
+			item.AppName = meetingEvidenceAppName(kind, meeting.Title)
 		default:
 			continue
-		}
-		if strings.TrimSpace(meeting.Title) != "" {
-			item.AppName += ": " + meeting.Title
 		}
 		item.CapturedAt, item.TimeUnknown = hit.CapturedAt, hit.TimeUnknown
 		evidence = append(evidence, item)

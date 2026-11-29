@@ -452,7 +452,7 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 	subjects := technicalContextSubjects(plan, evidence)
 	for attempt := 0; ; attempt++ {
 		var memory memoryContext
-		memory, err = packMemoryConversationWithOptions(question, evidence, personal.WritingRules, previous, byteBudget, contextOptions{balanced: plan.Kind == KindRecap || len(subjects) > 0, sampled: retrieval.Diagnosis.RecapSampled, chronological: plan.Kind == KindRecap && retrieval.Diagnosis.Chronological, technicalSubjects: subjects})
+		memory, err = packMemoryConversationWithOptions(question, evidence, personal.WritingRules, previous, byteBudget, contextOptions{balanced: plan.Kind == KindRecap || retrieval.Diagnosis.VoiceRequested || len(subjects) > 0, sampled: retrieval.Diagnosis.RecapSampled, chronological: plan.Kind == KindRecap && retrieval.Diagnosis.Chronological, technicalSubjects: subjects})
 		packed = memory.PackedContext
 		conversationTurns, conversationTruncated = memory.Turns, memory.ConversationTruncated
 		if err != nil {
@@ -538,7 +538,7 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 				subjects = technicalContextSubjects(plan, evidence)
 				byteBudget = inputBudget
 				for attempt := 0; ; attempt++ {
-					memory, packErr := packMemoryConversationWithOptions(question, evidence, personal.WritingRules, previous, byteBudget, contextOptions{balanced: plan.Kind == KindRecap || len(subjects) > 0, sampled: retrieval.Diagnosis.RecapSampled, chronological: plan.Kind == KindRecap && retrieval.Diagnosis.Chronological, technicalSubjects: subjects})
+					memory, packErr := packMemoryConversationWithOptions(question, evidence, personal.WritingRules, previous, byteBudget, contextOptions{balanced: plan.Kind == KindRecap || retrieval.Diagnosis.VoiceRequested || len(subjects) > 0, sampled: retrieval.Diagnosis.RecapSampled, chronological: plan.Kind == KindRecap && retrieval.Diagnosis.Chronological, technicalSubjects: subjects})
 					if packErr != nil {
 						return Result{}, packErr
 					}

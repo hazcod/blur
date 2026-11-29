@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/capture"
@@ -308,5 +309,236 @@ func TestVoiceArchiveFindsMoreThanOneMeetingWithMatchingTitle(t *testing.T) {
 	}
 	if err != nil || !limited || !found[first[0]] || !found[second[0]] {
 		t.Fatalf("matching titled recordings omitted: %+v limited=%v err=%v", evidence, limited, err)
+	}
+}
+
+func TestVoiceArchiveFindsManualNoteByRecordingTitle(t *testing.T) {
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-manual-title.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	meeting, _ := appendArchiveVoice(t, store, "manual-planning", "Quasar migration planning", at, nil)
+	row := meetings.Record{Key: meeting.ID + "/note/typed", Kind: meetings.UserNote, SessionID: meeting.ID, Note: meetings.ManualNoteInput{ID: "typed", At: time.Minute, Text: "The rollout owner is Mira and the deadline is Friday."}}
+	receipt, err := store.Append(ctx, row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		appendArchiveVoice(t, store, fmt.Sprintf("unrelated-%d", i), "Other session", at.Add(time.Duration(i+1)*time.Hour), []string{"Routine weather update."})
+	}
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(24 * time.Hour) }
+	question := "Summarize my voice note about Quasar migration."
+	answer, err := c.AskMemory(ctx, question)
+	if err != nil || answer.Answer.InsufficientEvidence || len(answer.Sources) != 1 || answer.Sources[0].SourceID != receipt.SourceID || !strings.Contains(answer.Sources[0].Text, "rollout owner is Mira") || !strings.Contains(strings.ToLower(answer.Sources[0].AppName), "manual note") {
+		t.Fatalf("title-only manual note missing or mislabeled: %+v err=%v", answer, err)
+	}
+	if answer.Publication == nil {
+		t.Fatal("manual-note answer has no publication fence")
+	}
+	if err := store.DeleteObservationRecord(ctx, receipt.SourceID); err != nil {
+		t.Fatal(err)
+	}
+	if answer.Publication.Publish(func() {}) {
+		t.Fatal("deleted manual note still authorizes its queued answer")
+	}
+	again, err := c.AskMemory(ctx, question)
+	if err != nil || !again.Answer.InsufficientEvidence || len(again.Sources) != 0 {
+		t.Fatalf("deleted title-matched note was revived: %+v err=%v", again, err)
+	}
+}
+
+func TestVoiceTitleRecallKeepsManualAnnotationBehindTranscript(t *testing.T) {
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-manual-later.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	var transcript []string
+	for i := 0; i < 25; i++ {
+		transcript = append(transcript, fmt.Sprintf("Opening discussion item %d was recorded.", i))
+	}
+	meeting, _ := appendArchiveVoice(t, store, "planning-long", "Quasar migration planning", at, transcript)
+	manual := meetings.Record{Key: meeting.ID + "/note/typed", Kind: meetings.UserNote, SessionID: meeting.ID, Note: meetings.ManualNoteInput{ID: "typed", At: 30 * time.Second, Text: "The rollout owner is Mira and the deadline is Friday."}}
+	receipt, err := store.Append(ctx, manual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(24 * time.Hour) }
+	answer, err := c.AskMemory(ctx, "Summarize my voice note about Quasar migration.")
+	found := false
+	for _, source := range answer.Sources {
+		if source.SourceID == receipt.SourceID && strings.Contains(strings.ToLower(source.AppName), "manual note") {
+			found = true
+		}
+	}
+	if err != nil || answer.Answer.InsufficientEvidence || !found || !answer.CoverageLimited {
+		t.Fatalf("manual annotation was crowded out by the transcript: %+v err=%v", answer, err)
+	}
+}
+
+func TestVoiceTitleRecallIncludesMoreThanOneMatchingRecording(t *testing.T) {
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-multiple-title.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	_, older := appendArchiveVoice(t, store, "older-planning", "Quasar migration planning", at, []string{"The previous deadline was Wednesday."})
+	var transcript []string
+	for i := 0; i < 25; i++ {
+		transcript = append(transcript, fmt.Sprintf("Later discussion item %d was recorded.", i))
+	}
+	_, recent := appendArchiveVoice(t, store, "recent-planning", "Quasar migration planning", at.Add(time.Hour), transcript)
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(24 * time.Hour) }
+	answer, err := c.AskMemory(ctx, "Summarize my voice note about Quasar migration.")
+	seen := map[string]bool{}
+	for _, source := range answer.Sources {
+		seen[source.SourceID] = true
+	}
+	if err != nil || answer.Answer.InsufficientEvidence || !seen[older[0]] || !seen[recent[0]] || !answer.CoverageLimited {
+		t.Fatalf("a long recording crowded out another title match: %+v err=%v", answer, err)
+	}
+}
+
+func TestVoiceRecallLongUnicodeTitleKeepsValidSourceLabel(t *testing.T) {
+	for _, text := range []string{"Rollout owner is Mira.", "Quasar rollout owner is Mira."} {
+		t.Run(text, func(t *testing.T) {
+			ctx := context.Background()
+			store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-long-title.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+			title := "Quasar " + strings.Repeat("界", 100)
+			_, ids := appendArchiveVoice(t, store, "long-title", title, at, []string{text})
+			c := NewClient(store)
+			defer c.Close()
+			c.askNow = func() time.Time { return at.Add(24 * time.Hour) }
+			answer, err := c.AskMemory(ctx, "What did we discuss in the meeting about Quasar?")
+			if err != nil || answer.Answer.InsufficientEvidence || len(answer.Sources) != 1 || answer.Sources[0].SourceID != ids[0] || len(answer.Sources[0].AppName) > 128 || !utf8.ValidString(answer.Sources[0].AppName) {
+				t.Fatalf("long title prevented grounded recall: %+v err=%v", answer, err)
+			}
+		})
+	}
+}
+
+func TestVoiceTitleRecallUsesManualAnnotationTime(t *testing.T) {
+	for _, tc := range []struct {
+		name, date string
+		offset     time.Duration
+	}{
+		{"before recording", "November 19 2026", -23 * time.Hour},
+		{"after recording", "November 22 2026", 49 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-note-time.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+			meeting, _ := appendArchiveVoice(t, store, "dated-note", "Quasar planning", at, []string{"Earlier recorded discussion."})
+			meeting.State, meeting.EndedAt, meeting.Revision = meetings.Stopped, at.Add(time.Hour), 2
+			if err := store.PutMeeting(ctx, meeting, 1); err != nil {
+				t.Fatal(err)
+			}
+			noteAt := at.Add(tc.offset)
+			note := meetings.Record{Key: meeting.ID + "/note/typed", Kind: meetings.UserNote, SessionID: meeting.ID, Note: meetings.ManualNoteInput{ID: "typed", RecordedAt: noteAt, Text: "The rollout owner is Mira."}}
+			receipt, err := store.Append(ctx, note)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := NewClient(store)
+			defer c.Close()
+			c.askNow = func() time.Time { return at.Add(5 * 24 * time.Hour) }
+			answer, err := c.AskMemory(ctx, "Summarize my voice note about Quasar on "+tc.date+".")
+			if err != nil || answer.Answer.InsufficientEvidence || len(answer.Sources) != 1 || answer.Sources[0].SourceID != receipt.SourceID || !answer.Sources[0].CapturedAt.Equal(noteAt) {
+				t.Fatalf("manual note was filtered by meeting time: %+v err=%v", answer, err)
+			}
+		})
+	}
+}
+
+func TestVoiceTitleRecallDoesNotCrowdOutIndexedExactEvidence(t *testing.T) {
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-title-indexed.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	_, indexed := appendArchiveVoice(t, store, "other-meeting", "Other meeting", at, []string{"Quasar migration is blocked on the security review."})
+	var transcript []string
+	for i := 0; i < 20; i++ {
+		text := fmt.Sprintf("Opening planning passage %d was recorded.", i)
+		if i == 0 {
+			text = strings.Repeat("Extended opening planning discussion. ", 150)
+		}
+		transcript = append(transcript, text)
+	}
+	_, titled := appendArchiveVoice(t, store, "planning", "Quasar migration", at.Add(time.Hour), transcript)
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(24 * time.Hour) }
+	answer, err := c.AskMemory(ctx, "What did we discuss in the meeting about Quasar migration?")
+	seen := map[string]bool{}
+	for _, source := range answer.Sources {
+		seen[source.SourceID] = true
+	}
+	if err != nil || answer.Answer.InsufficientEvidence || !seen[indexed[0]] || !seen[titled[0]] || !answer.CoverageLimited {
+		t.Fatalf("title sample hid exact indexed evidence: %+v err=%v", answer, err)
+	}
+}
+
+func TestVoiceTitleRecallKeepsAnnotationsFromBothRecordings(t *testing.T) {
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-two-annotations.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	older, _ := appendArchiveVoice(t, store, "older-typed", "Quasar planning", at, nil)
+	oldNote := meetings.Record{Key: older.ID + "/note/typed", Kind: meetings.UserNote, SessionID: older.ID, Note: meetings.ManualNoteInput{ID: "typed", At: time.Second, Text: "The earlier owner was Jules."}}
+	oldReceipt, err := store.Append(ctx, oldNote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var transcript []string
+	for i := 0; i < 25; i++ {
+		transcript = append(transcript, fmt.Sprintf("Discussion passage %d.", i))
+	}
+	recent, _ := appendArchiveVoice(t, store, "recent-typed", "Quasar planning", at.Add(time.Hour), transcript)
+	newNote := meetings.Record{Key: recent.ID + "/note/typed", Kind: meetings.UserNote, SessionID: recent.ID, Note: meetings.ManualNoteInput{ID: "typed", At: 30 * time.Second, Text: "The current owner is Mira."}}
+	newReceipt, err := store.Append(ctx, newNote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(24 * time.Hour) }
+	answer, err := c.AskMemory(ctx, "Summarize my voice note about Quasar.")
+	seen := map[string]bool{}
+	for _, source := range answer.Sources {
+		if strings.Contains(strings.ToLower(source.AppName), "manual note") {
+			seen[source.SourceID] = true
+		}
+	}
+	if err != nil || answer.Answer.InsufficientEvidence || !seen[oldReceipt.SourceID] || !seen[newReceipt.SourceID] || !answer.CoverageLimited {
+		t.Fatalf("one recording's annotation hid the other: %+v err=%v", answer, err)
 	}
 }

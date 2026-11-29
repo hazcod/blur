@@ -16,16 +16,17 @@ import (
 )
 
 const (
-	MaxQuestionBytes      = 4096
-	MaxEvidenceSources    = 8  // distinct raw captures a retriever should fetch
-	MaxEvidenceItems      = 12 // layered items (digests, hours, captures) in one context
-	MaxTranscriptItems    = 50 // consecutive, authenticated voice transcript rows
-	MaxEvidenceInput      = 50
-	MaxEvidenceBytes      = 4 << 10
-	MaxEvidenceTextBytes  = 1 << 20
-	MaxAnswerTokens       = 1024
-	PromptTemplateReserve = 512
-	ContextTokenLimit     = 8192
+	MaxQuestionBytes        = 4096
+	MaxEvidenceSources      = 8  // distinct raw captures a retriever should fetch
+	MaxEvidenceItems        = 12 // layered items (digests, hours, captures) in one context
+	MaxTranscriptItems      = 50 // consecutive, authenticated voice transcript rows
+	MaxEvidenceInput        = 50
+	MaxEvidenceBytes        = 4 << 10
+	MaxEvidenceTextBytes    = 1 << 20
+	MaxEvidenceAppNameBytes = 128
+	MaxAnswerTokens         = 1024
+	PromptTemplateReserve   = 512
+	ContextTokenLimit       = 8192
 )
 
 var ErrContext = errors.New("assistant: invalid or over-budget context")
@@ -193,7 +194,7 @@ func packContextWithOptions(question string, evidence []Evidence, rules []string
 		if item.Origin != "" && item.Origin != OriginUserCorrection && item.Origin != OriginInferred && item.Origin != OriginUserFact && item.Origin != OriginTask && item.Origin != OriginRelatedProject {
 			return PackedContext{}, ErrContext
 		}
-		if !validSourceID(item.SourceID) || len(item.AppID) > 128 || len(item.AppName) > 128 || !utf8.ValidString(item.AppName) || strings.ContainsRune(item.AppName, 0) || len(item.Domain) > 253 || len(item.Text) == 0 || len(item.Text) > MaxEvidenceTextBytes || !utf8.ValidString(item.AppID) || !utf8.ValidString(item.Domain) || !utf8.ValidString(item.Text) || strings.ContainsRune(item.AppID, 0) || strings.ContainsRune(item.Domain, 0) || strings.ContainsRune(item.Text, 0) {
+		if !validSourceID(item.SourceID) || len(item.AppID) > 128 || len(item.AppName) > MaxEvidenceAppNameBytes || !utf8.ValidString(item.AppName) || strings.ContainsRune(item.AppName, 0) || len(item.Domain) > 253 || len(item.Text) == 0 || len(item.Text) > MaxEvidenceTextBytes || !utf8.ValidString(item.AppID) || !utf8.ValidString(item.Domain) || !utf8.ValidString(item.Text) || strings.ContainsRune(item.AppID, 0) || strings.ContainsRune(item.Domain, 0) || strings.ContainsRune(item.Text, 0) {
 			return PackedContext{}, ErrContext
 		}
 		if _, exists := seen[item.SourceID]; exists {
@@ -286,6 +287,14 @@ func packContextWithOptions(question string, evidence []Evidence, rules []string
 				associationUnverified = true
 				system += " A voice transcript with association_unverified is only a recent recording candidate. Summarize its recorded words coherently, but explicitly say its link to the requested website or video is not verified. Do not claim it is that video or infer that the user performed activities merely mentioned in the recording. Keep separate recordings distinct."
 				break
+			}
+		}
+		if !options.transcript {
+			for _, item := range payload.Evidence {
+				if item.AppID == "sh.blur.meetings" && strings.HasPrefix(item.App, "Meeting manual note") {
+					system += " A meeting manual note is typed annotation, not recorded speech. Keep it distinct from transcripts and do not attribute its text to a speaker."
+					break
+				}
 			}
 		}
 		for _, item := range payload.Evidence {

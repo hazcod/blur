@@ -13,7 +13,7 @@ import (
 // with model answers and keeps complete originals available for inspection.
 func quotedEvidenceAnswer(question string, plan Plan, evidence []Evidence, diagnosis Diagnosis, contextLimit int) (Result, error) {
 	subjects := technicalContextSubjects(plan, evidence)
-	packed, err := packContextWithOptions(question, evidence, nil, contextLimit-MaxAnswerTokens-PromptTemplateReserve, contextOptions{balanced: plan.Kind == KindRecap || len(subjects) > 0, sampled: diagnosis.RecapSampled, chronological: plan.Kind == KindRecap && diagnosis.Chronological, technicalSubjects: subjects})
+	packed, err := packContextWithOptions(question, evidence, nil, contextLimit-MaxAnswerTokens-PromptTemplateReserve, contextOptions{balanced: plan.Kind == KindRecap || diagnosis.VoiceRequested || len(subjects) > 0, sampled: diagnosis.RecapSampled, chronological: plan.Kind == KindRecap && diagnosis.Chronological, technicalSubjects: subjects})
 	if err != nil {
 		return Result{}, err
 	}
