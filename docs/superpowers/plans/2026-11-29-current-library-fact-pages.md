@@ -60,8 +60,10 @@ atomically with their claims.
 After retirement, eligible version-1 fact pages are packed atomically in
 existing order, with older continuation cursors fenced. This keeps the current
 fact reachable through at least 300 consecutive note revisions in the tested
-case. Already-large layouts outside the compaction bound, or many live facts,
-can still exhaust the initial scan budget and require staged traversal. Larger
+case. Oversized sparse fact layouts now also pack incrementally in order, with
+cursor fencing and restart-safe progress. Packing and subsequent retirement can
+take multiple background passes. Fully occupied or byte-full large layouts, or
+many live facts, can still exhaust the initial scan budget and require staged traversal. Larger
 subjects and subjects whose only obsolete claims are shared still require a
 staged, edge-aware retirement sweep. Legacy duplicate source links are left
 intact until their counts can be repaired safely.

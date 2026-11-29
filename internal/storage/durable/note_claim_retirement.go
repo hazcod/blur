@@ -69,6 +69,7 @@ func (s *Store) retireNoteEntity(ctx context.Context, id string, force bool) (bo
 		}
 		if changed {
 			retired = true
+			origin, wrapped = -1, false
 			continue
 		}
 		if origin < 0 {
@@ -97,7 +98,13 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 			done = !more
 			return err
 		}
-		if (!force && record.FactCount < knowledge.MaxFacts && record.FactPageCount <= maxFactPageReads) || record.FactPageCount > maxRetirementFactPages {
+		if record.FactPageCount > maxRetirementFactPages {
+			var more bool
+			retired, startIndex, more, err = tx.reclaimSparseInferredFactPage(record)
+			done = !more
+			return err
+		}
+		if !force && record.FactCount < knowledge.MaxFacts && record.FactPageCount <= maxFactPageReads {
 			return nil
 		}
 		// Determine which sources have any unconfirmed facts. Confirmations in
