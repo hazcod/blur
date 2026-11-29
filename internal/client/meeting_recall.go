@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -129,8 +130,8 @@ func voiceRecallTitleMatch(title string, topics map[string]bool) bool {
 		return false
 	}
 	words := make(map[string]bool)
-	for _, word := range strings.FieldsFunc(title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !search.IsCombiningAccent(r) }) {
-		words[search.FoldWord(word)] = true
+	for _, word := range meetings.TitleWords(title) {
+		words[word] = true
 	}
 	for topic := range topics {
 		if !words[topic] {
@@ -398,19 +399,11 @@ func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan,
 		likely  bool
 	}
 	var matches []cursor
-	var after uint64
 	limited := false
-	for catalogReads := 0; catalogReads < maxCatalogPages; catalogReads++ {
-		page, err := c.meetings.repo.ListMeetings(ctx, meetings.PageRequest{After: after, Limit: meetings.MaxPageRows})
-		if err != nil {
-			return nil, false, err
-		}
-		if len(page.Meetings) > meetings.MaxPageRows || page.More && (page.Next == 0 || after != 0 && page.Next >= after) {
-			return nil, false, ErrInvalidRequest
-		}
-		for _, meeting := range page.Meetings {
+	add := func(rows []meetings.Meeting) error {
+		for _, meeting := range rows {
 			if meeting.Validate() != nil {
-				return nil, false, ErrInvalidRequest
+				return ErrInvalidRequest
 			}
 			anchor := meeting.StartedAt
 			if !meeting.RecordingStartedAt.IsZero() {
@@ -425,15 +418,77 @@ func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan,
 			likely := anchor.Before(end) && (meeting.EndedAt.IsZero() || !meeting.EndedAt.Before(start))
 			matches = append(matches, cursor{meeting: meeting, likely: likely})
 		}
-		if !page.More {
-			break
+		return nil
+	}
+	useCatalog := true
+	if searcher, ok := c.meetings.repo.(meetings.TitleSearcher); ok {
+		terms := make([]string, 0, len(topics))
+		for term := range topics {
+			terms = append(terms, term)
 		}
-		after = page.Next
-		if catalogReads == maxCatalogPages-1 {
-			limited = true
+		sort.Strings(terms)
+		var next meetings.TitleCursor
+		for reads := 0; reads < maxCatalogPages; reads++ {
+			page, err := searcher.SearchMeetingTitles(ctx, terms, next, meetings.MaxPageRows)
+			if err != nil {
+				if errors.Is(err, meetings.ErrTitleCursorChanged) {
+					return nil, false, ErrMemoryChanging
+				}
+				return nil, false, err
+			}
+			if page.IndexingPending {
+				matches = nil
+				useCatalog = true
+				limited = true
+				break
+			}
+			if len(page.Meetings) > meetings.MaxPageRows || page.More && (page.Next.Term == "" || page.Next.After == "" || page.Next.Query == "" || page.Next == next) {
+				return nil, false, ErrInvalidRequest
+			}
+			if err := add(page.Meetings); err != nil {
+				return nil, false, err
+			}
+			useCatalog = false
+			if !page.More {
+				break
+			}
+			next = page.Next
+			if reads == maxCatalogPages-1 {
+				limited = true
+			}
 		}
 	}
-	sort.SliceStable(matches, func(i, j int) bool { return matches[i].likely && !matches[j].likely })
+	if useCatalog {
+		var after uint64
+		for catalogReads := 0; catalogReads < maxCatalogPages; catalogReads++ {
+			page, err := c.meetings.repo.ListMeetings(ctx, meetings.PageRequest{After: after, Limit: meetings.MaxPageRows})
+			if err != nil {
+				return nil, false, err
+			}
+			if len(page.Meetings) > meetings.MaxPageRows || page.More && (page.Next == 0 || after != 0 && page.Next >= after) {
+				return nil, false, ErrInvalidRequest
+			}
+			if err := add(page.Meetings); err != nil {
+				return nil, false, err
+			}
+			if !page.More {
+				break
+			}
+			after = page.Next
+			if catalogReads == maxCatalogPages-1 {
+				limited = true
+			}
+		}
+	}
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].likely != matches[j].likely {
+			return matches[i].likely
+		}
+		if !matches[i].meeting.StartedAt.Equal(matches[j].meeting.StartedAt) {
+			return matches[i].meeting.StartedAt.After(matches[j].meeting.StartedAt)
+		}
+		return matches[i].meeting.ID < matches[j].meeting.ID
+	})
 	type selectedSource struct {
 		item      assistant.Evidence
 		meetingID string

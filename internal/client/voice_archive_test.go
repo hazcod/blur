@@ -542,3 +542,80 @@ func TestVoiceTitleRecallKeepsAnnotationsFromBothRecordings(t *testing.T) {
 		t.Fatalf("one recording's annotation hid the other: %+v err=%v", answer, err)
 	}
 }
+
+func TestVoiceTitleRecallFindsRecordingBeyondCatalogScan(t *testing.T) {
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "large-voice-catalog.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	_, wanted := appendArchiveVoice(t, store, "older-title", "Quasar migration", at, []string{"The launch was postponed until Friday."})
+	for i := 0; i < 405; i++ {
+		m := meetings.Meeting{ID: fmt.Sprintf("recent-%04d", i), Title: "Unrelated weekly planning", Locale: "en-US", StartedAt: at.Add(time.Duration(i+1) * time.Minute), State: meetings.Ready, Tracks: []string{"microphone"}, Revision: 1}
+		if err := store.PutMeeting(ctx, m, 0); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(24 * time.Hour) }
+	answer, err := c.AskMemory(ctx, "What did we discuss in the meeting about Quasar migration?")
+	if err != nil || answer.Answer.InsufficientEvidence || len(answer.Sources) != 1 || answer.Sources[0].SourceID != wanted[0] || !strings.Contains(answer.Sources[0].Text, "postponed until Friday") {
+		t.Fatalf("title beyond initial catalog pages was lost: %+v err=%v", answer, err)
+	}
+}
+
+type changingTitleSearchRepo struct {
+	*durable.Store
+	afterSearch func()
+}
+
+func (r *changingTitleSearchRepo) SearchMeetingTitles(ctx context.Context, terms []string, cursor meetings.TitleCursor, limit int) (meetings.TitleSearchPage, error) {
+	page, err := r.Store.SearchMeetingTitles(ctx, terms, cursor, limit)
+	if err == nil && r.afterSearch != nil {
+		fn := r.afterSearch
+		r.afterSearch = nil
+		fn()
+	}
+	return page, err
+}
+
+func TestVoiceTitleIndexRejectsRenameOrDeletionDuringAsk(t *testing.T) {
+	for _, mutation := range []string{"rename", "delete"} {
+		t.Run(mutation, func(t *testing.T) {
+			ctx := context.Background()
+			store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-title-mutation.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+			meeting, _ := appendArchiveVoice(t, store, "changed-title", "Quasar planning", at, []string{"The deadline is Friday."})
+			c := NewClient(store)
+			defer c.Close()
+			c.askNow = func() time.Time { return at.Add(24 * time.Hour) }
+			probe := &changingTitleSearchRepo{Store: store}
+			probe.afterSearch = func() {
+				if mutation == "rename" {
+					meeting.Title, meeting.Revision = "Unrelated planning", 2
+					if err := store.PutMeeting(ctx, meeting, 1); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := store.DeleteMeeting(ctx, meeting.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.meetings.repo = probe
+			answer, err := c.AskMemory(ctx, "What did we discuss in the meeting about Quasar?")
+			if err == nil || len(answer.Sources) != 0 {
+				t.Fatalf("changed title published stale evidence: %+v err=%v", answer, err)
+			}
+			again, err := c.AskMemory(ctx, "What did we discuss in the meeting about Quasar?")
+			if err != nil || !again.Answer.InsufficientEvidence || len(again.Sources) != 0 {
+				t.Fatalf("stale title remained searchable: %+v err=%v", again, err)
+			}
+		})
+	}
+}

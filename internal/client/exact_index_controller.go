@@ -22,6 +22,11 @@ type libraryNameIndexStore interface {
 	LibraryNameIndexPending(context.Context) (bool, error)
 }
 
+type meetingTitleIndexStore interface {
+	IndexPendingMeetingTitles(context.Context, int) (bool, error)
+	MeetingTitleIndexPending(context.Context) (bool, error)
+}
+
 type chronicleErasureMaintenanceStore interface {
 	ResumeChronicleErasure(context.Context) (worked, more bool, err error)
 }
@@ -90,6 +95,15 @@ func newExactIndexController(store exactIndexStore, canRead func() bool, onChang
 						}
 						pending, more = pending || libraryPending, more || libraryMore
 						err = errors.Join(err, libraryErr)
+					}
+					if titles, ok := store.(meetingTitleIndexStore); ok && ctx.Err() == nil {
+						titlesPending, titlesErr := titles.MeetingTitleIndexPending(ctx)
+						titlesMore := false
+						if titlesErr == nil && titlesPending {
+							titlesMore, titlesErr = titles.IndexPendingMeetingTitles(ctx, 32)
+						}
+						pending, more = pending || titlesPending, more || titlesMore
+						err = errors.Join(err, titlesErr)
 					}
 					if notes, ok := store.(noteRetirementSweepStore); ok && ctx.Err() == nil && !time.Now().Before(nextNoteSweep) {
 						hasMore, changed, incomplete, sweepErr := notes.ResumeNoteClaimRetirement(ctx)
@@ -175,7 +189,14 @@ func (c *Client) ExactIndexPending(ctx context.Context) (bool, error) {
 		}
 		if library, ok := c.data.(libraryNameIndexStore); ok {
 			libraryPending, err := library.LibraryNameIndexPending(ctx)
-			return pending || libraryPending, err
+			if err != nil {
+				return false, err
+			}
+			pending = pending || libraryPending
+		}
+		if titles, ok := c.data.(meetingTitleIndexStore); ok {
+			titlesPending, err := titles.MeetingTitleIndexPending(ctx)
+			return pending || titlesPending, err
 		}
 		return pending, nil
 	}

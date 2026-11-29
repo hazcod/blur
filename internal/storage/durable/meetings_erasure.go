@@ -75,6 +75,9 @@ func (tx *Tx) removeMeetingHeaderLocked(h meetingHeader) error {
 	if d.Live == 0 {
 		return ErrCorrupt
 	}
+	if err := tx.deleteMeetingTitlePostings(h.Meeting); err != nil {
+		return err
+	}
 	d.Live--
 	if err := tx.putIndexValueLocked(meetingFenceNS, h.Meeting.ID, []byte{1}); err != nil {
 		return err

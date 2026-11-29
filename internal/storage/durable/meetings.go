@@ -195,6 +195,14 @@ func (s *Store) PutMeeting(ctx context.Context, m meetings.Meeting, expected uin
 			} else if !m.RecordingStartedAt.IsZero() && (h.Meeting.State != meetings.Ready || h.Finals != 0 || m.State != meetings.Ready && m.State != meetings.Running) {
 				return meetings.ErrInvalid
 			}
+			if m.Title != h.Meeting.Title {
+				if err := tx.deleteMeetingTitlePostings(h.Meeting); err != nil {
+					return err
+				}
+				if err := tx.putMeetingTitlePostings(m); err != nil {
+					return err
+				}
+			}
 			m.RecordCount = h.Meeting.RecordCount
 			h.Meeting = m
 		} else {
@@ -210,6 +218,21 @@ func (s *Store) PutMeeting(ctx context.Context, m meetings.Meeting, expected uin
 			if err != nil {
 				return err
 			}
+			if d.Live == 0 {
+				cursor, err := s.meetingTitleCursorReader(tx.writer)
+				if err != nil {
+					return err
+				}
+				if !cursor.Complete {
+					if cursor.After > d.Last {
+						return ErrCorrupt
+					}
+					cursor.Complete = true
+					if err := tx.putIndexValueLocked(meetingTitleMetaNS, meetingTitleCursorID, mustJSON(cursor)); err != nil {
+						return err
+					}
+				}
+			}
 			if d.Last >= 1<<48-1 {
 				return meetings.ErrLimit
 			}
@@ -221,6 +244,9 @@ func (s *Store) PutMeeting(ctx context.Context, m meetings.Meeting, expected uin
 				return err
 			}
 			if err := tx.putIndexValueLocked(meetingListNS, meetingListID(h.Order), []byte(m.ID)); err != nil {
+				return err
+			}
+			if err := tx.putMeetingTitlePostings(m); err != nil {
 				return err
 			}
 		}

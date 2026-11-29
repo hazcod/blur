@@ -32,10 +32,10 @@ import (
 )
 
 const (
-	// Schema 10 owns paged inferred Library facts and source links. Older
-	// readers cannot see or erase overflow pages, so reject them before recovery.
+	// Schema 11 adds encrypted voice-title postings. Older readers cannot erase
+	// those postings, so reject them before recovery or mutation.
 	// Existing primary and derivative payload ciphertext remains unchanged.
-	OpenSchemaVersion = 10
+	OpenSchemaVersion = 11
 	valueVersion      = 1
 	recordRevision    = 1
 	storedValueHeader = 1 + 4
@@ -131,6 +131,7 @@ type storeState struct {
 	idKey                 []byte
 	manifestKey           []byte
 	storeID               [16]byte
+	titleCursorNonce      [16]byte
 	schemaVer             uint32
 	// Immutable after OpenDurable publishes the store. This retention baseline
 	// is not proof of a historical capture at the same timestamp.
@@ -273,6 +274,12 @@ func newStoreState(key securestore.Key, createNew bool) (*storeState, error) {
 		return nil, err
 	}
 	state := &storeState{codec: codec, idKey: idKey, manifestKey: manifestKey}
+	if _, err := io.ReadFull(rand.Reader, state.titleCursorNonce[:]); err != nil {
+		clear(idKey)
+		clear(manifestKey)
+		_ = codec.Close()
+		return nil, ErrUnavailable
+	}
 	if createNew {
 		if _, err := io.ReadFull(rand.Reader, state.storeID[:]); err != nil {
 			clear(idKey)
@@ -393,7 +400,7 @@ func (s *Store) validateAndMigrate(ctx context.Context, migrationHook func() err
 	}
 	for version < OpenSchemaVersion {
 		switch version {
-		case 1, 2, 3, 4, 5, 6, 7, 8, 9:
+		case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10:
 			if err := s.migrateSchema(ctx, version, OpenSchemaVersion, migrationHook); err != nil {
 				return err
 			}
@@ -890,6 +897,7 @@ func (s *Store) Close() error {
 	clear(state.manifestKey)
 	state.idKey, state.manifestKey = nil, nil
 	clear(state.storeID[:])
+	clear(state.titleCursorNonce[:])
 	state.schemaVer = 0
 	if closeErr != nil {
 		return ErrUnavailable
@@ -910,6 +918,7 @@ func (s *Store) clearState() {
 	clear(state.manifestKey)
 	state.idKey, state.manifestKey = nil, nil
 	clear(state.storeID[:])
+	clear(state.titleCursorNonce[:])
 	state.schemaVer = 0
 }
 
