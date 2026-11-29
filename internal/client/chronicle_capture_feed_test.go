@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,116 @@ type captureFeedFixture struct {
 	release   chan struct{}
 	hourReads int
 	hour      chronicle.Hour
+}
+
+type blockedHourFeedReader struct {
+	*captureFeedFixture
+	entered, release chan struct{}
+	err              error
+}
+
+func (r *blockedHourFeedReader) CaptureHourEvidence(ctx context.Context, start time.Time) (chronicle.Hour, error) {
+	close(r.entered)
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+		return chronicle.Hour{}, ctx.Err()
+	}
+	if r.err != nil {
+		return chronicle.Hour{}, r.err
+	}
+	return r.captureFeedFixture.CaptureHourEvidence(ctx, start)
+}
+
+func TestChronicleCaptureRecoveryFencesOnlyPreviouslyQueuedSameHourJobs(t *testing.T) {
+	for _, mode := range []string{"fenced", "empty", "missing", "read-error", "purged"} {
+		t.Run(mode, func(t *testing.T) {
+			start := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
+			receipt := chronicle.GenerationReceipt{HourID: "hour:" + start.Format("20060102T15Z"), Global: 2}
+			prior := chronicle.GenerationReceipt{HourID: receipt.HourID, Global: 1}
+			hour := chronicle.Hour{Start: start, End: start.Add(time.Hour), Evidence: []chronicle.Evidence{workerEvidence(start)}, Generation: &receipt}
+			if mode == "empty" {
+				hour.Evidence = nil
+			}
+			if mode == "missing" {
+				hour.Generation = nil
+			}
+			r := &blockedHourFeedReader{captureFeedFixture: &captureFeedFixture{hour: hour}, entered: make(chan struct{}), release: make(chan struct{})}
+			if mode == "read-error" {
+				r.err = errors.New("synthetic read failure")
+			}
+			w := newTestWorker()
+			defer w.Close()
+			f := &chronicleFeed{ctx: context.Background(), worker: w, generation: 1, captureWake: make(chan struct{}, 1)}
+			head := chronicleCaptureJob{edition: "head", at: start.Add(time.Minute), reader: r}
+			f.captures = []chronicleCaptureJob{
+				head,
+				{edition: "sibling", at: start.Add(2 * time.Minute)},
+				{edition: "other-hour", at: start.Add(time.Hour)},
+				{edition: "already-bound", at: start.Add(3 * time.Minute), retrying: true, retryGeneration: &prior},
+			}
+			done := make(chan struct{})
+			go func() { f.recoverCaptureHour(context.Background(), head, 1); close(done) }()
+			select {
+			case <-r.entered:
+			case <-time.After(time.Second):
+				close(r.release)
+				t.Fatal("hour read did not start")
+			}
+			f.mu.Lock()
+			f.captures = append(f.captures, chronicleCaptureJob{edition: "later", at: start.Add(4 * time.Minute)})
+			f.mu.Unlock()
+			if mode == "purged" {
+				f.Purge()
+			}
+			close(r.release)
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("hour recovery did not finish")
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if mode == "purged" {
+				if len(f.captures) != 0 {
+					t.Fatal("purged queue was restored")
+				}
+				return
+			}
+			if len(f.captures) != 4 {
+				t.Fatalf("remaining jobs = %d, want 4", len(f.captures))
+			}
+			sibling, other, bound, later := f.captures[0], f.captures[1], f.captures[2], f.captures[3]
+			if mode == "fenced" || mode == "empty" {
+				if !sibling.retrying || sibling.retryGeneration == nil || *sibling.retryGeneration != receipt || sibling.retryGeneration == &receipt {
+					t.Fatal("previously queued sibling did not retain a copied receipt")
+				}
+			} else if sibling.retrying || sibling.retryGeneration != nil {
+				t.Fatal("unavailable receipt was assigned to sibling")
+			}
+			if other.retrying || later.retrying || !bound.retrying || bound.retryGeneration == nil || *bound.retryGeneration != prior {
+				t.Fatal("recovery changed an unrelated, later, or already-bound job")
+			}
+		})
+	}
+}
+
+func TestChronicleCaptureBoundRecoverySurvivesClockMovingBackward(t *testing.T) {
+	start := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Hour)
+	receipt := chronicle.GenerationReceipt{HourID: "hour:" + start.Format("20060102T15Z")}
+	hour := chronicle.Hour{Start: start, End: start.Add(time.Hour), Evidence: []chronicle.Evidence{workerEvidence(start)}, Generation: &receipt}
+	r := &captureFeedFixture{hour: hour}
+	w := newTestWorker()
+	defer w.Close()
+	f := &chronicleFeed{ctx: context.Background(), worker: w, generation: 1, captureWake: make(chan struct{}, 1)}
+	f.captures = []chronicleCaptureJob{{edition: "bound", at: start.Add(time.Minute), reader: r, retrying: true, retryGeneration: &receipt}}
+	f.processCapture()
+	r.mu.Lock()
+	reads := r.hourReads
+	r.mu.Unlock()
+	if reads != 1 {
+		t.Fatal("bound closed-hour job bypassed its recovery fence after clock change")
+	}
 }
 
 func (r *captureFeedFixture) CaptureIndexPending(context.Context) (bool, error) {

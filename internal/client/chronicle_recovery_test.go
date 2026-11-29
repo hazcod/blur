@@ -158,9 +158,24 @@ type erasingCaptureFeedReader struct {
 
 type gatedRetryCaptureReader struct {
 	*durable.Store
-	reads   atomic.Int32
-	entered chan struct{}
-	release chan struct{}
+	reads          atomic.Int32
+	entered        chan struct{}
+	release        chan struct{}
+	pendingEntered chan struct{}
+	pendingRelease chan struct{}
+	pendingGated   atomic.Bool
+}
+
+func (r *gatedRetryCaptureReader) CaptureIndexPending(ctx context.Context) (bool, error) {
+	if r.pendingEntered != nil && r.pendingGated.CompareAndSwap(false, true) {
+		close(r.pendingEntered)
+		select {
+		case <-r.pendingRelease:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	return r.Store.CaptureIndexPending(ctx)
 }
 
 func (r *gatedRetryCaptureReader) CaptureHourEvidence(ctx context.Context, start time.Time) (chronicle.Hour, error) {
@@ -176,8 +191,14 @@ func (r *gatedRetryCaptureReader) CaptureHourEvidence(ctx context.Context, start
 }
 
 func TestLateCaptureBusyRetryCannotAdoptDeletionEpoch(t *testing.T) {
-	for _, mode := range []string{"single", "all", "unrelated"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		siblings   bool
+	}{
+		{"single", "single", false}, {"all", "all", false}, {"unrelated", "unrelated", false},
+		{"queued-siblings-single", "single", true}, {"queued-siblings-all", "all", true}, {"queued-siblings-unrelated", "unrelated", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
@@ -214,11 +235,27 @@ func TestLateCaptureBusyRetryCannotAdoptDeletionEpoch(t *testing.T) {
 				t.Fatal("first generation did not start")
 			}
 			r := &gatedRetryCaptureReader{Store: s, entered: make(chan struct{}), release: make(chan struct{})}
+			if tc.siblings {
+				r.pendingEntered, r.pendingRelease = make(chan struct{}), make(chan struct{})
+			}
 			f := newChronicleFeed()
 			defer f.Close()
 			f.SetWorker(w)
 			summary, _ := makeCaptureFeedSource(t, start.Add(2*time.Minute))
 			f.AddCapture(summary, true, r)
+			if tc.siblings {
+				select {
+				case <-r.pendingEntered:
+				case <-time.After(5 * time.Second):
+					close(r.pendingRelease)
+					close(r.release)
+					close(model.release)
+					t.Fatal("first capture index check did not start")
+				}
+				second, _ := makeCaptureFeedSource(t, start.Add(3*time.Minute))
+				f.AddCapture(second, true, r)
+				close(r.pendingRelease)
+			}
 			select {
 			case <-r.entered:
 			case <-time.After(5 * time.Second):
@@ -226,7 +263,7 @@ func TestLateCaptureBusyRetryCannotAdoptDeletionEpoch(t *testing.T) {
 				close(model.release)
 				t.Fatal("busy retry did not start")
 			}
-			switch mode {
+			switch tc.mode {
 			case "single":
 				err = s.DeleteChronicle(ctx, id)
 			case "all":
@@ -257,7 +294,7 @@ func TestLateCaptureBusyRetryCannotAdoptDeletionEpoch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if mode == "unrelated" {
+			if tc.mode == "unrelated" {
 				if !found || len(row.SourceIDs) != 2 {
 					t.Fatal("unrelated deletion prevented refreshed recap", found, len(row.SourceIDs))
 				}

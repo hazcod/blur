@@ -137,7 +137,7 @@ func (f *chronicleFeed) processCapture() {
 	f.mu.Unlock()
 	defer cancel()
 	pending, err := job.reader.CaptureIndexPending(ctx)
-	if err == nil && !pending && !time.Now().UTC().Before(job.at.Truncate(time.Hour).Add(time.Hour)) {
+	if err == nil && !pending && (job.retrying || !time.Now().UTC().Before(job.at.Truncate(time.Hour).Add(time.Hour))) {
 		f.recoverCaptureHour(ctx, job, generation)
 		return
 	}
@@ -191,6 +191,16 @@ func (f *chronicleFeed) processCapture() {
 }
 
 func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCaptureJob, generation uint64) {
+	// Only jobs already queued before this read began can inherit its fence.
+	// The feed worker is the sole consumer; cancellation or replacement bumps
+	// generation before changing the queue.
+	f.mu.Lock()
+	if f.generation != generation || f.ctx.Err() != nil || len(f.captures) == 0 || !sameCaptureJob(f.captures[0], job) {
+		f.mu.Unlock()
+		return
+	}
+	queuedBeforeRead := len(f.captures)
+	f.mu.Unlock()
 	reader, ok := job.reader.(interface {
 		CaptureHourEvidence(context.Context, time.Time) (chronicle.Hour, error)
 	})
@@ -203,9 +213,21 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 		err = chronicle.ErrGenerationSuperseded
 	}
 	f.mu.Lock()
-	if f.generation != generation || f.ctx.Err() != nil {
+	if f.generation != generation || f.ctx.Err() != nil || len(f.captures) == 0 || !sameCaptureJob(f.captures[0], job) {
 		f.mu.Unlock()
 		return
+	}
+	start := job.at.UTC().Truncate(time.Hour)
+	if err == nil && ok && !job.retrying && hour.Generation != nil &&
+		hour.Start.Equal(start) && hour.End.Equal(start.Add(time.Hour)) && hour.Generation.HourID == "hour:"+start.Format("20060102T15Z") {
+		for i := 1; i < min(queuedBeforeRead, len(f.captures)); i++ {
+			sibling := &f.captures[i]
+			if !sibling.retrying && sibling.at.UTC().Truncate(time.Hour).Equal(start) {
+				receipt := *hour.Generation
+				sibling.retrying = true
+				sibling.retryGeneration = &receipt
+			}
+		}
 	}
 	worker := f.worker
 	f.mu.Unlock()
@@ -218,7 +240,7 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 		err = chronicle.ErrGenerationSuperseded
 	}
 	f.mu.Lock()
-	if f.generation != generation || f.ctx.Err() != nil {
+	if f.generation != generation || f.ctx.Err() != nil || len(f.captures) == 0 || !sameCaptureJob(f.captures[0], job) {
 		f.mu.Unlock()
 		return
 	}
@@ -253,6 +275,10 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 	if err != nil || !ok {
 		slog.Debug("closed chronicle capture skipped", "result", "source_unavailable")
 	}
+}
+
+func sameCaptureJob(a, b chronicleCaptureJob) bool {
+	return a.edition == b.edition && a.at.Equal(b.at) && a.after == b.after
 }
 
 func sameChronicleGeneration(a, b *chronicle.GenerationReceipt) bool {
