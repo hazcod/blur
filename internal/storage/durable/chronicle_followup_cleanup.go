@@ -210,7 +210,7 @@ func (s *Store) migrateChronicleFollowUpPageLocked(ctx context.Context, after []
 				return err
 			}
 			if found {
-				changed, err := tx.removeOrphanChronicleQuestions(&snapshot)
+				changed, err := tx.removeOrphanChronicleQuestions(&snapshot, true)
 				if err != nil {
 					return err
 				}
@@ -263,7 +263,7 @@ func (s *Store) chronicleFollowUpCandidate(entry bolt.Entry) (today.Snapshot, bo
 	return snapshot, true, nil
 }
 
-func (tx *Tx) removeOrphanChronicleQuestions(snapshot *today.Snapshot) (bool, error) {
+func (tx *Tx) removeOrphanChronicleQuestions(snapshot *today.Snapshot, requireInputReceipt bool) (bool, error) {
 	before := len(snapshot.Questions)
 	questions := snapshot.Questions[:0]
 	for _, q := range snapshot.Questions {
@@ -283,7 +283,7 @@ func (tx *Tx) removeOrphanChronicleQuestions(snapshot *today.Snapshot) (bool, er
 			// A digest is not an input allow-list. Retain only a question whose
 			// current recap still proves this exact generated pointer and every
 			// actual model dependency. An answer stays independently user-authored.
-			keep = found && len(recap.InputSourceIDs) > 0 && recap.FollowUp != nil && recap.FollowUp.SourceID == sourceID && recap.FollowUp.Text == q.Text && slices.Equal(q.SourceIDs, recap.DependencyIDs())
+			keep = found && (!requireInputReceipt || len(recap.InputSourceIDs) > 0) && recap.FollowUp != nil && recap.FollowUp.SourceID == sourceID && recap.FollowUp.Text == q.Text && slices.Equal(q.SourceIDs, recap.DependencyIDs())
 		}
 		if keep {
 			questions = append(questions, q)

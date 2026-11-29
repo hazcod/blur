@@ -15,6 +15,7 @@ import (
 
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/chronicle"
+	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/today"
 )
 
@@ -125,6 +126,142 @@ func TestChronicleFollowUpSameIDRefreshesDependenciesPreservingAnswer(t *testing
 	after, _, err := s.GetTodaySnapshot(ctx, date)
 	if err != nil || len(after.Questions) != 1 || !slices.Equal(after.Questions[0].SourceIDs, summary.DependencyIDs()) || after.Questions[0].AnswerSourceID != before.Questions[0].AnswerSourceID || !after.Questions[0].Resolved {
 		t.Fatalf("existing question dependencies/answer not retained: %+v %v", after.Questions, err)
+	}
+}
+
+func TestStaleTodaySnapshotCannotRestoreReplacedChronicleQuestion(t *testing.T) {
+	for _, scenario := range []string{"deleted", "dependencies"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := context.Background()
+			s := openReplicaTestStore(t)
+			summary, a, b, other := followupDependencyFixture(t, s, false)
+			date, _ := localDate(summary.Start.Add(10 * time.Minute))
+			stale, found, err := s.GetTodaySnapshot(ctx, date)
+			if err != nil || !found || len(stale.Questions) != 1 {
+				t.Fatal("missing original question", found, err)
+			}
+			if scenario == "deleted" {
+				if err := s.DeleteChronicle(ctx, summary.HourID); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				summary.InputSourceIDs = []string{a.ContentID(), b.ContentID()}
+				sort.Strings(summary.InputSourceIDs)
+				summary.InputReceipt = strings.Repeat("b", 64)
+				if err := s.PutChronicle(ctx, summary); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.PutTodaySnapshot(ctx, stale); err == nil {
+				t.Fatal("accepted a snapshot with obsolete generated question authority")
+			}
+			got, found, err := s.GetTodaySnapshot(ctx, date)
+			if err != nil || !found || !slices.ContainsFunc(got.RecentChanges, func(c today.Change) bool { return c.Text == other.Text() }) {
+				t.Fatal("stale write damaged unrelated evidence", found, err)
+			}
+			if scenario == "deleted" && len(got.Questions) != 0 {
+				t.Fatal("deleted question revived", got.Questions)
+			}
+			if scenario == "dependencies" && (len(got.Questions) != 1 || !slices.Equal(got.Questions[0].SourceIDs, summary.DependencyIDs())) {
+				t.Fatal("stale write replaced current dependencies", got.Questions)
+			}
+		})
+	}
+}
+
+func TestStaleTodaySnapshotPreservesGeneratedQuestionAndUserResolution(t *testing.T) {
+	for _, scenario := range []string{"new", "answered", "dismissed"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := context.Background()
+			s := openReplicaTestStore(t)
+			summary, _, _, _ := followupDependencyFixture(t, s, true)
+			date, _ := localDate(summary.Start.Add(10 * time.Minute))
+			stale, found, err := s.GetTodaySnapshot(ctx, date)
+			if err != nil || !found || len(stale.Questions) != 1 {
+				t.Fatal("missing question", found, err)
+			}
+			id := stale.Questions[0].ID
+			switch scenario {
+			case "new":
+				stale.Questions = nil
+			case "answered":
+				if err := s.AnswerQuestion(ctx, date, id, "The release owner is Mira.", summary.Start.Add(30*time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			case "dismissed":
+				if err := s.DismissQuestion(ctx, date, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.PutTodaySnapshot(ctx, stale); err != nil {
+				t.Fatal("stale refresh should preserve newer question state", err)
+			}
+			got, found, err := s.GetTodaySnapshot(ctx, date)
+			if err != nil || !found || len(got.Questions) != 1 || got.Questions[0].ID != id {
+				t.Fatal("generated question was lost", found, got.Questions, err)
+			}
+			q := got.Questions[0]
+			if scenario == "answered" && (!q.Resolved || q.Dismissed || q.AnswerSourceID == "" || !slices.Contains(got.SourceIDs, q.AnswerSourceID)) {
+				t.Fatal("saved answer lost its resolution or source", q)
+			}
+			if scenario == "dismissed" && (!q.Resolved || !q.Dismissed) {
+				t.Fatal("dismissed question reappeared", q)
+			}
+		})
+	}
+}
+
+func TestStaleTodaySnapshotAtQuestionCapacityRollsBack(t *testing.T) {
+	ctx := context.Background()
+	s := openReplicaTestStore(t)
+	summary, _, _, _ := followupDependencyFixture(t, s, true)
+	date, _ := localDate(summary.Start.Add(10 * time.Minute))
+	stale, _, err := s.GetTodaySnapshot(ctx, date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalID := stale.Questions[0].ID
+	stale.Questions = nil
+	for i := 0; i < today.MaxQuestions; i++ {
+		stale.Questions = append(stale.Questions, today.Question{ID: fmt.Sprintf("other-%d", i), Text: "Unrelated question?", SourceIDs: []string{stale.SourceIDs[0]}, CreatedAt: stale.GeneratedAt})
+	}
+	if err := s.PutTodaySnapshot(ctx, stale); err == nil {
+		t.Fatal("over-capacity stale refresh silently replaced a committed question")
+	}
+	got, found, err := s.GetTodaySnapshot(ctx, date)
+	if err != nil || !found || len(got.Questions) != 1 || got.Questions[0].ID != originalID {
+		t.Fatal("capacity rejection changed committed projection", found, got.Questions, err)
+	}
+}
+
+func TestRetiredNoteQuestionDoesNotBlockNewSuggestions(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	ctx := context.Background()
+	s := openReplicaTestStore(t)
+	at := time.Date(2026, 11, 6, 10, 5, 0, 0, time.UTC)
+	doc, err := s.CreateNoteDocument(ctx, "Meeting: discuss release ownership.", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := at.Truncate(time.Hour)
+	row := chronicle.Summary{HourID: "hour:" + start.Format("20060102T15Z"), Start: start, End: start.Add(time.Hour), Text: "Release recap.", SourceIDs: []string{doc.SourceID}, InputSourceIDs: []string{doc.SourceID}, InputReceipt: strings.Repeat("a", 64), FollowUp: &chronicle.FollowUp{SourceID: doc.SourceID, Text: "Who owns the release?"}}
+	if err := s.PutChronicle(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := s.UpdateNoteDocument(ctx, doc.ID, doc.Revision, "Meeting: updated release notes.", at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proposals []notes.Proposal
+	for i := 0; i < today.MaxQuestions; i++ {
+		proposals = append(proposals, notes.Proposal{ID: fmt.Sprintf("new-%d", i), Kind: notes.Question, Text: fmt.Sprintf("New question %d?", i), SourceID: updated.SourceID, CreatedAt: at.Add(time.Minute)})
+	}
+	if err := s.SaveProposals(ctx, updated.SourceID, proposals); err != nil {
+		t.Fatal("retired question blocked current suggestions", err)
+	}
+	snapshot, found, err := s.GetTodaySnapshot(ctx, at.Format("2006-01-02"))
+	if err != nil || !found || len(snapshot.Questions) != today.MaxQuestions {
+		t.Fatal("current suggestions missing", found, len(snapshot.Questions), err)
 	}
 }
 
@@ -357,7 +494,9 @@ func TestChronicleFollowUpMigrationRemovesHistoricalOrphansPreservingAuthoredAns
 				}
 			}
 			// Recreate the historical copy left by old recap replacement/deletion.
-			if err := s.PutTodaySnapshot(ctx, snapshot); err != nil {
+			if err := s.Update(ctx, func(tx *Tx) error {
+				return tx.PutIndexRecord(todayNamespace, snapshot.Date, mustJSON(snapshot))
+			}); err != nil {
 				t.Fatal(err)
 			}
 			beforeChanges, err := json.Marshal(snapshot.RecentChanges)

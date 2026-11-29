@@ -62,8 +62,39 @@ func (tx *Tx) putTodaySnapshotRemovingSource(snapshot today.Snapshot, removedSou
 			clear(oldBytes)
 			return &storage.StoreError{Code: storage.Invalid}
 		}
+		// Retired note revisions can remain in the raw projection while readers
+		// hide their unresolved questions. Do not resurrect those hidden rows or
+		// let them consume capacity when a current note publishes suggestions.
+		questionPrevious := today.Snapshot{}
+		for _, q := range previous.Questions {
+			if _, _, generated := generatedChronicleQuestion(q); generated {
+				questionPrevious.Questions = append(questionPrevious.Questions, q)
+			}
+		}
+		if err := tx.store.filterNoteDocumentTodayReader(tx.writer, &questionPrevious); err != nil {
+			clear(oldBytes)
+			return err
+		}
+		snapshot, err = retainTodayChronicleQuestions(questionPrevious, snapshot)
+		if err != nil {
+			clear(oldBytes)
+			return &storage.StoreError{Code: storage.Invalid}
+		}
 	}
 	clear(oldBytes)
+	// A caller may have prepared this projection before a recap was removed or
+	// its input dependencies changed. Never let that stale projection restore a
+	// generated question that the current recap no longer authorizes. Check a
+	// private copy because the validator compacts its question slice in place.
+	checked := snapshot
+	checked.Questions = append([]today.Question(nil), snapshot.Questions...)
+	stale, err := tx.removeOrphanChronicleQuestions(&checked, false)
+	if err != nil {
+		return err
+	}
+	if stale {
+		return &storage.StoreError{Code: storage.Invalid}
+	}
 	// A prepared snapshot may outlive a deletion. Check primary membership
 	// once, after retaining user decisions, so full 512-source projections
 	// remain within the transaction budget. This reads only bounded metadata.
@@ -99,6 +130,55 @@ func (tx *Tx) putTodaySnapshotRemovingSource(snapshot today.Snapshot, removedSou
 	}
 	defer clear(encoded)
 	return tx.PutIndexRecord(todayNamespace, snapshot.Date, encoded)
+}
+
+// A prepared projection can predate a question or a user's resolution. Keep
+// the last committed generated question and decision while admitting newer
+// authorized dependencies. Source erasure filters previous before this call.
+func retainTodayChronicleQuestions(previous, next today.Snapshot) (today.Snapshot, error) {
+	cloned := false
+	for _, old := range previous.Questions {
+		if _, _, generated := generatedChronicleQuestion(old); !generated {
+			continue
+		}
+		if !cloned {
+			next = next.Clone()
+			cloned = true
+		}
+		index := -1
+		for i := range next.Questions {
+			if next.Questions[i].ID == old.ID {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			if len(next.Questions) >= today.MaxQuestions {
+				return today.Snapshot{}, today.ErrInvalid
+			}
+			next.Questions = append(next.Questions, old)
+			index = len(next.Questions) - 1
+		} else if _, _, generated := generatedChronicleQuestion(next.Questions[index]); !generated {
+			return today.Snapshot{}, today.ErrInvalid
+		} else if old.Resolved {
+			q := &next.Questions[index]
+			if q.Resolved && (q.Dismissed != old.Dismissed || q.AnswerSourceID != old.AnswerSourceID) {
+				return today.Snapshot{}, today.ErrInvalid
+			}
+			q.Resolved, q.Dismissed, q.AnswerSourceID = true, old.Dismissed, old.AnswerSourceID
+		}
+		q := next.Questions[index]
+		for _, id := range append(append([]string(nil), q.SourceIDs...), q.AnswerSourceID) {
+			if id != "" && !hasSource(next.SourceIDs, id) {
+				next.SourceIDs = append(next.SourceIDs, id)
+				sort.Strings(next.SourceIDs)
+			}
+		}
+	}
+	if cloned && next.Validate() != nil {
+		return today.Snapshot{}, today.ErrInvalid
+	}
+	return next, nil
 }
 
 func (tx *Tx) validateTodaySources(ids []string) error {

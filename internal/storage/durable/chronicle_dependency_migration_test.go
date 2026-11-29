@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -277,19 +278,6 @@ func TestChronicleDependencyMigrationDrainsMaximumLegacySingletonSources(t *test
 	if err != nil || !found || len(snapshot.Questions) != 1 {
 		t.Fatal("legacy follow-up fixture missing", found, err)
 	}
-	// Older copies linked the generated question only to its displayed source.
-	// Keep that exact compatibility case even when new writes link all inputs.
-	snapshot.Questions[0].SourceIDs = []string{meetingSourceID}
-	unrelated := ids[0]
-	if unrelated == meetingSourceID {
-		unrelated = ids[1]
-	}
-	snapshot.SourceIDs = []string{meetingSourceID, unrelated}
-	sort.Strings(snapshot.SourceIDs)
-	snapshot.RecentChanges = []today.Change{{At: start, Text: "Retained unrelated change.", SourceIDs: []string{unrelated}}}
-	if err := store.PutTodaySnapshot(ctx, snapshot); err != nil {
-		t.Fatal(err)
-	}
 	if err := store.AnswerQuestion(ctx, date, snapshot.Questions[0].ID, "Mira owns the synthetic launch.", start.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +286,30 @@ func TestChronicleDependencyMigrationDrainsMaximumLegacySingletonSources(t *test
 		t.Fatal("authored answer fixture missing", found, err)
 	}
 	answerSourceID := snapshot.Questions[0].AnswerSourceID
+	priorTodaySources := append([]string(nil), snapshot.SourceIDs...)
+	// Older copies linked the generated question only to its displayed source.
+	// Build the reverse directory first, then install the historical payload
+	// directly: the current writer correctly rejects that stale question.
+	snapshot.Questions[0].SourceIDs = []string{meetingSourceID}
+	unrelated := ids[0]
+	if unrelated == meetingSourceID {
+		unrelated = ids[1]
+	}
+	snapshot.SourceIDs = []string{meetingSourceID, unrelated, answerSourceID}
+	sort.Strings(snapshot.SourceIDs)
+	snapshot.RecentChanges = []today.Change{{At: start, Text: "Retained unrelated change.", SourceIDs: []string{unrelated}}}
+	if err := store.Update(ctx, func(tx *Tx) error {
+		for _, id := range priorTodaySources {
+			if !slices.Contains(snapshot.SourceIDs, id) {
+				if err := tx.updateTodaySourceDate(id, date, false); err != nil {
+					return err
+				}
+			}
+		}
+		return tx.PutIndexRecord(todayNamespace, date, mustJSON(snapshot))
+	}); err != nil {
+		t.Fatal(err)
+	}
 	retainedChanges := mustJSON(snapshot.RecentChanges)
 	defer clear(retainedChanges)
 	if err := store.Update(ctx, func(tx *Tx) error {

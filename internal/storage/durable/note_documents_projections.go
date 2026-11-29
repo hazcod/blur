@@ -8,14 +8,23 @@ import (
 // Confirmed tasks retain their original evidence. Suggestions and recent-note
 // previews describe only current document revisions, even in older snapshots.
 func (s *Store) filterNoteDocumentTodayReader(r bolt.Reader, snapshot *today.Snapshot) error {
+	// The same source can support several questions, changes and suggestions.
+	// Cache both current and retired results for this immutable reader so those
+	// references do not repeatedly consume the physical transaction budget.
+	checked := make(map[string]bool)
 	current := func(ids []string) (bool, error) {
 		if len(ids) == 0 {
 			return true, nil
 		}
 		for _, id := range ids {
-			live, err := s.isCurrentNoteSourceReader(r, id)
-			if err != nil {
-				return false, err
+			live, ok := checked[id]
+			if !ok {
+				var err error
+				live, err = s.isCurrentNoteSourceReader(r, id)
+				if err != nil {
+					return false, err
+				}
+				checked[id] = live
 			}
 			if live {
 				return true, nil
