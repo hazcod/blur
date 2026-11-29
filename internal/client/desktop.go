@@ -1725,9 +1725,12 @@ func (d *desktop) addNoteWithDraftRevision(quickDraftRevision uint64) {
 				case notes.ProcessingUnavailable:
 					d.status = "Saved. The local model is unavailable; explicit TODOs still work."
 				case notes.ProcessingBudget:
-					d.status = "Saved. This note was too large for the local model budget and was not sent."
+					d.status = "Saved. The note could not be fully processed within the model budget."
 				case notes.ProcessingInvalidOutput:
-					d.status = "Saved. Blur could not create task suggestions from this note."
+					d.status = "Saved. Model suggestions could not be verified."
+					if len(result.Proposals) > 0 {
+						d.status = "Saved. Explicit suggestions were processed; model suggestions could not be verified."
+					}
 				case notes.ProcessingSuggestionsUnavailable:
 					d.status = "Saved. Task suggestions could not be updated."
 				case notes.ProcessingSuggestionCapacity:
