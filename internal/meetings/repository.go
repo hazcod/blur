@@ -16,8 +16,9 @@ const (
 )
 
 var (
-	ErrNotFound = errors.New("meetings: meeting not found")
-	ErrDeleted  = errors.New("meetings: evidence was deleted")
+	ErrNotFound                = errors.New("meetings: meeting not found")
+	ErrDeleted                 = errors.New("meetings: evidence was deleted")
+	ErrManualNoteCursorChanged = errors.New("meetings: manual note cursor changed")
 )
 
 // Meeting metadata is independent of transcript text. Revision advances only
@@ -105,6 +106,28 @@ type RecordPage struct {
 // meeting membership without scanning the recording's ordinal history.
 type SourceRecordReader interface {
 	MeetingRecordForSource(context.Context, string) (Meeting, StoredRecord, bool, error)
+}
+
+// ManualNoteCursor pages the encrypted per-recording annotation index. It is
+// tied to one recording and one durable publication revision.
+type ManualNoteCursor struct {
+	After    string
+	Query    string
+	Revision uint64
+}
+
+type ManualNotePage struct {
+	Records         []StoredRecord
+	Next            ManualNoteCursor
+	More            bool
+	IndexingPending bool
+}
+
+// ManualNoteReader allows annotations to be found without reading every
+// intervening transcript segment. Pages are bounded and independently useful
+// while the legacy-archive backfill is still running.
+type ManualNoteReader interface {
+	MeetingManualNotes(context.Context, string, ManualNoteCursor, int) (ManualNotePage, error)
 }
 
 // AgendaTail is a bounded live view, independent of forward history pages.

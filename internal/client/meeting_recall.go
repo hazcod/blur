@@ -495,9 +495,14 @@ func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan,
 		manual    bool
 	}
 	var selected []selectedSource
+	selectedIDs := make(map[string]bool)
 	admit := func(item assistant.Evidence, meetingID string, manual bool) {
+		if selectedIDs[item.SourceID] {
+			return
+		}
 		if len(selected) < assistant.MaxEvidenceItems {
 			selected = append(selected, selectedSource{item, meetingID, manual})
+			selectedIDs[item.SourceID] = true
 			return
 		}
 		limited = true
@@ -515,14 +520,18 @@ func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan,
 		// transcript would otherwise consume every evidence slot.
 		for i := len(selected) - 1; i >= 0; i-- {
 			if !selected[i].manual && counts[selected[i].meetingID] > 1 {
+				delete(selectedIDs, selected[i].item.SourceID)
 				selected[i] = selectedSource{item, meetingID, manual}
+				selectedIDs[item.SourceID] = true
 				return
 			}
 		}
 		if !seenMeeting {
 			for i := len(selected) - 1; i >= 0; i-- {
 				if counts[selected[i].meetingID] > 1 {
+					delete(selectedIDs, selected[i].item.SourceID)
 					selected[i] = selectedSource{item, meetingID, manual}
+					selectedIDs[item.SourceID] = true
 					return
 				}
 			}
@@ -567,6 +576,39 @@ func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan,
 		}
 		if !pending || reads == maxRecordPages {
 			break
+		}
+	}
+	if manualReader, ok := c.meetings.repo.(meetings.ManualNoteReader); ok {
+		for i, match := range matches {
+			if i == maxRecordPages {
+				limited = true
+				break
+			}
+			page, err := manualReader.MeetingManualNotes(ctx, match.meeting.ID, meetings.ManualNoteCursor{}, 20)
+			if errors.Is(err, meetings.ErrManualNoteCursorChanged) {
+				return nil, false, ErrMemoryChanging
+			}
+			if err != nil {
+				return nil, false, err
+			}
+			if len(page.Records) > 20 {
+				return nil, false, ErrInvalidRequest
+			}
+			limited = limited || page.More || page.IndexingPending
+			for _, row := range page.Records {
+				if row.Record.Kind != meetings.UserNote {
+					return nil, false, ErrInvalidRequest
+				}
+				item, err := c.meetingSummaryEvidence(ctx, match.meeting, row)
+				if err != nil {
+					return nil, false, err
+				}
+				if item.CapturedAt.Before(start) || !item.CapturedAt.Before(end) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, match.meeting.Title) {
+					continue
+				}
+				item.AppName = meetingEvidenceAppName(row.Record.Kind, match.meeting.Title)
+				admit(item, match.meeting.ID, true)
+			}
 		}
 	}
 	for _, match := range matches {

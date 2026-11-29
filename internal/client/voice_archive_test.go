@@ -423,6 +423,36 @@ func TestVoiceTitleRecallIncludesMoreThanOneMatchingRecording(t *testing.T) {
 	}
 }
 
+func TestVoiceTitleRecallFindsAnnotationDeepInTranscript(t *testing.T) {
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-deep-annotation.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	var transcript []string
+	for i := 0; i < 100; i++ {
+		transcript = append(transcript, fmt.Sprintf("Recorded discussion item %d.", i))
+	}
+	m, _ := appendArchiveVoice(t, store, "deep-annotation", "Quasar planning", at, transcript)
+	note := meetings.Record{Key: m.ID + "/note/decision", Kind: meetings.UserNote, SessionID: m.ID, Note: meetings.ManualNoteInput{ID: "decision", At: 2 * time.Minute, Text: "The rollout owner is Mira."}}
+	receipt, err := store.Append(ctx, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(24 * time.Hour) }
+	answer, err := c.AskMemory(ctx, "Summarize my voice note about Quasar.")
+	for _, source := range answer.Sources {
+		if source.SourceID == receipt.SourceID && strings.Contains(source.Text, "rollout owner") {
+			return
+		}
+	}
+	t.Fatalf("title-matched annotation hidden behind transcript: %+v err=%v", answer, err)
+}
+
 func TestVoiceRecallLongUnicodeTitleKeepsValidSourceLabel(t *testing.T) {
 	for _, text := range []string{"Rollout owner is Mira.", "Quasar rollout owner is Mira."} {
 		t.Run(text, func(t *testing.T) {

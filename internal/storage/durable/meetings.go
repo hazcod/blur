@@ -219,6 +219,19 @@ func (s *Store) PutMeeting(ctx context.Context, m meetings.Meeting, expected uin
 				return err
 			}
 			if d.Live == 0 {
+				manualCursor, err := s.meetingManualCursorReader(tx.writer)
+				if err != nil {
+					return err
+				}
+				if !manualCursor.Complete {
+					if manualCursor.Order > d.Last+1 {
+						return ErrCorrupt
+					}
+					manualCursor.Complete = true
+					if err := tx.putIndexValueLocked(meetingManualMetaNS, meetingManualCursorID, mustJSON(manualCursor)); err != nil {
+						return err
+					}
+				}
 				cursor, err := s.meetingTitleCursorReader(tx.writer)
 				if err != nil {
 					return err
@@ -454,6 +467,11 @@ func (s *Store) Append(ctx context.Context, r meetings.Record) (meetings.Receipt
 			value  []byte
 		}{{meetingRowNS, key, mustJSON(row)}, {meetingOrderNS, meetingOrderID(r.SessionID, row.Sequence), []byte(key)}, {meetingSourceNS, row.SourceID, []byte(key)}, {meetingHeadNS, r.SessionID, mustJSON(h)}} {
 			if err := tx.putIndexValueLocked(entry.ns, entry.id, entry.value); err != nil {
+				return err
+			}
+		}
+		if r.Kind == meetings.UserNote {
+			if err := tx.putPosting(meetingManualPostings, r.SessionID, row.SourceID); err != nil {
 				return err
 			}
 		}
