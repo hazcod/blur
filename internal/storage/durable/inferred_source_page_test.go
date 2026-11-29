@@ -172,4 +172,12 @@ func TestInferredSourceOverflowKeepsDistinctCurrentNotes(t *testing.T) {
 	if err != nil || len(last.Facts) != 1 || len(last.Facts[0].Sources) != 1 || last.Facts[0].Sources[0].ID != newest.SourceID {
 		t.Fatalf("current overflow fact lost: %+v err=%v", last, err)
 	}
+	more, changed, incomplete, err := s.ResumeNoteClaimRetirement(ctx)
+	if err != nil || more || changed || !incomplete {
+		t.Fatalf("first bounded sweep: %t %t %t %v", more, changed, incomplete, err)
+	}
+	more, changed, incomplete, err = s.ResumeNoteClaimRetirement(ctx)
+	if err != nil || more || changed || incomplete {
+		t.Fatalf("completed current-source sweep repeated: %t %t %t %v", more, changed, incomplete, err)
+	}
 }

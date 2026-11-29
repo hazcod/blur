@@ -51,25 +51,34 @@ func (s *Store) retireSupersededNoteClaims(ctx context.Context, chunk enrich.Chu
 	}
 	retired := false
 	for _, id := range ids {
-		origin, wrapped := -1, false
-		for step := 0; step < maxRetirementScanSteps; step++ {
-			changed, start, done, err := s.retireSupersededNoteEntityClaims(ctx, id, force)
-			if err != nil {
-				return retired, err
+		changed, err := s.retireNoteEntity(ctx, id, force)
+		retired = retired || changed
+		if err != nil {
+			return retired, err
+		}
+	}
+	return retired, nil
+}
+
+func (s *Store) retireNoteEntity(ctx context.Context, id string, force bool) (bool, error) {
+	retired, origin, wrapped := false, -1, false
+	for step := 0; step < maxRetirementScanSteps; step++ {
+		changed, start, done, err := s.retireSupersededNoteEntityClaims(ctx, id, force)
+		if err != nil {
+			return retired, err
+		}
+		if changed {
+			retired = true
+			continue
+		}
+		if origin < 0 {
+			origin = start
+		}
+		if done {
+			if origin == 0 || wrapped {
+				break
 			}
-			if changed {
-				retired = true
-				continue
-			}
-			if origin < 0 {
-				origin = start
-			}
-			if done {
-				if origin == 0 || wrapped {
-					break
-				}
-				wrapped = true
-			}
+			wrapped = true
 		}
 	}
 	return retired, nil

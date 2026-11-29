@@ -66,6 +66,10 @@ subjects and subjects whose only obsolete claims are shared still require a
 staged, edge-aware retirement sweep. Legacy duplicate source links are left
 intact until their counts can be repaired safely. Empty physical source pages
 remain allocated, so old page growth can eventually prevent cleanup even after
-most links are removed. Opportunistic cleanup is best effort after the new
-inference has committed; it is not a durable background job. Byte-full fact
-pages can spill to a new page, and empty source pages remain valid after cleanup.
+most links are removed. A local background sweep resumes the directory after restart without a model and
+revisits subjects periodically, including those whose earlier cleanup was
+interrupted. It does bounded work per subject per pass; large Libraries may need
+multiple passes, and oversized subjects still require staged cleanup. An
+interrupted scan can defer part of a subject until the next periodic pass. A
+corrupt Library directory entry can halt the sweep until repaired. Byte-full
+fact pages can spill to a new page, and empty source pages remain valid after cleanup.

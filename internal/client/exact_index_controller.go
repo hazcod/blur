@@ -26,6 +26,10 @@ type chronicleErasureMaintenanceStore interface {
 	ResumeChronicleErasure(context.Context) (worked, more bool, err error)
 }
 
+type noteRetirementSweepStore interface {
+	ResumeNoteClaimRetirement(context.Context) (more, changed, incomplete bool, err error)
+}
+
 // Exact indexing is a local storage service. It runs even when all AI models
 // and automatic Library enrichment are disabled.
 type exactIndexController struct {
@@ -44,6 +48,9 @@ func newExactIndexController(store exactIndexStore, canRead func() bool, onChang
 		defer close(c.done)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
+		var nextNoteSweep time.Time
+		var noteDirty, noteChanged bool
+		var quickNotePasses int
 		for {
 			if canRead == nil || canRead() {
 				pending, more := false, false
@@ -83,6 +90,26 @@ func newExactIndexController(store exactIndexStore, canRead func() bool, onChang
 						}
 						pending, more = pending || libraryPending, more || libraryMore
 						err = errors.Join(err, libraryErr)
+					}
+					if notes, ok := store.(noteRetirementSweepStore); ok && ctx.Err() == nil && !time.Now().Before(nextNoteSweep) {
+						hasMore, changed, incomplete, sweepErr := notes.ResumeNoteClaimRetirement(ctx)
+						pending = pending || changed
+						noteDirty = noteDirty || incomplete || sweepErr != nil
+						noteChanged = noteChanged || changed
+						nextNoteSweep = time.Now().Add(time.Second)
+						if !hasMore {
+							if noteChanged {
+								quickNotePasses = 0
+							}
+							if !noteDirty || quickNotePasses >= 6 {
+								nextNoteSweep = time.Now().Add(10 * time.Minute)
+								quickNotePasses = 0
+							} else {
+								quickNotePasses++
+							}
+							noteDirty, noteChanged = false, false
+						}
+						err = errors.Join(err, sweepErr)
 					}
 				}
 				if ctx.Err() != nil {

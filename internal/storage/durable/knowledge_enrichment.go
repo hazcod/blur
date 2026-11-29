@@ -805,6 +805,23 @@ func (tx *Tx) deleteInferredRecord(record inferredRecord) error {
 }
 
 func (tx *Tx) deleteInferredRecordMetadata(record inferredRecord) error {
+	cursor, err := tx.store.readNoteRetirementCursor(tx.writer)
+	if err != nil {
+		if !errors.Is(err, ErrCorrupt) {
+			return err
+		}
+		// This cursor is disposable maintenance state; it must never prevent
+		// a requested erasure, even if its authenticated payload is damaged.
+		if err := tx.deleteInferredIndex(inferredMetaNS, noteRetirementCursorID); err != nil {
+			return err
+		}
+		cursor = ""
+	}
+	if cursor == record.Entity.ID {
+		if err := tx.deleteInferredIndex(inferredMetaNS, noteRetirementCursorID); err != nil {
+			return err
+		}
+	}
 	if err := tx.deleteNamePostings(record.Entity); err != nil {
 		return err
 	}
