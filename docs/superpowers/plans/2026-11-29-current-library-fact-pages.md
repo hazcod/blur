@@ -64,12 +64,19 @@ case. Already-large layouts outside the compaction bound, or many live facts,
 can still exhaust the initial scan budget and require staged traversal. Larger
 subjects and subjects whose only obsolete claims are shared still require a
 staged, edge-aware retirement sweep. Legacy duplicate source links are left
-intact until their counts can be repaired safely. Empty physical source pages
-remain allocated, so old page growth can eventually prevent cleanup even after
-most links are removed. A local background sweep resumes the directory after restart without a model and
-revisits subjects periodically, including those whose earlier cleanup was
+intact until their counts can be repaired safely.
+
+For oversized source directories, a bounded, restart-safe scan reclaims empty
+pages and moves tail links into available space in earlier pages. It preserves
+source links, duplicate multiplicity and fact cursors, though packing can change
+the activity preview order. Fully occupied or duplicate-blocked large pages
+still require staged cleanup.
+
+A local background sweep resumes the directory after restart without a model
+and revisits subjects periodically, including those whose earlier cleanup was
 interrupted. It does bounded work per subject per pass; large Libraries may need
 multiple passes, and oversized subjects still require staged cleanup. An
 interrupted scan can defer part of a subject until the next periodic pass. A
 corrupt Library directory entry can halt the sweep until repaired. Byte-full
-fact pages can spill to a new page, and empty source pages remain valid after cleanup.
+fact pages can spill to a new page. Empty source pages below the reclamation
+threshold remain valid.

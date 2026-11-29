@@ -46,6 +46,7 @@ type inferredRecord struct {
 	SourcePageCount    int              `json:"source_page_count,omitempty"`
 	FactCursorEpoch    string           `json:"fact_cursor_epoch,omitempty"`
 	RetireSourceOffset int              `json:"retire_source_offset,omitempty"`
+	ReclaimSourcePage  int              `json:"reclaim_source_page,omitempty"`
 	factWindowPage     int
 	factWindowOffset   int
 	factWindowMore     bool
@@ -165,7 +166,7 @@ func (s *Store) readInferredRecord(reader bolt.Reader, id string) (inferredRecor
 	}
 	// Removal can leave empty physical pages. Page counts track stable physical
 	// positions and may exceed the number of live facts or source links.
-	if record.FactCursorEpoch != "" && !validFactCursorEpoch(record.FactCursorEpoch) || record.FactPagesVersion > 1 || record.FactCount < len(record.Entity.Facts) || record.FactCount < 0 || record.FactPageCount < 0 || record.RetireSourceOffset < 0 || record.SourceCount < len(record.Sources) || record.SourceCount < 0 || record.SourcePageCount < 0 {
+	if record.FactCursorEpoch != "" && !validFactCursorEpoch(record.FactCursorEpoch) || record.FactPagesVersion > 1 || record.FactCount < len(record.Entity.Facts) || record.FactCount < 0 || record.FactPageCount < 0 || record.RetireSourceOffset < 0 || record.ReclaimSourcePage < 0 || record.SourceCount < len(record.Sources) || record.SourceCount < 0 || record.SourcePageCount < 0 {
 		return inferredRecord{}, false, ErrCorrupt
 	}
 	return record, true, nil
