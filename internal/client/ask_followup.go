@@ -78,7 +78,7 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		}
 		// Rehydrated citations are current claims unless the user explicitly
 		// requests the original. Re-check authority before replaying them.
-		if !topicRequestsHistoricalSource(plan.Question) {
+		if !plan.WholeDocument && !topicRequestsHistoricalSource(plan.Question) {
 			if repository, ok := c.inferredRepository(); ok {
 				read, stable := c.beginTopicPublication()
 				if !stable {

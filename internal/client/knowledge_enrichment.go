@@ -551,7 +551,7 @@ func (c *Client) inferredTopicEvidenceWithAuthority(ctx context.Context, plan as
 	// Correction authority survives date projection. An undated correction
 	// cannot answer "today", but its replaced capture must not reappear as
 	// current truth when that correction is excluded from the dated evidence.
-	supersededSources = append(supersededSources, supersededLibrarySources(entities)...)
+	supersededSources = uniqueStrings(append(supersededSources, supersededLibrarySources(entities)...))
 	// Only a whole-name match carries correction authority over captures, so
 	// name-part matches join after the supersession list is final.
 	for _, entity := range partMatches {

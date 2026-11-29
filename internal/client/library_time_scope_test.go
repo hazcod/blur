@@ -200,6 +200,18 @@ func (r *datedLegacyCorrectionReader) FindInferredKnowledgeByNamesInScope(contex
 	return []knowledge.Entity{r.entity}, false, nil
 }
 
+func (r *datedLegacyCorrectionReader) ListInferredFactSnapshot(ctx context.Context, id string, req enrich.FactSnapshotRequest) (enrich.FactSnapshotPage, error) {
+	page, err := r.Store.ListInferredFactSnapshot(ctx, id, req)
+	for i := range page.Facts {
+		for _, source := range page.Facts[i].Sources {
+			if source.UserAuthored {
+				page.Facts[i].Supersedes = nil
+			}
+		}
+	}
+	return page, err
+}
+
 func TestDatedLibraryDoesNotRestoreSourceSupersededByUndatedLegacyCorrection(t *testing.T) {
 	c, s, now := todayTaskClient(t)
 	const old = "Mira approved the parser release."

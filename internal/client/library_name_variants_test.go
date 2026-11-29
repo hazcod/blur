@@ -111,7 +111,7 @@ func TestLibraryNamePartsAreBoundedAndSeparate(t *testing.T) {
 	}
 }
 
-func TestLibraryNamePartsCarryNoCorrectionAuthority(t *testing.T) {
+func TestPartialNameSuppressesCorrectedSourceWithoutHidingOtherPerson(t *testing.T) {
 	ctx := context.Background()
 	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
@@ -138,6 +138,17 @@ func TestLibraryNamePartsCarryNoCorrectionAuthority(t *testing.T) {
 	if err := s.CorrectInferredFact(ctx, entities[0].ID, entities[0].Facts[0].ID, "Dima Petrov no longer owns the vendor contract."); err != nil {
 		t.Fatal(err)
 	}
+	otherText := "Dima Ivanov owns the deployment checklist."
+	other, err := capture.SanitizeObservation("editor.app", "work.example", otherText, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutObservationAt(ctx, other, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyEnrichment(ctx, enrich.Chunk{SourceID: other.ContentID(), ModelKey: enrich.ModelKey("fixture"), End: len(otherText), Next: len(otherText), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Person, Name: "Dima Ivanov", Fact: otherText, SourceID: other.ContentID()}}}); err != nil {
+		t.Fatal(err)
+	}
 	for more := true; more; {
 		if more, err = s.IndexPendingExact(ctx, 32); err != nil {
 			t.Fatal(err)
@@ -145,7 +156,7 @@ func TestLibraryNamePartsCarryNoCorrectionAuthority(t *testing.T) {
 	}
 	c := NewClient(s)
 	t.Cleanup(c.Close)
-	hasCapture := func(question string) bool {
+	captures := func(question string) map[string]bool {
 		plan, err := assistant.PlanQuestion(question, time.Now(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -154,17 +165,18 @@ func TestLibraryNamePartsCarryNoCorrectionAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		found := make(map[string]bool)
 		for _, item := range r.Evidence {
-			if item.SourceID == source.ContentID() {
-				return true
-			}
+			found[item.SourceID] = true
 		}
-		return false
+		return found
 	}
-	if !hasCapture("What did we decide about Dima?") {
-		t.Fatal("a name-part match removed the original capture")
+	partial := captures("What did we decide about Dima?")
+	if partial[source.ContentID()] || !partial[other.ContentID()] {
+		t.Fatal("partial name must honor source suppression while retaining the other person's capture", partial)
 	}
-	if hasCapture("What did we decide about Dima Petrov?") {
+	if captures("What did we decide about Dima Petrov?")[source.ContentID()] {
 		t.Fatal("whole-name correction no longer supersedes its capture")
 	}
+
 }
