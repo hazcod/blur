@@ -162,9 +162,10 @@ Apple note processing now counts the complete schema and payload against the
 actual runtime token capacity. It does not inherit Ollama's byte estimate.
 Oversized model requests leave the saved source intact. Note proposal extraction
 can split budget-refused text at UTF-8 and newline boundaries, with at most 128
-model calls per attempt. Model-derived proposals still stop at eight per attempt;
-a full chunk can prevent later chunks from being interpreted. Explicit TODOs are
-now saved in bounded batches, with a capacity warning if the current Today
+model calls per attempt. Every budget-split chunk is validated independently and
+later chunks continue even when an earlier one returns eight suggestions. A
+single model request still returns at most eight, and call-budget exhaustion is
+not resumable. Explicit TODOs are now saved in bounded batches, with a capacity warning if the current Today
 projection fills. That projection still has no durable overflow continuation, so
 the full original note remains the recovery source. Library derivation uses
 resumable overlapping chunks. Source text or evidence omitted from an answer's

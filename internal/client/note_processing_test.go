@@ -507,3 +507,52 @@ func TestNoteDocumentReportsSuggestionCapacity(t *testing.T) {
 		t.Fatal("document save lost the full original", found, err)
 	}
 }
+
+type multiChunkNoteExtractor struct{}
+
+func (multiChunkNoteExtractor) Extract(_ context.Context, source capture.SanitizedObservation) ([]notes.Proposal, error) {
+	lines := strings.Split(strings.TrimSpace(source.Text()), "\n")
+	if len(lines) > 8 {
+		return nil, notes.ErrModelBudget
+	}
+	var result []notes.Proposal
+	for _, line := range lines {
+		if line != "" {
+			result = append(result, notes.Proposal{Kind: notes.Task, Text: line})
+		}
+	}
+	return result, nil
+}
+
+func TestBackgroundNoteChunksPersistBeyondFirstModelPageAfterReopen(t *testing.T) {
+	c, store, _, path := noteProcessingFixture(t)
+	c.notes.(*notes.Service).SetExtractor(multiChunkNoteExtractor{})
+	var text strings.Builder
+	for i := 0; i < 16; i++ {
+		fmt.Fprintf(&text, "Action item %02d\n", i)
+	}
+	receipt, err := c.AddNote(text.String())
+	if err != nil || receipt.Processing != notes.ProcessingQueued {
+		t.Fatal(receipt, err)
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+	c.Close()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	snapshot, found, err := reopened.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 16 {
+		t.Fatalf("later model chunk did not survive reopen: count=%d found=%t err=%v", len(snapshot.TodoCandidates), found, err)
+	}
+	for _, candidate := range snapshot.TodoCandidates {
+		if len(candidate.SourceIDs) != 1 || candidate.SourceIDs[0] != receipt.SourceID {
+			t.Fatalf("chunked suggestion lost its original source: %+v", candidate)
+		}
+	}
+}

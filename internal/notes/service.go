@@ -28,6 +28,7 @@ var ErrInvalid = errors.New("notes: invalid note")
 // ErrSuggestionCapacity means saved suggestions could not all fit in the
 // current projection. The original source remains available for recovery.
 var ErrSuggestionCapacity = errors.New("notes: suggestion projection is full")
+var errInvalidModelSuggestions = errors.New("notes: invalid model suggestions")
 
 type Kind string
 
@@ -81,6 +82,7 @@ type Result struct {
 	ProposalsPaged     bool            `json:"proposals_paged,omitempty"` // receipt may omit suggestions saved in later pages
 	Processing         ProcessingState `json:"processing"`
 	deterministicCount int
+	deterministicValid bool
 }
 
 type Service struct {
@@ -171,11 +173,11 @@ func (s *Service) add(ctx context.Context, text string, extract bool) (Result, e
 		defer s.mu.RUnlock()
 		if result.Processing == ProcessingModel && (s.modelCtx != generation || generation.Err() != nil || ctx.Err() != nil) {
 			result.Processing = ProcessingUnavailable
-			result.Proposals, _ = deterministic(observation.Text(), observation.ContentID(), at)
+			result.Proposals, result.deterministicValid = deterministic(observation.Text(), observation.ContentID(), at)
 			result.deterministicCount = len(result.Proposals)
 		}
 	}
-	if result.Processing != ProcessingInvalidOutput {
+	if result.deterministicValid {
 		if err := s.savePreparedSuggestions(ctx, observation, at, &result); err != nil {
 			result.Processing = suggestionSaveState(err)
 			if !extract && !errors.Is(err, ErrSuggestionCapacity) {
@@ -198,7 +200,7 @@ func (s *Service) prepare(ctx context.Context, observation capture.SanitizedObse
 	s.mu.RLock()
 	extractor, modelCtx := s.extractor, s.modelCtx
 	s.mu.RUnlock()
-	if extract && extractor != nil && ctx.Err() == nil && modelCtx.Err() == nil {
+	if valid && extract && extractor != nil && ctx.Err() == nil && modelCtx.Err() == nil {
 		modelRequestCtx, cancel := context.WithCancel(ctx)
 		stop := context.AfterFunc(modelCtx, cancel)
 		remainingCalls := maxNoteExtractCalls
@@ -209,32 +211,28 @@ func (s *Service) prepare(ctx context.Context, observation capture.SanitizedObse
 			if errors.Is(modelErr, model.ErrBackgroundPreempted) {
 				deferred = modelErr
 			}
-			if errors.Is(modelErr, ErrModelBudget) {
+			if errors.Is(modelErr, errInvalidModelSuggestions) {
+				state = ProcessingInvalidOutput
+			} else if errors.Is(modelErr, ErrModelBudget) {
 				state = ProcessingBudget
 			} else {
 				state = ProcessingUnavailable
 			}
 		} else {
-			var ok bool
-			suggestions, ok = validateModelOutput(suggestions)
-			if !ok {
-				state = ProcessingInvalidOutput
-			} else {
-				state = ProcessingModel
-				for _, proposal := range suggestions {
-					if proposal.Kind == Question && !meetingContext(observation.Text()) {
-						continue
-					}
-					proposal.SourceID = observation.ContentID()
-					proposal.CreatedAt = at
-					proposal.Confirmed = false
-					proposal.ID = proposalID(proposal.SourceID, proposal.Kind, proposal.Text)
-					proposals = appendUnique(proposals, proposal)
+			state = ProcessingModel
+			for _, proposal := range suggestions {
+				if proposal.Kind == Question && !meetingContext(observation.Text()) {
+					continue
 				}
+				proposal.SourceID = observation.ContentID()
+				proposal.CreatedAt = at
+				proposal.Confirmed = false
+				proposal.ID = proposalID(proposal.SourceID, proposal.Kind, proposal.Text)
+				proposals = appendUnique(proposals, proposal)
 			}
 		}
 	}
-	return Result{SourceID: observation.ContentID(), CreatedAt: at, Proposals: proposals, Processing: state, deterministicCount: deterministicCount}, modelCtx, deferred
+	return Result{SourceID: observation.ContentID(), CreatedAt: at, Proposals: proposals, Processing: state, deterministicCount: deterministicCount, deterministicValid: valid}, modelCtx, deferred
 }
 
 // extractNoteSuggestions retries a context-budget refusal by splitting the
@@ -255,11 +253,21 @@ func extractNoteSuggestions(ctx context.Context, extractor Extractor, observatio
 		}
 	}
 	proposals, err := extractor.Extract(ctx, observation)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if !errors.Is(err, ErrModelBudget) {
 		*remainingCalls--
 	}
-	if err == nil || !errors.Is(err, ErrModelBudget) {
-		return proposals, err
+	if err == nil {
+		validated, ok := validateModelOutput(proposals)
+		if !ok {
+			return nil, errInvalidModelSuggestions
+		}
+		return validated, nil
+	}
+	if !errors.Is(err, ErrModelBudget) {
+		return nil, err
 	}
 	leftText, rightText, ok := splitNoteText(observation.Text())
 	if !ok {
@@ -277,18 +285,22 @@ func extractNoteSuggestions(ctx context.Context, extractor Extractor, observatio
 	if err != nil {
 		return nil, err
 	}
-	if len(first) >= MaxProposals {
-		return first[:MaxProposals], nil
-	}
 	second, err := extractNoteSuggestions(ctx, extractor, right, remainingCalls)
 	if err != nil {
 		return nil, err
 	}
+	hasQuestion := false
+	for _, proposal := range first {
+		hasQuestion = hasQuestion || proposal.Kind == Question
+	}
 	for _, proposal := range second {
-		first = appendUnique(first, proposal)
-		if len(first) == MaxProposals {
-			break
+		if proposal.Kind == Question {
+			if hasQuestion {
+				continue
+			}
+			hasQuestion = true
 		}
+		first = appendUnique(first, proposal)
 	}
 	return first, nil
 }
