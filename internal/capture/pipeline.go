@@ -740,7 +740,11 @@ func (p Pipeline) Capture(ctx context.Context) (SanitizedObservation, error) {
 		remaining -= len(value)
 		b.WriteString(value)
 	}
-	if frame.validate != nil {
+	// A timed-out AX text read cannot validate with the expired AX context.
+	// The visual path below performs fresh policy, focus and domain checks
+	// before acquisition and again before publishing its result.
+	freshVisualValidation := visualFallbackNeeded && errors.Is(ctx.Err(), context.DeadlineExceeded) && parent.Err() == nil
+	if frame.validate != nil && !freshVisualValidation {
 		if err := frame.validate(ctx); err != nil {
 			if ce := contextError(err); ce != nil {
 				return empty, ce

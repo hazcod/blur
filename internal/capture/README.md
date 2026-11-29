@@ -65,7 +65,10 @@ Admission requires all of these:
 
 The ordinary AX budget remains 750 ms, 2048 nodes, depth 32 and 256 KiB of text.
 The visual stage has a separate **at most 3 s** deadline derived from the original
-caller context. Cancellation is retained throughout. Native images are bounded
+caller context. After a recoverable AX text timeout, focus, policy and browser
+domain are checked using that fresh visual context before pixel acquisition and
+again before publication; an expired AX context cannot short-circuit those checks.
+Cancellation is retained throughout. Native images are bounded
 at 4096×4096 and 8,388,608 pixels; recognition yields at most 512 lines and 256 KiB.
 Capacity and cancellation suppress late native results. OCR is always marked
 partial: it covers visible content and may omit/misread characters. It does not

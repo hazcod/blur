@@ -68,6 +68,9 @@ func TestVisualFallbackGetsSeparateBudgetAfterAXTextTimeout(t *testing.T) {
 			<-ctx.Done()
 			return "", contextualReadError(ReadStageText, ctx.Err())
 		}
+		// Native target validation checks its context; it cannot reuse the
+		// Accessibility stage deadline after the text read has timed out.
+		frame.validate = func(ctx context.Context) error { return ctx.Err() }
 		frame.visual = func(ctx context.Context, _ int, _ visualAdmission) (string, bool, error) {
 			if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
 				t.Fatal("visual fallback inherited the expired AX deadline")
@@ -265,5 +268,92 @@ func TestVisualFallbackChecksFinalAcquisitionAfterSlowWindowValidation(t *testin
 	var classified *CaptureError
 	if !errors.As(err, &classified) || classified.Code != Excluded || got.Text() != "" || reader.reads != 0 {
 		t.Fatal("excluded pixel acquisition began after slow AX verification", err)
+	}
+}
+
+func TestVisualFallbackRevalidatesWindowAfterAXDeadline(t *testing.T) {
+	calls, validations := 0, 0
+	p := visualFixture("", &calls)
+	p.Limits.MaxDuration = 20 * time.Millisecond
+	base := p.Read
+	p.Read = func(ctx context.Context, probe platform.CaptureProbe, limits Limits) (rawFrame, error) {
+		frame, err := base(ctx, probe, limits)
+		frame.roots[0].value = func(ctx context.Context, _ int) (string, error) {
+			<-ctx.Done()
+			return "", contextualReadError(ReadStageText, ctx.Err())
+		}
+		frame.validate = func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			validations++
+			if validations > 1 {
+				return errors.New("window changed")
+			}
+			return nil
+		}
+		return frame, err
+	}
+	got, err := p.Capture(context.Background())
+	var classified *CaptureError
+	if !errors.As(err, &classified) || classified.Code != Excluded || got.Text() != "" || calls != 0 || validations != 2 {
+		t.Fatalf("expired AX stage bypassed fresh window validation: calls=%d validations=%d err=%v", calls, validations, err)
+	}
+}
+
+func TestVisualFallbackAfterAXDeadlineRejectsChangedBrowserDomain(t *testing.T) {
+	calls, domainChecks := 0, 0
+	p := visualFixture("", &calls)
+	p.Limits.MaxDuration = 20 * time.Millisecond
+	p.Source = &fake.CaptureSource{Report: available(), ProbeResult: platform.CaptureProbe{TargetID: "fixture", AppID: "com.google.chrome", Domain: "allowed.example"}}
+	base := p.Read
+	p.Read = func(ctx context.Context, probe platform.CaptureProbe, limits Limits) (rawFrame, error) {
+		frame, err := base(ctx, probe, limits)
+		frame.domain, frame.domainKnown = "allowed.example", true
+		frame.browserRegion = func(context.Context, darwin.ScreenTextWindow) (darwin.ScreenTextRect, error) {
+			return darwin.ScreenTextRect{}, nil
+		}
+		frame.validate = func(ctx context.Context) error { return ctx.Err() }
+		frame.validateDomain = func(ctx context.Context, _ string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			domainChecks++
+			if domainChecks > 1 {
+				return errCaptureDomainChanged
+			}
+			return nil
+		}
+		frame.roots[0].value = func(ctx context.Context, _ int) (string, error) {
+			<-ctx.Done()
+			return "", contextualReadError(ReadStageText, ctx.Err())
+		}
+		return frame, err
+	}
+	got, err := p.Capture(context.Background())
+	var classified *CaptureError
+	if !errors.As(err, &classified) || classified.Code != Excluded || got.Text() != "" || calls != 0 || domainChecks != 2 {
+		t.Fatalf("changed domain reached visual capture: calls=%d checks=%d err=%v", calls, domainChecks, err)
+	}
+}
+
+func TestVisualFallbackNeverOutlivesParentCancellationDuringAXRead(t *testing.T) {
+	calls := 0
+	p := visualFixture("", &calls)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	base := p.Read
+	p.Read = func(ctx context.Context, probe platform.CaptureProbe, limits Limits) (rawFrame, error) {
+		frame, err := base(ctx, probe, limits)
+		frame.roots[0].value = func(ctx context.Context, _ int) (string, error) {
+			cancel()
+			<-ctx.Done()
+			return "", contextualReadError(ReadStageText, ctx.Err())
+		}
+		return frame, err
+	}
+	got, err := p.Capture(ctx)
+	if !errors.Is(err, context.Canceled) || got.Text() != "" || calls != 0 {
+		t.Fatalf("cancelled AX read entered visual capture: calls=%d err=%v", calls, err)
 	}
 }
