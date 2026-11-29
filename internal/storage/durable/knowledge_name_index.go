@@ -344,6 +344,38 @@ func (l *nameLookup) exact(name string) ([]string, bool, error) {
 	return ids, more, nil
 }
 
+// unindexedNameCandidates scans a bounded subject-directory prefix when a
+// query contains a word that has no posting. A truncated scan cannot establish
+// ambiguity, so callers must not publish its partial candidate set.
+func (l *nameLookup) unindexedNameCandidates(ctx context.Context) ([]string, bool, error) {
+	const maxUnindexedNameScan = 512
+	limit := min(maxUnindexedNameScan, (l.budget-1)/2)
+	if limit < 1 {
+		return nil, true, nil
+	}
+	entries, more, err := l.reader.Scan([]byte{groupOrder, kindInferredEntity}, nil, limit, 512<<10)
+	if err != nil {
+		return nil, false, mapStorePhysicalError(err)
+	}
+	defer clearBoltEntries(entries)
+	l.budget -= len(entries) + 1
+	if more {
+		return nil, true, nil
+	}
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		order, err := l.s.decodeInferredOrder(kindInferredEntity, entry.Key, entry.Value)
+		if err != nil {
+			return nil, false, err
+		}
+		ids = append(ids, order.ID)
+	}
+	return ids, false, nil
+}
+
 // partialCandidates returns the entity IDs holding a word posting for every
 // query token. The shortest posting list is the candidate set; membership in
 // the others is a point read per candidate, so a common word whose list is cut
@@ -498,15 +530,15 @@ func (s *Store) findInferredKnowledgeByNamePartsDetailedInScope(ctx context.Cont
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if len(tokens) > maxWordPostingTokens || slices.ContainsFunc(tokens, func(token string) bool { return utf8.RuneCountInString(token) < minWordPostingRunes }) {
-				// Such words are never indexed, so their missing partial-name
-				// candidates cannot be treated as a complete discovery.
-				if strict {
-					hasMore = true
-				}
-				continue
+			unindexed := len(tokens) > maxWordPostingTokens || slices.ContainsFunc(tokens, func(token string) bool { return utf8.RuneCountInString(token) < minWordPostingRunes })
+			var ids []string
+			var more bool
+			var err error
+			if unindexed {
+				ids, more, err = lookup.unindexedNameCandidates(ctx)
+			} else {
+				ids, more, err = lookup.partialCandidates(tokens)
 			}
-			ids, more, err := lookup.partialCandidates(tokens)
 			if err != nil {
 				if budget.exhausted {
 					hasMore = true
@@ -522,6 +554,9 @@ func (s *Store) findInferredKnowledgeByNamePartsDetailedInScope(ctx context.Cont
 			}
 			var kept []partCandidate
 			for _, id := range ids {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				if slices.Contains(exclude, id) || qualified[id] {
 					continue
 				}
@@ -553,6 +588,15 @@ func (s *Store) findInferredKnowledgeByNamePartsDetailedInScope(ctx context.Cont
 					}
 					metas[id] = m
 					records[id] = record
+				}
+				if unindexed {
+					nameTokens, err := search.NormalizeTokens(records[id].Entity.Name, knowledge.MaxTextBytes)
+					if err != nil {
+						return ErrCorrupt
+					}
+					if slices.ContainsFunc(tokens, func(token string) bool { return !slices.Contains(nameTokens, token) }) {
+						continue
+					}
 				}
 				if 2*len(tokens) < m.count || len(kinds) > 0 && !slices.Contains(kinds, m.kind) ||
 					len(appIDs) > 0 && !slices.Contains(appIDs, m.app) || len(domains) > 0 && !slices.Contains(domains, m.domain) {

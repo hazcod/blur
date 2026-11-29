@@ -268,9 +268,10 @@ func TestDetailedNameLookupReportsOmittedCandidatesSeparately(t *testing.T) {
 	if err != nil || !candidates || facts || len(got) != 1 {
 		t.Fatalf("part candidate truncation was hidden: %+v candidates=%t facts=%t err=%v", got, candidates, facts, err)
 	}
-	_, candidates, _, err = s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"A"}, 4, nil, nil, nil, nil)
-	if err != nil || !candidates {
-		t.Fatalf("unindexed short name claimed complete discovery: candidates=%t err=%v", candidates, err)
+	putNamedEntity(t, s, "work.example", "A Smith")
+	got, candidates, facts, err = s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"A"}, 4, nil, nil, nil, nil)
+	if err != nil || candidates || facts || len(got) != 1 || got[0].Name != "A Smith" {
+		t.Fatalf("bounded short-name discovery missed its exact token: %+v candidates=%t facts=%t err=%v", got, candidates, facts, err)
 	}
 	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
 		return tx.putIndexValueLocked(inferredMetaNS, nameTokenCursorID, mustJSON(libraryNameCursor{}))
@@ -299,5 +300,38 @@ func TestDetailedNameDiscoveryTreatsEmptyLibraryAsComplete(t *testing.T) {
 	}
 	if got, candidates, facts, err := s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"Jose"}, 4, nil, nil, nil, nil); err != nil || candidates || facts || len(got) != 0 {
 		t.Fatalf("empty partial lookup reported missing subjects: %+v candidates=%t facts=%t err=%v", got, candidates, facts, err)
+	}
+}
+
+func TestUnindexedNameScanDisclosesTruncatedDirectory(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xf0), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Use real authenticated subject headers, in bounded transactions, to
+	// exceed one unindexed-name scan without relying on timing or mocks.
+	const total = 513
+	for start := 0; start < total; start += 32 {
+		end := min(start+32, total)
+		if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+			for i := start; i < end; i++ {
+				name := fmt.Sprintf("Project %04d", i)
+				id := enrich.EntityID(knowledge.Project, name, "editor.app", "work.example")
+				fact := knowledge.Fact{ID: "fact", Text: name + " is active.", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
+				record := inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: name, State: knowledge.Proposed, Facts: []knowledge.Fact{fact}}}
+				if err := tx.putInferredRecord(record, false); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, candidates, _, err := s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"Q"}, 4, nil, nil, nil, nil)
+	if err != nil || !candidates || len(got) != 0 {
+		t.Fatalf("truncated scan claimed a complete negative: %+v candidates=%t err=%v", got, candidates, err)
 	}
 }

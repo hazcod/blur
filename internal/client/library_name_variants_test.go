@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,4 +180,59 @@ func TestPartialNameSuppressesCorrectedSourceWithoutHidingOtherPerson(t *testing
 		t.Fatal("whole-name correction no longer supersedes its capture")
 	}
 
+}
+
+func TestSingleCharacterIdentityCanBeRecalledWithoutIgnoringDismissals(t *testing.T) {
+	ctx := context.Background()
+	t.Run("single identity", func(t *testing.T) {
+		c := libraryNameFixture(t, "Q")
+		answer, err := c.AskMemory(ctx, "What do you remember about Q?")
+		if err != nil || answer.Answer.InsufficientEvidence || !strings.Contains(answer.Answer.Text, "Q owns the vendor contract renewal.") {
+			t.Fatalf("single-character identity was lost: %+v err=%v", answer, err)
+		}
+	})
+	t.Run("capture without Library entry", func(t *testing.T) {
+		c := libraryNameFixture(t)
+		store := c.data.(*durable.Store)
+		observation, err := capture.SanitizeObservation("editor.app", "work.example", "Q coordinates the Orion rollout.", 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutObservationAt(ctx, observation, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		answer, err := c.AskMemory(ctx, "What do you remember about Q?")
+		if err != nil || answer.Answer.InsufficientEvidence || !strings.Contains(answer.Answer.Text, "Q coordinates the Orion rollout.") {
+			t.Fatalf("single-character source without Library entry was lost: %+v err=%v", answer, err)
+		}
+	})
+	t.Run("multiword identity", func(t *testing.T) {
+		c := libraryNameFixture(t, "Q Smith", "R Smith")
+		answer, err := c.AskMemory(ctx, "What do you remember about Q Smith?")
+		if err != nil || answer.Answer.InsufficientEvidence || !strings.Contains(answer.Answer.Text, "Q Smith owns the vendor contract renewal.") || strings.Contains(answer.Answer.Text, "R Smith owns") {
+			t.Fatalf("multiword identity with an unindexed token was lost: %+v err=%v", answer, err)
+		}
+	})
+	t.Run("single unicode character", func(t *testing.T) {
+		c := libraryNameFixture(t, "李")
+		answer, err := c.AskMemory(ctx, "What do you remember about 李?")
+		if err != nil || answer.Answer.InsufficientEvidence || !strings.Contains(answer.Answer.Text, "李 owns the vendor contract renewal.") {
+			t.Fatalf("single-character Unicode identity was lost: %+v err=%v", answer, err)
+		}
+	})
+	t.Run("dismissed partial identity", func(t *testing.T) {
+		c := libraryNameFixture(t, "Q", "Q Smith")
+		store := c.data.(*durable.Store)
+		entities, err := store.FindInferredKnowledge(ctx, "Q Smith")
+		if err != nil || len(entities) != 1 || len(entities[0].Facts) != 1 {
+			t.Fatal(entities, err)
+		}
+		if err := store.DismissInferredFact(ctx, entities[0].ID, entities[0].Facts[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		answer, err := c.AskMemory(ctx, "What do you remember about Q?")
+		if err != nil || !answer.Answer.InsufficientEvidence || len(answer.Sources) != 0 {
+			t.Fatalf("dismissed partial identity was ignored: %+v err=%v", answer, err)
+		}
+	})
 }
