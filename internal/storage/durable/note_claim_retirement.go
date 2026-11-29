@@ -14,11 +14,12 @@ import (
 // and writes in one transaction. Larger layouts need resumable retirement.
 const maxRetirementFactPages = 32
 const maxRetirementSourcePages = 8
+const maxLargeRetirementSourcePages = 128
 const maxRetirementSourceChecks = 128
 const maxRetirementSourcesPerBatch = 32
 
-// At most 640 links fit the directory limits. Allow room for every batch of
-// 32 removable links, plus a complete bounded scan of non-removable links.
+// Cap work triggered synchronously by one inference. Larger directories can
+// require multiple background passes; the saved source offset wraps.
 const maxRetirementScanSteps = 26
 
 func (s *Store) retireSupersededNoteClaims(ctx context.Context, chunk enrich.Chunk, force bool) (bool, error) {
@@ -100,12 +101,49 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 				return err
 			}
 		}
+		largeSource := record.SourcePageCount > maxRetirementSourcePages && record.SourcePageCount <= maxLargeRetirementSourcePages && record.FactPageCount <= maxRetirementFactPages
+		if largeSource && record.LargeSourcePhase == 0 {
+			// Start both independent scans at zero. Persist their phase so a
+			// restart cannot mistake a partial pass for a complete one.
+			record.LargeSourcePhase = 1
+			record.LargeSourceDirty = false
+			record.ReclaimSourcePage, record.RetireSourceOffset = 0, 0
+			if err := tx.putInferredRecord(record, true); err != nil {
+				return err
+			}
+			// The write may migrate legacy inline facts. Never reuse the
+			// pre-migration copy for a second metadata or page write.
+			record, _, err = s.readInferredRecord(tx.writer, id)
+			if err != nil {
+				return err
+			}
+			if record.FactPageCount > maxRetirementFactPages {
+				done = false
+				return nil
+			}
+		}
+		if largeSource && record.LargeSourcePhase == 1 {
+			var more bool
+			retired, startIndex, more, err = tx.reclaimSparseInferredSourcePage(record)
+			if err != nil || retired || more {
+				done = false
+				return err
+			}
+			record, _, err = s.readInferredRecord(tx.writer, id)
+			if err != nil {
+				return err
+			}
+			record.LargeSourcePhase = 2
+			record.RetireSourceOffset = 0
+			done = false
+			return tx.putInferredRecord(record, true)
+		}
 		sourceScanMore := false
-		if record.SourcePageCount > maxRetirementSourcePages {
+		if record.SourcePageCount > maxRetirementSourcePages && !largeSource {
 			var more bool
 			retired, startIndex, more, err = tx.reclaimSparseInferredSourcePage(record)
 			sourceScanMore = more
-			if err != nil || retired || record.FactPageCount <= maxRetirementFactPages {
+			if err != nil || retired || record.SourcePageCount > maxLargeRetirementSourcePages && record.FactPageCount <= maxRetirementFactPages {
 				done = !more && !factScanMore
 				return err
 			}
@@ -122,7 +160,7 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 			done = !more && !factScanMore && !sourceScanMore
 			return err
 		}
-		if !force && record.FactCount < knowledge.MaxFacts && record.FactPageCount <= maxFactPageReads {
+		if !force && record.SourcePageCount <= maxRetirementSourcePages && record.FactCount < knowledge.MaxFacts && record.FactPageCount <= maxFactPageReads {
 			return nil
 		}
 		// Determine which sources have any unconfirmed facts. Confirmations in
@@ -145,7 +183,7 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 					state.confirmed = state.confirmed || fact.State == knowledge.Confirmed
 					// The existing pruner removes whole facts. Preserve shared or
 					// authored support until it can prune individual edges.
-					state.protected = state.protected || len(fact.Sources) > 1 || source.UserAuthored
+					state.protected = state.protected || len(fact.Sources) > 1 || len(fact.Supersedes) > 0 || source.UserAuthored || record.SourcePageCount > maxRetirementSourcePages && fact.State != knowledge.Proposed
 					state.removable = state.removable || fact.State != knowledge.Confirmed
 					claims[source.ID] = state
 				}
@@ -199,12 +237,29 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 			}
 			next++
 			checked++
-			current, err := s.isCurrentNoteSourceReader(tx.writer, sourceID)
-			if err != nil {
-				return err
-			}
-			if current {
-				continue
+			if record.SourcePageCount > maxRetirementSourcePages {
+				ref, found, err := s.noteDocumentSourceReader(tx.writer, sourceID)
+				if err != nil {
+					return err
+				}
+				if !found {
+					continue
+				}
+				head, live, err := s.noteDocumentReader(tx.writer, ref.ID)
+				if err != nil {
+					return err
+				}
+				if !live || head.Revision <= ref.Revision || head.SourceID == sourceID {
+					continue
+				}
+			} else {
+				current, err := s.isCurrentNoteSourceReader(tx.writer, sourceID)
+				if err != nil {
+					return err
+				}
+				if current {
+					continue
+				}
 			}
 			progress, found, err := s.readEnrichmentProgress(tx.writer, sourceID)
 			if err != nil {
@@ -220,7 +275,7 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 			}
 			selected = append(selected, progress)
 			confirmed[sourceID] = state.confirmed
-			if len(selected) == maxRetirementSourcesPerBatch {
+			if len(selected) == maxRetirementSourcesPerBatch || record.SourcePageCount > maxRetirementSourcePages {
 				break
 			}
 		}
@@ -234,6 +289,9 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 				}
 			}
 			record.RetireSourceOffset = next - removedLinks
+			if largeSource {
+				record.LargeSourceDirty = true
+			}
 			if record.RetireSourceOffset >= len(sources)-removedLinks {
 				record.RetireSourceOffset = 0
 			}
@@ -243,9 +301,16 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 			retired = true
 			return nil
 		}
-		done = next >= len(sources)
-		if done {
+		sourceDone := next >= len(sources)
+		done = sourceDone && !sourceScanMore
+		if sourceDone {
 			next = 0
+		}
+		if largeSource && sourceDone {
+			done = !record.LargeSourceDirty
+			record.LargeSourcePhase, record.LargeSourceDirty = 0, false
+			record.ReclaimSourcePage, record.RetireSourceOffset = 0, 0
+			return tx.putInferredRecord(record, true)
 		}
 		if next != record.RetireSourceOffset {
 			record.RetireSourceOffset = next

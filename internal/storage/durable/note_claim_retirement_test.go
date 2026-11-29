@@ -760,7 +760,11 @@ func TestNoteRetirementBatchFitsPhysicalLimitsWithLargeFactsAndReceipts(t *testi
 		for pageIndex, sourceID := range sourceIDs {
 			page := inferredFactPage{EntityID: id, Index: pageIndex}
 			for i := 0; i < inferredFactPageSize; i++ {
-				page.Facts = append(page.Facts, knowledge.Fact{ID: fmt.Sprintf("fact-%d-%d", pageIndex, i), Text: strings.Repeat("x", knowledge.MaxTextBytes), State: knowledge.Proposed, Sources: []knowledge.Source{{ID: sourceID}}, Supersedes: supersedes})
+				fact := knowledge.Fact{ID: fmt.Sprintf("fact-%d-%d", pageIndex, i), Text: strings.Repeat("x", knowledge.MaxTextBytes), State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}, Supersedes: supersedes}
+				if i == 0 {
+					fact.State, fact.Sources, fact.Supersedes = knowledge.Proposed, []knowledge.Source{{ID: sourceID}}, nil
+				}
+				page.Facts = append(page.Facts, fact)
 			}
 			encoded := mustJSON(page)
 			if len(encoded) > inferredFactPageBytes || len(encoded) < inferredFactPageBytes-4096 {

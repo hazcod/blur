@@ -70,7 +70,8 @@ func (tx *Tx) reclaimSparseInferredSourcePage(record inferredRecord) (changed bo
 				return false, start, false, err
 			}
 		}
-		record.RetireSourceOffset = 0
+		// The retirement cursor wraps; links moved behind it are revisited on
+		// the next pass without repeatedly rescanning a long protected prefix.
 		record.ReclaimSourcePage = candidate
 		if record.ReclaimSourcePage >= record.SourcePageCount {
 			record.ReclaimSourcePage = 0

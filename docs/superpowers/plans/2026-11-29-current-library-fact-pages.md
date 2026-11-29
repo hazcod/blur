@@ -73,9 +73,12 @@ intact until their counts can be repaired safely.
 For oversized source directories, a bounded, restart-safe scan reclaims empty
 pages and moves tail links into available space in earlier pages. It preserves
 source links, duplicate multiplicity and fact cursors, though packing can change
-the activity preview order. Fully occupied or duplicate-blocked large pages
-still require staged cleanup; when more than eight such source pages remain,
-ordinary source retirement cannot yet remove their obsolete links or receipts.
+the activity preview order. For source directories of up to 128 pages, bounded retirement can also remove
+uniquely linked, unprotected obsolete note sources and their reverse receipts,
+one source at a time. Separate persisted packing and retirement phases resume
+after restart. Concurrent source changes can defer a moved link until the next
+periodic pass. Larger full directories and duplicate-blocked links still
+require staged cleanup.
 
 A local background sweep resumes the directory after restart without a model
 and revisits subjects periodically, including those whose earlier cleanup was

@@ -52,6 +52,8 @@ type inferredRecord struct {
 	ReclaimFactEpoch   string           `json:"reclaim_fact_epoch,omitempty"`
 	RetireFactPage     int              `json:"retire_fact_page,omitempty"`
 	RetireFactEpoch    string           `json:"retire_fact_epoch,omitempty"`
+	LargeSourcePhase   int              `json:"large_source_phase,omitempty"`
+	LargeSourceDirty   bool             `json:"large_source_dirty,omitempty"`
 	factWindowPage     int
 	factWindowOffset   int
 	factWindowMore     bool
@@ -171,7 +173,7 @@ func (s *Store) readInferredRecord(reader bolt.Reader, id string) (inferredRecor
 	}
 	// Removal can leave empty physical pages. Page counts track stable physical
 	// positions and may exceed the number of live facts or source links.
-	if record.FactCursorEpoch != "" && !validFactCursorEpoch(record.FactCursorEpoch) || record.ReclaimFactEpoch != "" && !validFactCursorEpoch(record.ReclaimFactEpoch) || record.RetireFactEpoch != "" && !validFactCursorEpoch(record.RetireFactEpoch) || record.FactPagesVersion > 1 || record.FactCount < len(record.Entity.Facts) || record.FactCount < 0 || record.FactPageCount < 0 || record.RetireSourceOffset < 0 || record.ReclaimSourcePage < 0 || record.ReclaimFactPage < 0 || record.ReclaimFactScan < 0 || record.RetireFactPage < 0 || record.SourceCount < len(record.Sources) || record.SourceCount < 0 || record.SourcePageCount < 0 {
+	if record.FactCursorEpoch != "" && !validFactCursorEpoch(record.FactCursorEpoch) || record.ReclaimFactEpoch != "" && !validFactCursorEpoch(record.ReclaimFactEpoch) || record.RetireFactEpoch != "" && !validFactCursorEpoch(record.RetireFactEpoch) || record.FactPagesVersion > 1 || record.FactCount < len(record.Entity.Facts) || record.FactCount < 0 || record.FactPageCount < 0 || record.RetireSourceOffset < 0 || record.ReclaimSourcePage < 0 || record.ReclaimFactPage < 0 || record.ReclaimFactScan < 0 || record.RetireFactPage < 0 || record.LargeSourcePhase < 0 || record.LargeSourcePhase > 2 || record.SourceCount < len(record.Sources) || record.SourceCount < 0 || record.SourcePageCount < 0 {
 		return inferredRecord{}, false, ErrCorrupt
 	}
 	return record, true, nil
