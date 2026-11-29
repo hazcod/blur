@@ -61,6 +61,17 @@ type Writer interface {
 	Delete(key []byte) error
 }
 
+// AllowProjectionReadBudget permits a bounded Today projection transaction to
+// inspect more metadata while retaining the separate write and byte ceilings.
+// Wrappers must explicitly forward the capability to the underlying writer.
+func AllowProjectionReadBudget(writer Writer) error {
+	budget, ok := writer.(interface{ AllowProjectionReadBudget() error })
+	if !ok {
+		return ErrInvalidTx
+	}
+	return budget.AllowProjectionReadBudget()
+}
+
 // DB is a single-file transactional opaque key/value store.
 type DB struct {
 	mu     sync.RWMutex
@@ -196,8 +207,8 @@ func (db *DB) View(ctx context.Context, callback func(Reader) error) error {
 }
 
 // ViewWithReadLimit permits a separately bounded read-only metadata scan.
-// Write transactions and the default View retain MaxTransactionOps; all reads
-// retain MaxTransactionBytes and cancellation after every operation.
+// Default transactions retain MaxTransactionOps. Projection writes may opt in
+// separately; all operations retain MaxTransactionBytes and cancellation.
 func (db *DB) ViewWithReadLimit(ctx context.Context, operationLimit int, callback func(Reader) error) error {
 	if ctx == nil || callback == nil || operationLimit < 1 || operationLimit > MaxReadTransactionOps {
 		return ErrInvalid
@@ -342,9 +353,21 @@ type txState struct {
 	ctx            context.Context
 	active         bool
 	ops            int
+	writes         int
 	operationLimit int
 	bytes          int
 	err            error
+}
+
+func (s *txState) beginWrite(key []byte, valueBytes int) error {
+	if err := s.begin(key, valueBytes); err != nil {
+		return err
+	}
+	if s.writes >= MaxTransactionOps {
+		return s.fail(errBudget)
+	}
+	s.writes++
+	return nil
 }
 
 func (s *txState) fail(err error) error {
@@ -506,10 +529,26 @@ func (tx *readTx) Scan(prefix, after []byte, limit, maxBytes int) ([]Entry, bool
 
 type writeTx struct{ readTx }
 
+func (tx *writeTx) AllowProjectionReadBudget() error {
+	tx.state.mu.Lock()
+	defer tx.state.mu.Unlock()
+	if !tx.state.active {
+		return tx.state.fail(ErrClosed)
+	}
+	if err := tx.state.ctx.Err(); err != nil {
+		return tx.state.fail(err)
+	}
+	if tx.state.err != nil {
+		return tx.state.err
+	}
+	tx.state.operationLimit = MaxReadTransactionOps
+	return nil
+}
+
 func (tx *writeTx) Put(key, value []byte) error {
 	tx.state.mu.Lock()
 	defer tx.state.mu.Unlock()
-	if err := tx.state.begin(key, len(value)); err != nil {
+	if err := tx.state.beginWrite(key, len(value)); err != nil {
 		return err
 	}
 	if err := tx.bucket.Put(append([]byte(nil), key...), append([]byte(nil), value...)); err != nil {
@@ -521,7 +560,7 @@ func (tx *writeTx) Put(key, value []byte) error {
 func (tx *writeTx) Delete(key []byte) error {
 	tx.state.mu.Lock()
 	defer tx.state.mu.Unlock()
-	if err := tx.state.begin(key, 0); err != nil {
+	if err := tx.state.beginWrite(key, 0); err != nil {
 		return err
 	}
 	if err := tx.bucket.Delete(append([]byte(nil), key...)); err != nil {

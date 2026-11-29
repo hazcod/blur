@@ -3,6 +3,9 @@ package durable
 import (
 	"context"
 	"testing"
+	"time"
+
+	"github.com/hazcod/blur/internal/today"
 )
 
 func TestChronicleProjectionReadsTrackMutationsAndManifestAcrossReopen(t *testing.T) {
@@ -52,5 +55,27 @@ func TestChronicleProjectionReadsTrackMutationsAndManifestAcrossReopen(t *testin
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestChronicleProjectionForwardsTodayReadAllowance(t *testing.T) {
+	ctx := context.Background()
+	s := openReplicaTestStore(t)
+	at := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
+	if err := s.Update(ctx, func(tx *Tx) error {
+		projection := newChronicleProjectionWriter(tx.writer)
+		tx.writer = projection
+		defer func() { tx.writer = projection.Writer; projection.cache.close() }()
+		if err := tx.putTodaySnapshot(today.Snapshot{Date: "2026-11-06", Zone: "UTC", GeneratedAt: at, GenerationID: "allowance-test"}); err != nil {
+			return err
+		}
+		for i := 0; i < 1500; i++ {
+			if _, err := tx.writer.Has([]byte("missing")); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal("wrapped Today write lost its bounded read allowance", err)
 	}
 }

@@ -36,6 +36,9 @@ func (tx *Tx) putTodaySnapshotRemovingSource(snapshot today.Snapshot, removedSou
 	if tx == nil || snapshot.Validate() != nil || !validTodayDate(snapshot.Date) {
 		return &storage.StoreError{Code: storage.Invalid}
 	}
+	if err := bolt.AllowProjectionReadBudget(tx.writer); err != nil {
+		return mapStorePhysicalError(err)
+	}
 	oldBytes, found, err := tx.readIndexValue(todayNamespace, snapshot.Date, today.MaxSnapshotBytes)
 	if err != nil {
 		return err

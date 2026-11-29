@@ -597,6 +597,151 @@ func TestLargeReadBudgetPreservesByteAndWriteLimits(t *testing.T) {
 	}
 }
 
+func TestProjectionReadAllowanceKeepsWritesAndTotalBounded(t *testing.T) {
+	db, _ := openTestDB(t)
+	ctx := context.Background()
+	type projectionBudget interface{ AllowProjectionReadBudget() error }
+	allow := func(w Writer) error {
+		budget, ok := w.(projectionBudget)
+		if !ok {
+			t.Fatal("writer does not support bounded projection reads")
+		}
+		return budget.AllowProjectionReadBudget()
+	}
+	if err := db.Update(ctx, func(w Writer) error {
+		if err := allow(w); err != nil {
+			return err
+		}
+		for i := 0; i < 1500; i++ {
+			if _, err := w.Has([]byte("missing")); err != nil {
+				return err
+			}
+		}
+		return w.Put([]byte("committed"), []byte("value"))
+	}); err != nil {
+		t.Fatal("bounded projection read failed", err)
+	}
+	if err := db.Update(ctx, func(w Writer) error {
+		for i := 0; i < 500; i++ {
+			if err := w.Put([]byte(fmt.Sprintf("rollback-%d", i)), []byte("x")); err != nil {
+				return err
+			}
+		}
+		if err := allow(w); err != nil {
+			return err
+		}
+		if err := allow(w); err != nil {
+			return err
+		}
+		for i := 500; i <= MaxTransactionOps; i++ {
+			var err error
+			if i%2 == 0 {
+				err = w.Delete([]byte(fmt.Sprintf("absent-%d", i)))
+			} else {
+				err = w.Put([]byte(fmt.Sprintf("rollback-%d", i)), []byte("x"))
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}); !errors.Is(err, ErrBudget) {
+		t.Fatal("projection allowance bypassed write limit", err)
+	}
+	if err := db.View(ctx, func(r Reader) error {
+		found, err := r.Has([]byte("rollback-0"))
+		if err == nil && found {
+			t.Fatal("over-budget writes were committed")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Update(ctx, func(w Writer) error {
+		if err := allow(w); err != nil {
+			return err
+		}
+		for i := 0; i <= MaxReadTransactionOps; i++ {
+			if _, err := w.Has([]byte("missing")); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); !errors.Is(err, ErrBudget) {
+		t.Fatal("projection allowance bypassed total limit", err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	if err := db.Update(canceled, func(w Writer) error {
+		if err := allow(w); err != nil {
+			return err
+		}
+		if err := w.Put([]byte("cancelled-write"), []byte("x")); err != nil {
+			return err
+		}
+		cancel()
+		_, err := w.Has([]byte("missing"))
+		return err
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatal("projection transaction ignored cancellation", err)
+	}
+	if err := db.View(ctx, func(r Reader) error {
+		found, err := r.Has([]byte("cancelled-write"))
+		if err == nil && found {
+			t.Fatal("cancelled projection write committed")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	canceledAfterWrites, cancelAfterWrites := context.WithCancel(ctx)
+	if err := db.Update(canceledAfterWrites, func(w Writer) error {
+		if err := allow(w); err != nil {
+			return err
+		}
+		for i := 0; i < MaxTransactionOps; i++ {
+			if err := w.Put([]byte(fmt.Sprintf("cancel-budget-%d", i)), []byte("x")); err != nil {
+				return err
+			}
+		}
+		cancelAfterWrites()
+		return w.Put([]byte("after-cancel"), []byte("x"))
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatal("write limit masked cancellation", err)
+	}
+	if err := db.Update(ctx, func(w Writer) error {
+		return w.Put([]byte("projection-large"), bytes.Repeat([]byte{'x'}, MaxValueBytes))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Update(ctx, func(w Writer) error {
+		if err := allow(w); err != nil {
+			return err
+		}
+		if err := w.Put([]byte("byte-rollback"), []byte("x")); err != nil {
+			return err
+		}
+		for i := 0; i < 4; i++ {
+			value, _, err := w.Get([]byte("projection-large"))
+			clear(value)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}); !errors.Is(err, ErrBudget) {
+		t.Fatal("projection allowance bypassed byte limit", err)
+	}
+	if err := db.View(ctx, func(r Reader) error {
+		found, err := r.Has([]byte("byte-rollback"))
+		if err == nil && found {
+			t.Fatal("over-byte-budget write committed")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTransactionsRejectNilContextAndClosedDatabase(t *testing.T) {
 	db, _ := openTestDB(t)
 	if err := db.View(nil, func(Reader) error { return nil }); !errors.Is(err, ErrInvalid) { //nolint:staticcheck // Exercise the API contract for a nil context.

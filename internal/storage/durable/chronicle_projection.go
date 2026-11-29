@@ -21,6 +21,10 @@ func (w *chronicleProjectionWriter) Get(key []byte) ([]byte, bool, error) {
 	return w.cache.Get(key)
 }
 
+func (w *chronicleProjectionWriter) AllowProjectionReadBudget() error {
+	return bolt.AllowProjectionReadBudget(w.Writer)
+}
+
 func (w *chronicleProjectionWriter) invalidate(key []byte) {
 	if entry, found := w.cache.entries[string(key)]; found {
 		w.cache.bytes -= len(key) + len(entry.value)
