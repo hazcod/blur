@@ -338,7 +338,7 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 	}
 	var personal PersonalContext
 	retrievalPlan := plan
-	if plan.ReferenceQuestion != "" {
+	if plan.ReferenceQuestion != "" && !originalSourceFollowup(question) {
 		retrievalPlan.Question = plan.ReferenceQuestion
 	}
 	if s.personalContext {

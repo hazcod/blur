@@ -232,6 +232,77 @@ func TestAutomaticLibraryCorrectionSurvivesReopenRebuildAndSourceDeletion(t *tes
 	}
 }
 
+func TestRepeatedInferredCorrectionPreservesSupersededSource(t *testing.T) {
+	for _, paged := range []bool{false, true} {
+		t.Run(map[bool]string{false: "inline", true: "paged"}[paged], func(t *testing.T) {
+			ctx := context.Background()
+			path, key := durableTestPath(t), durableTestKey(t, 0xd1)
+			s, err := OpenDurable(path, key, CreateNew)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = s.Close() }()
+			chunk := enrichmentFixture(t, s, "work.example", "Atlas uses Ruby.", derive.Proposal{Kind: knowledge.Project, Name: "Atlas", Fact: "Atlas uses Ruby."})
+			if err := s.ApplyEnrichment(ctx, chunk); err != nil {
+				t.Fatal(err)
+			}
+			id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
+			factID := enrich.FactID(chunk.SourceID, chunk.Proposals[0].Fact)
+			makeInline := func() {
+				t.Helper()
+				if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+					record, found, err := s.readInferredRecord(tx.writer, id)
+					if err != nil || !found || len(record.Entity.Facts) != 0 || record.FactPageCount != 1 {
+						return fmt.Errorf("fixture record: found=%t err=%v", found, err)
+					}
+					page, err := s.readInferredFactPage(tx.writer, id, 0)
+					if err != nil || len(page.Facts) != 1 {
+						return fmt.Errorf("fixture page: %v", err)
+					}
+					record.Entity.Facts = page.Facts
+					record.FactPagesVersion, record.FactPageCount = 0, 0
+					if err := tx.deleteIndexValueLocked(inferredFactPageNS, inferredPageID(id, 0)); err != nil {
+						return err
+					}
+					return tx.putInferredRecordWithMigration(record, true, false)
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !paged {
+				makeInline()
+			}
+			if err := s.CorrectInferredFact(ctx, id, factID, "Atlas uses Go."); err != nil {
+				t.Fatal(err)
+			}
+			if !paged {
+				makeInline()
+			}
+			if err := s.CorrectInferredFact(ctx, id, factID, "Atlas uses Rust."); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			s, err = OpenDurable(path, key, OpenExisting)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry, found, err := s.GetInferredKnowledge(ctx, id)
+			if err != nil || !found || len(entry.Facts) != 1 || entry.Facts[0].Text != "Atlas uses Rust." || len(entry.Facts[0].Supersedes) != 1 || entry.Facts[0].Supersedes[0] != chunk.SourceID {
+				t.Fatalf("repeated correction lost its original source: %+v found=%t err=%v", entry.Facts, found, err)
+			}
+			if err := s.DeleteObservationRecord(ctx, chunk.SourceID); err != nil {
+				t.Fatal(err)
+			}
+			entry, found, err = s.GetInferredKnowledge(ctx, id)
+			if err != nil || !found || len(entry.Facts) != 1 || entry.Facts[0].Text != "Atlas uses Rust." || len(entry.Facts[0].Supersedes) != 0 {
+				t.Fatalf("deletion did not remove the old link while preserving the correction: %+v found=%t err=%v", entry.Facts, found, err)
+			}
+		})
+	}
+}
+
 func TestAutomaticLibraryRejectsInvalidAndStaleChunksAtomically(t *testing.T) {
 	ctx := context.Background()
 	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xc3), CreateNew)

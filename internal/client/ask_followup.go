@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/hazcod/blur/internal/appidentity"
 	"github.com/hazcod/blur/internal/assistant"
+	"github.com/hazcod/blur/internal/knowledge"
 	"github.com/hazcod/blur/internal/knowledge/enrich"
 )
 
@@ -76,6 +78,8 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		if err != nil {
 			return assistant.Retrieval{}, err
 		}
+		anchoredCorrections := make(map[string][]assistant.Evidence)
+		wholeSubjectCorrections := make(map[string]bool)
 		// Rehydrated citations are current claims unless the user explicitly
 		// requests the original. Re-check authority before replaying them.
 		if !plan.WholeDocument && !topicRequestsHistoricalSource(plan.Question) {
@@ -98,6 +102,69 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 				if err != nil {
 					return assistant.Retrieval{}, err
 				}
+				// A correction gets its own synthetic handle. Link it to a
+				// previously cited capture only through that capture's saved
+				// enrichment receipt, or to a cited Library item for the same
+				// subject. This keeps unrelated fresh topics out of a rewrite.
+				linked := make(map[string]map[string]bool)
+				for _, id := range ids {
+					receipt, checked, err := authority.receipt(ctx, id)
+					if err != nil {
+						return assistant.Retrieval{}, err
+					}
+					if checked && receipt.found {
+						for _, entityID := range receipt.entities {
+							if linked[entityID] == nil {
+								linked[entityID] = make(map[string]bool)
+							}
+							linked[entityID][id] = true
+						}
+					}
+				}
+				correctionCount := 0
+				subjectIDs := make([]string, 0, len(authority.subjects))
+				for entityID := range authority.subjects {
+					subjectIDs = append(subjectIDs, entityID)
+				}
+				sort.Strings(subjectIDs)
+				for _, entityID := range subjectIDs {
+					correctionID := syntheticID("library", entityID, string(assistant.OriginUserCorrection))
+					if slices.Contains(ids, syntheticID("library", entityID, string(assistant.OriginInferred))) || slices.Contains(ids, syntheticID("library", entityID, string(assistant.OriginUserCorrection))) {
+						wholeSubjectCorrections[correctionID] = true
+						continue
+					}
+					entity, ok := authority.projected[entityID]
+					if !ok {
+						continue
+					}
+					for _, fact := range entity.Facts {
+						factID := syntheticID("library-correction-fact", entityID, fact.ID)
+						if !slices.Contains(ids, factID) && !slices.ContainsFunc(fact.Supersedes, func(source string) bool { return linked[entityID][source] }) {
+							continue
+						}
+						if correctionCount >= assistant.MaxEvidenceItems {
+							filtered = true
+							break
+						}
+						one := entity
+						one.Facts, one.OpenLoops, one.ActivitySourceIDs = []knowledge.Fact{fact}, nil, nil
+						scoped, err := c.datedLibraryEntities(ctx, plan, []knowledge.Entity{one})
+						if err != nil {
+							return assistant.Retrieval{}, err
+						}
+						items, err := c.inferredEntitiesEvidence(ctx, plan, scoped, false)
+						if err != nil {
+							return assistant.Retrieval{}, err
+						}
+						for _, item := range items {
+							if item.Origin == assistant.OriginUserCorrection {
+								item.SourceID = factID
+								anchoredCorrections[correctionID] = append(anchoredCorrections[correctionID], item)
+								correctionCount++
+							}
+						}
+					}
+				}
 				publication = &memoryAnswerPublication{client: c, read: read}
 				result.Diagnosis.LibraryRecallLimited = limited || filtered
 			}
@@ -119,8 +186,28 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		result.Diagnosis.LibraryRecallLimited = result.Diagnosis.LibraryRecallLimited || limited
 		var selected []assistant.Evidence
 		for _, item := range fresh.Evidence {
-			if slices.Contains(ids, item.SourceID) || plan.Kind == assistant.KindEntity && item.Origin == assistant.OriginUserCorrection {
+			if item.Origin == assistant.OriginUserCorrection && plan.Kind != assistant.KindEntity && !wholeSubjectCorrections[item.SourceID] && !slices.Contains(ids, item.SourceID) {
+				if replacement, ok := anchoredCorrections[item.SourceID]; ok {
+					selected = append(selected, replacement...)
+					delete(anchoredCorrections, item.SourceID)
+				}
+				continue
+			}
+			if slices.Contains(ids, item.SourceID) || item.Origin == assistant.OriginUserCorrection && plan.Kind == assistant.KindEntity || item.Origin == assistant.OriginUserCorrection && wholeSubjectCorrections[item.SourceID] {
 				selected = append(selected, item)
+			}
+		}
+		// A cited source can name a subject that the follow-up itself does not.
+		// Exact supersession edges still bind its replacement even when a fresh
+		// name search cannot discover that subject from the question alone.
+		if plan.Kind != assistant.KindEntity {
+			correctionIDs := make([]string, 0, len(anchoredCorrections))
+			for id := range anchoredCorrections {
+				correctionIDs = append(correctionIDs, id)
+			}
+			sort.Strings(correctionIDs)
+			for _, id := range correctionIDs {
+				selected = append(selected, anchoredCorrections[id]...)
 			}
 		}
 		// Current task/profile direct reads are safe only for handles which still
@@ -147,6 +234,7 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		}
 		if len(selected) > assistant.MaxEvidenceItems {
 			selected = selected[:assistant.MaxEvidenceItems]
+			result.Diagnosis.LibraryRecallLimited = true
 		}
 		result.Evidence = selected
 		for _, target := range fresh.Targets {

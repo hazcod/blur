@@ -1696,6 +1696,19 @@ func (tx *Tx) suppressInferredSources(sources []string) error {
 	return nil
 }
 
+func correctedInferredFact(fact knowledge.Fact, text string, sources []string) (knowledge.Fact, error) {
+	supersedes := slices.Clone(fact.Supersedes)
+	for _, id := range sources {
+		if !slices.Contains(supersedes, id) {
+			supersedes = append(supersedes, id)
+		}
+	}
+	if len(supersedes) > 64 { // knowledge.Fact's authenticated provenance bound
+		return knowledge.Fact{}, enrich.ErrCapacity
+	}
+	return knowledge.Fact{ID: fact.ID, Text: text, State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}, Supersedes: supersedes}, nil
+}
+
 func (s *Store) changeInferredFact(ctx context.Context, id, factID, text string, dismiss bool) error {
 	if ctx == nil || !enrich.IsEntityID(id) || !validOpaqueID(factID) || !dismiss && !enrich.ValidCorrection(text) {
 		return enrich.ErrInvalid
@@ -1733,7 +1746,11 @@ func (s *Store) changeInferredFact(ctx context.Context, id, factID, text string,
 				record.Entity.Facts = append(record.Entity.Facts[:i], record.Entity.Facts[i+1:]...)
 				record.FactCount--
 			} else {
-				record.Entity.Facts[i] = knowledge.Fact{ID: factID, Text: text, State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}, Supersedes: append([]string(nil), sources...)}
+				corrected, err := correctedInferredFact(fact, text, sources)
+				if err != nil {
+					return err
+				}
+				record.Entity.Facts[i] = corrected
 			}
 			return tx.putInferredRecord(record, true)
 		}
@@ -1770,7 +1787,11 @@ func (s *Store) changeInferredFact(ctx context.Context, id, factID, text string,
 					page.Facts = append(page.Facts[:i], page.Facts[i+1:]...)
 					record.FactCount--
 				} else {
-					page.Facts[i] = knowledge.Fact{ID: factID, Text: text, State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}, Supersedes: append([]string(nil), sources...)}
+					corrected, err := correctedInferredFact(fact, text, sources)
+					if err != nil {
+						return err
+					}
+					page.Facts[i] = corrected
 				}
 				encoded := mustJSON(page)
 				defer clear(encoded)

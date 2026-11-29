@@ -157,6 +157,7 @@ type topicAuthority struct {
 	subjects               map[string]bool
 	rejectionKnown         map[string]bool
 	corrected              map[string]bool
+	projected              map[string]knowledge.Entity
 	discoveryLimited       bool
 	superseded             map[string]bool
 	subjectLookups         int
@@ -168,7 +169,7 @@ type topicReceipt struct {
 }
 
 func newTopicAuthority(repository enrich.Repository, reader enrich.FactSnapshotReader) *topicAuthority {
-	return &topicAuthority{repository: repository, reader: reader, pages: topicAuthorityMaxPages, receipts: topicAuthorityMaxReceipts, bytes: topicAuthorityMaxBytes, checked: make(map[string]topicReceipt), subjects: make(map[string]bool), rejectionKnown: make(map[string]bool), corrected: make(map[string]bool), superseded: make(map[string]bool), subjectLookups: topicAuthoritySubjectLookups}
+	return &topicAuthority{repository: repository, reader: reader, pages: topicAuthorityMaxPages, receipts: topicAuthorityMaxReceipts, bytes: topicAuthorityMaxBytes, checked: make(map[string]topicReceipt), subjects: make(map[string]bool), rejectionKnown: make(map[string]bool), corrected: make(map[string]bool), projected: make(map[string]knowledge.Entity), superseded: make(map[string]bool), subjectLookups: topicAuthoritySubjectLookups}
 }
 
 func (a *topicAuthority) receipt(ctx context.Context, id string) (topicReceipt, bool, error) {
@@ -196,6 +197,7 @@ func (a *topicAuthority) receipt(ctx context.Context, id string) (topicReceipt, 
 // each inferred support receipt, and preserves full supersession metadata.
 func (a *topicAuthority) project(ctx context.Context, entity knowledge.Entity) (knowledge.Entity, []string, bool, error) {
 	unverified := func() (knowledge.Entity, []string, bool, error) {
+		delete(a.projected, entity.ID)
 		a.subjects[entity.ID] = false
 		a.rejectionKnown[entity.ID] = false
 		entity.Facts, entity.OpenLoops, entity.ActivitySourceIDs = nil, nil, nil
@@ -353,5 +355,6 @@ func (a *topicAuthority) project(ctx context.Context, entity knowledge.Entity) (
 		entity.OpenLoops = nil
 		completeOutput = false
 	}
+	a.projected[entity.ID] = entity
 	return entity, superseded, completeOutput, nil
 }

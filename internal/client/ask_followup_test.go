@@ -107,6 +107,126 @@ func TestMemoryContinuationReloadsCurrentLibraryCorrection(t *testing.T) {
 	}
 }
 
+func TestTopicContinuationReplacesCitedCaptureWithItsCorrection(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	old, entity := directEntityCorrectionSource(t, store, "Mira", "editor.app", "work.example", "Mira owns the Aurora project.", now)
+	otherText := "Mira owns the Borealis project."
+	other, err := capture.SanitizeObservation("editor.app", "work.example", otherText, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutObservationAt(ctx, other, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyEnrichment(ctx, enrich.Chunk{SourceID: other.ContentID(), ModelKey: enrich.ModelKey("direct-entity-correction"), End: len(otherText), Next: len(otherText), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Person, Name: "Mira", Fact: otherText, SourceID: other.ContentID()}}}); err != nil {
+		t.Fatal(err)
+	}
+	_, unrelated := directEntityCorrectionSource(t, store, "Bob", "editor.app", "work.example", "Bob manages the Borealis project.", now)
+	if err := store.CorrectInferredFact(ctx, entity.ID, entity.Facts[0].ID, "Mira no longer owns Aurora; Alex owns it."); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CorrectInferredFact(ctx, entity.ID, enrich.FactID(other.ContentID(), otherText), "Mira no longer owns Borealis."); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CorrectInferredFact(ctx, unrelated.ID, unrelated.Facts[0].ID, "Bob now manages Comet."); err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(store)
+	defer c.Close()
+	plan := assistant.Plan{Kind: assistant.KindLookup, Question: "Who owns the Aurora project for Mira and Bob?", Terms: []string{"aurora", "bob", "mira", "project"}, MatchOnly: true}
+	got, err := c.RetrieveSources(ctx, plan, []string{old})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(got.Evidence, func(e assistant.Evidence) bool {
+		return e.Origin == assistant.OriginUserCorrection && strings.Contains(e.Text, "Mira no longer owns Aurora; Alex owns it.")
+	}) {
+		t.Fatalf("follow-up lost the correction for its cited source: %+v", got.Evidence)
+	}
+	if slices.ContainsFunc(got.Evidence, func(e assistant.Evidence) bool {
+		return e.SourceID == old || strings.Contains(e.Text, "Bob now manages Comet.") || strings.Contains(e.Text, "Mira no longer owns Borealis.")
+	}) {
+		t.Fatalf("follow-up included an outdated or unrelated claim: %+v", got.Evidence)
+	}
+	generic := plan
+	generic.Question, generic.Terms = "Who owns the Aurora project?", []string{"aurora", "project"}
+	withoutName, err := c.RetrieveSources(ctx, generic, []string{old})
+	if err != nil || !slices.ContainsFunc(withoutName.Evidence, func(e assistant.Evidence) bool {
+		return strings.Contains(e.Text, "Mira no longer owns Aurora; Alex owns it.")
+	}) {
+		t.Fatalf("linked correction was lost when the question omitted the person's name: %+v err=%v", withoutName.Evidence, err)
+	}
+	var correctionID string
+	for _, item := range got.Evidence {
+		if item.Origin == assistant.OriginUserCorrection {
+			correctionID = item.SourceID
+		}
+	}
+	again, err := c.RetrieveSources(ctx, plan, []string{correctionID})
+	if err != nil || !slices.ContainsFunc(again.Evidence, func(e assistant.Evidence) bool {
+		return strings.Contains(e.Text, "Mira no longer owns Aurora; Alex owns it.")
+	}) || slices.ContainsFunc(again.Evidence, func(e assistant.Evidence) bool { return strings.Contains(e.Text, "Mira no longer owns Borealis.") }) {
+		t.Fatalf("second rewrite widened a correction citation: %+v err=%v", again.Evidence, err)
+	}
+	if err := store.CorrectInferredFact(ctx, entity.ID, entity.Facts[0].ID, "Alex owns Aurora; Mira advises him."); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := c.RetrieveSources(ctx, plan, []string{old})
+	if err != nil || !slices.ContainsFunc(updated.Evidence, func(e assistant.Evidence) bool {
+		return strings.Contains(e.Text, "Alex owns Aurora; Mira advises him.")
+	}) {
+		t.Fatalf("re-edited correction lost its cited source: %+v err=%v", updated.Evidence, err)
+	}
+	plan.Question = "Show the original source for Mira"
+	original, err := c.RetrieveSources(ctx, plan, []string{old})
+	if err != nil || !slices.ContainsFunc(original.Evidence, func(e assistant.Evidence) bool { return e.SourceID == old }) || slices.ContainsFunc(original.Evidence, func(e assistant.Evidence) bool { return e.Origin == assistant.OriginUserCorrection }) {
+		t.Fatalf("explicit original did not preserve its source: %+v err=%v", original.Evidence, err)
+	}
+}
+
+func TestTopicContinuationCanShowOriginalAfterCorrection(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	old, entity := directEntityCorrectionSource(t, store, "Mira", "editor.app", "work.example", "Mira owns the Aurora project.", now)
+	c := NewClient(store)
+	defer c.Close()
+	plan := assistant.Plan{Kind: assistant.KindLookup, Question: "Who owns the Aurora project for Mira?", Terms: []string{"aurora", "mira", "project"}, MatchOnly: true}
+	initial, err := c.RetrievePlan(ctx, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inferredID string
+	for _, item := range initial.Evidence {
+		if item.Origin == assistant.OriginInferred && strings.Contains(item.Text, "Mira owns the Aurora project.") {
+			inferredID = item.SourceID
+		}
+	}
+	if inferredID == "" {
+		t.Fatalf("fixture missing cited Library inference: %+v", initial.Evidence)
+	}
+	if err := store.CorrectInferredFact(ctx, entity.ID, entity.Facts[0].ID, "Mira no longer owns Aurora; Alex owns it."); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := c.RetrieveSources(ctx, plan, []string{inferredID})
+	if err != nil || !slices.ContainsFunc(updated.Evidence, func(e assistant.Evidence) bool {
+		return e.Origin == assistant.OriginUserCorrection && strings.Contains(e.Text, "Mira no longer owns Aurora; Alex owns it.")
+	}) {
+		t.Fatalf("inferred Library citation did not advance to correction: %+v err=%v", updated.Evidence, err)
+	}
+	history := []assistant.Turn{{Question: plan.Question, Plan: plan, SourceIDs: []string{old}}}
+	g := &namedSubjectAnswerGenerator{}
+	_, err = assistant.NewService(c, g, integrationTokenCounter{}, assistant.ContextTokenLimit).WithPersonalContext(true).AskWithHistory(ctx, "Make it shorter", history)
+	if err != nil || g.memoryCalls != 1 || !strings.Contains(g.packed.User, "Mira no longer owns Aurora; Alex owns it.") || strings.Contains(g.packed.User, "Mira owns the Aurora project.") {
+		t.Fatalf("conversational rewrite did not use the correction: calls=%d context=%q err=%v", g.memoryCalls, g.packed.User, err)
+	}
+	g = &namedSubjectAnswerGenerator{}
+	_, err = assistant.NewService(c, g, integrationTokenCounter{}, assistant.ContextTokenLimit).WithPersonalContext(true).AskWithHistory(ctx, "Show the original source", history)
+	if err != nil || g.memoryCalls != 1 || !strings.Contains(g.packed.User, "Mira owns the Aurora project.") || strings.Contains(g.packed.User, "Mira no longer owns Aurora") {
+		t.Fatalf("explicit original was replaced during follow-up: calls=%d context=%q err=%v", g.memoryCalls, g.packed.User, err)
+	}
+}
+
 func TestSourceFollowupRejectsAnEpochChangeDuringHydration(t *testing.T) {
 	data := &followupChangingData{testData: &testData{}}
 	c := NewClient(data)
