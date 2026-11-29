@@ -802,8 +802,25 @@ func providerInputBudget(ctx context.Context, counter TokenCounter, configuredLi
 // QuestionSeeksPersonalMemory reports whether a question likely refers to the
 // user's own past activity and should therefore search saved memory.
 func QuestionSeeksPersonalMemory(question string) bool {
-	if dutchRecallGrammar(question, splitWords(question)).memory {
+	words := splitWords(question)
+	dutch := dutchRecallGrammar(question, words)
+	if dutch.memory {
 		return true
+	}
+	// English's "we" is a memory cue below. In an otherwise recognizably Dutch
+	// general question it is also the ordinary first-person plural ("how do we
+	// make coffee?"); do not route that question into private memory just for
+	// the shared spelling.
+	if !dutch.active && dutchWeQuestion(words) {
+		for _, word := range words {
+			if word.s != "we" && memoryIntentWord(word.s) {
+				return true
+			}
+			if dutchDayWord(word.s) {
+				return true
+			}
+		}
+		return false
 	}
 	var prev string
 	for _, word := range strings.Fields(question) {

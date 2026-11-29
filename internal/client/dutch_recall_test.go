@@ -120,6 +120,7 @@ func TestDutchEntryReadCommandsCannotBecomeSavedNotes(t *testing.T) {
 	for _, input := range []string{
 		"Zoek mijn factuur 23 in Mail", "Vind mijn café notities van gisteren", "Hoe laat is mijn afspraak fysiotherapie op maandag",
 		"En op dinsdag", "Woensdag", "Zoek op het internet naar fysiotherapie", "Zoek een manier om sneller te typen",
+		"Wat hebben we vrijdag", "Wat hebben we besproken in de vergadering over Cobalt", "Hoe maken we koffie", "Wat hebben we nodig voor pasta",
 	} {
 		result, err := c.ResolveEntry(context.Background(), input, EntryState{}, "UTC")
 		if err != nil || result.Action.Kind != intent.Ask || result.Action.Text != input || result.Draft != nil || result.Target != nil {

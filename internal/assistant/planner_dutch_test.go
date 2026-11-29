@@ -6,6 +6,25 @@ import (
 	"time"
 )
 
+func TestDutchWeActivityIsMemoryButGeneralWeQuestionIsNot(t *testing.T) {
+	for _, question := range []string{"Wat hebben we besproken in de vergadering over Cobalt?", "Wat hebben we gezegd in de opname over Cobalt?", "Wat hebben we vrijdag?", "Wat hebben we in my notes over Cobalt?"} {
+		if !QuestionSeeksPersonalMemory(question) {
+			t.Errorf("personal activity question was not routed to memory: %q", question)
+		}
+	}
+	for _, question := range []string{"Wat hebben we besproken in de vergadering over Cobalt?", "Wat hebben we gezegd in de opname over Cobalt?", "Wat hebben we vrijdag?"} {
+		if !IsDutchReadRequest(question) {
+			t.Errorf("Dutch voice question was not recognized as a read: %q", question)
+		}
+	}
+	for _, question := range []string{"Wat hebben we nodig voor pasta?", "Hoe maken we koffie?"} {
+		plan, err := PlanQuestion(question, time.Date(2026, 11, 21, 15, 0, 0, 0, time.UTC), nil)
+		if !IsDutchReadRequest(question) || QuestionSeeksPersonalMemory(question) || err != nil || plan.Kind != KindGeneral {
+			t.Errorf("general question was routed to private memory: %q %+v %v", question, plan, err)
+		}
+	}
+}
+
 func TestDutchRecallRetainsTopicsAndSeparatesEventFromObservationDates(t *testing.T) {
 	now := time.Date(2026, 11, 21, 15, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

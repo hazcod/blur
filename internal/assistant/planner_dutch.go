@@ -23,7 +23,11 @@ func IsDutchReadRequest(question string) bool {
 	if len(ws) == 0 || strings.HasPrefix(q, "\"") || strings.HasPrefix(q, "`") {
 		return false
 	}
-	return dutchRecallGrammar(q, ws).active || startsWith(ws, "zoek") || startsWith(ws, "vind")
+	return dutchRecallGrammar(q, ws).active || dutchWeQuestion(ws) || startsWith(ws, "zoek") || startsWith(ws, "vind")
+}
+
+func dutchWeQuestion(ws []word) bool {
+	return len(ws) > 0 && hasWord(ws[:1], "wat", "hoe", "waar", "wanneer", "welke") && hasWord(ws, "we") && hasWord(ws, "hebben", "maken", "kunnen", "moeten", "willen")
 }
 
 var dutchCalendarWords = map[string]string{
@@ -37,8 +41,17 @@ var dutchCalendarWords = map[string]string{
 var dutchRequestWords = []string{
 	"hoe", "laat", "wanneer", "wat", "waar", "welke", "zoek", "vind", "toon", "mijn", "onze", "ons", "ik", "wij", "we", "jij", "je",
 	"heb", "hebt", "heeft", "hebben", "had", "hadden", "ben", "bent", "zijn", "zal", "zullen", "ga", "gaan",
-	"op", "van", "over", "uit", "de", "het", "een", "die", "dat", "en", "ook", "maar", "dan", "nog", "alsjeblieft",
-	"gelezen", "las", "gezien", "zag", "bekeken", "opgeslagen", "besproken", "gezegd", "zei", "geopend", "bezocht", "gewerkt",
+	"op", "van", "over", "uit", "de", "het", "een", "die", "dat", "en", "ook", "maar", "dan", "nog", "alsjeblieft", "tijdens", "er",
+	"gelezen", "las", "gezien", "zag", "bekeken", "opgeslagen", "besproken", "gezegd", "zei", "geopend", "bezocht", "gewerkt", "afgesproken", "besloten", "overlegd", "gedaan",
+}
+
+func dutchDayWord(s string) bool {
+	day, ok := dutchCalendarWords[s]
+	if !ok {
+		return false
+	}
+	_, weekday := weekdayWords[day]
+	return weekday || day == "today" || day == "yesterday" || day == "tomorrow" || day == "tonight"
 }
 
 func dutchCalendarView(ws []word) []word {
@@ -61,7 +74,12 @@ func dutchRecallGrammar(question string, ws []word) dutchRecall {
 	}
 	continuation := len(ws) <= 8 && (startsWith(ws, "en") || startsWith(ws, "ook")) || dutchDateFollowup(ws)
 	questionHead := hasWord(ws[:1], "wanneer", "hoe", "wat", "waar", "welke")
-	personal := hasWord(ws, "mijn", "onze", "ons", "ik", "wij", "jij")
+	activity := hasWord(ws, "gelezen", "las", "gezien", "zag", "bekeken", "opgeslagen", "besproken", "gezegd", "zei", "geopend", "bezocht", "gewerkt", "afgesproken", "besloten", "overlegd", "gedaan")
+	hasDay := false
+	for _, w := range ws {
+		hasDay = hasDay || dutchDayWord(w.s)
+	}
+	personal := hasWord(ws, "mijn", "onze", "ons", "ik", "wij", "jij") || hasWord(ws, "we") && (activity || hasDay || hasWord(ws, "vergadering", "vergaderingen", "overleg", "opname", "opnames", "spraaknotitie", "spraaknotities"))
 	if !command && !continuation && !(questionHead && personal) {
 		return dutchRecall{}
 	}
@@ -70,7 +88,6 @@ func dutchRecallGrammar(question string, ws []word) dutchRecall {
 	if !timeQuestion {
 		return out
 	}
-	activity := hasWord(ws, "gelezen", "las", "gezien", "zag", "bekeken", "opgeslagen", "besproken", "gezegd", "zei", "geopend", "bezocht", "gewerkt")
 	// Dutch relative activity clauses place the verb after their date:
 	// "de mail die ik donderdag heb gelezen". Keep that clause's window
 	// independent of the event date in the main question.

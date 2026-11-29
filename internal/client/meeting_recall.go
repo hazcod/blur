@@ -66,7 +66,8 @@ func (c *Client) recordedAnswerVoiceOnly(ctx context.Context, result assistant.R
 func recordedSessionWord(word string) bool {
 	switch word {
 	case "meeting", "meetings", "call", "calls", "standup", "sync", "session", "sessions",
-		"interview", "interviews", "webinar", "webinars", "lecture", "lectures", "conference", "conferences", "podcast", "podcasts", "keynote", "keynotes":
+		"interview", "interviews", "webinar", "webinars", "lecture", "lectures", "conference", "conferences", "podcast", "podcasts", "keynote", "keynotes",
+		"vergadering", "vergaderingen", "overleg", "overleggen", "bijeenkomst", "bijeenkomsten":
 		return true
 	default:
 		return false
@@ -93,6 +94,7 @@ func voiceRecallTopics(plan assistant.Plan) map[string]bool {
 		switch term {
 		case "video", "videos", "youtube", "recording", "recordings", "transcript", "transcripts", "voice", "note", "notes",
 			"spraaknotitie", "spraaknotities", "voicenotitie", "voicenotities", "opname", "opnames",
+			"besproken", "bespreken", "gezegd", "zei", "afgesproken", "besloten", "overlegd", "samenvatting", "samenvatten", "actiepunten", "besluiten",
 			"discuss", "discussed", "discussing", "talk", "talked", "talking", "say", "said", "saying", "content", "about",
 			"recap", "recapped", "recapping", "action", "item", "items", "key", "point", "points", "takeaway", "takeaways", "outcome", "outcomes",
 			"commitment", "commitments", "promise", "promises", "promised", "settle", "settled", "assigned", "assignment", "assignments", "owner", "owners",
@@ -147,19 +149,23 @@ func asksRecordedContent(plan assistant.Plan) bool {
 	}
 	media, content := false, false
 	for _, word := range strings.Fields(strings.ToLower(plan.Question)) {
-		switch strings.Trim(word, "!?.,:;()[]{}\"'") {
+		word = strings.Trim(word, "!?.,:;()[]{}\"'")
+		if recordedSessionWord(word) {
+			media = true
+			continue
+		}
+		switch word {
 		case "url", "link", "links", "file", "filename":
 			return false
 		case "video", "videos":
-			media = true
-		case "meeting", "meetings", "call", "calls", "standup", "sync", "session", "sessions",
-			"interview", "interviews", "webinar", "webinars", "lecture", "lectures", "conference", "conferences", "podcast", "podcasts", "keynote", "keynotes":
 			media = true
 		case "recording", "recordings", "transcript", "transcripts":
 			media, content = true, true
 		case "about", "said", "say", "saying", "content", "explained", "summary", "summarize", "summarise", "recap", "recapped", "recapping",
 			"discuss", "discussed", "discussing", "talk", "talked", "talking", "covered", "agreed", "decide", "decided", "decisions", "mentioned", "happen", "happened",
 			"action", "item", "items", "point", "points", "takeaway", "takeaways", "outcome", "outcomes", "commitment", "commitments", "promise", "promises", "promised", "settle", "settled", "assigned", "assignment", "assignments", "owner", "owners":
+			content = true
+		case "besproken", "bespreken", "gezegd", "zei", "afgesproken", "besloten", "overlegd", "samenvatting", "samenvatten", "actiepunten", "besluiten":
 			content = true
 		}
 	}
