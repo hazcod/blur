@@ -71,6 +71,9 @@ func (e *AppleExtractor) Extract(ctx context.Context, observation capture.Saniti
 }
 
 func appleExtractionError(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, model.ErrBackgroundPreempted) {
+		return err
+	}
 	if errors.Is(err, model.ErrAppleBudget) {
 		return ErrModelBudget
 	}

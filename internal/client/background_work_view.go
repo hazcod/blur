@@ -245,6 +245,8 @@ func backgroundWorkProblem(code string) string {
 		return "The saved model is unavailable. Check its status below."
 	case "model_budget_exceeded", "budget", "input_budget":
 		return "The request exceeded the model’s input limit. Saved text remains available in Search."
+	case "suggestions_incomplete":
+		return "Some note suggestions may be missing. Open the saved note to review it."
 	case "capacity":
 		return "Processing reached a limit. Coverage is incomplete; saved sources remain available in Search."
 	case "timeout":

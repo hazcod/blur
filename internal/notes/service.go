@@ -67,6 +67,7 @@ type ProcessingState string
 const (
 	ProcessingDeterministic          ProcessingState = "deterministic"
 	ProcessingModel                  ProcessingState = "model_processed"
+	ProcessingModelIncomplete        ProcessingState = "model_incomplete"
 	ProcessingUnavailable            ProcessingState = "model_unavailable"
 	ProcessingInvalidOutput          ProcessingState = "invalid_output"
 	ProcessingBudget                 ProcessingState = "model_budget_exceeded"
@@ -171,7 +172,7 @@ func (s *Service) add(ctx context.Context, text string, extract bool) (Result, e
 		// deterministic suggestions if its generation has already changed.
 		s.mu.RLock()
 		defer s.mu.RUnlock()
-		if result.Processing == ProcessingModel && (s.modelCtx != generation || generation.Err() != nil || ctx.Err() != nil) {
+		if (result.Processing == ProcessingModel || result.Processing == ProcessingModelIncomplete) && (s.modelCtx != generation || generation.Err() != nil || ctx.Err() != nil) {
 			result.Processing = ProcessingUnavailable
 			result.Proposals, result.deterministicValid = deterministic(observation.Text(), observation.ContentID(), at)
 			result.deterministicCount = len(result.Proposals)
@@ -204,7 +205,7 @@ func (s *Service) prepare(ctx context.Context, observation capture.SanitizedObse
 		modelRequestCtx, cancel := context.WithCancel(ctx)
 		stop := context.AfterFunc(modelCtx, cancel)
 		remainingCalls := maxNoteExtractCalls
-		suggestions, modelErr := extractNoteSuggestions(modelRequestCtx, extractor, observation, &remainingCalls)
+		suggestions, incomplete, modelErr := extractNoteSuggestions(modelRequestCtx, extractor, observation, &remainingCalls)
 		stop()
 		cancel()
 		if modelErr != nil {
@@ -220,6 +221,9 @@ func (s *Service) prepare(ctx context.Context, observation capture.SanitizedObse
 			}
 		} else {
 			state = ProcessingModel
+			if incomplete {
+				state = ProcessingModelIncomplete
+			}
 			for _, proposal := range suggestions {
 				if proposal.Kind == Question && !meetingContext(observation.Text()) {
 					continue
@@ -239,22 +243,25 @@ func (s *Service) prepare(ctx context.Context, observation capture.SanitizedObse
 // already-sanitized note at UTF-8/newline boundaries. The saved source is
 // never replaced by these temporary model inputs; prepare() rebinds accepted
 // proposals to the original source ID and timestamp.
-func extractNoteSuggestions(ctx context.Context, extractor Extractor, observation capture.SanitizedObservation, remainingCalls *int) ([]Proposal, error) {
+func extractNoteSuggestions(ctx context.Context, extractor Extractor, observation capture.SanitizedObservation, remainingCalls *int) ([]Proposal, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if remainingCalls == nil || *remainingCalls <= 0 {
-		return nil, ErrModelBudget
+		return nil, false, ErrModelBudget
 	}
 	if budgeted, ok := extractor.(interface{ MaxNoteInputBytes() int }); ok {
 		maxInput := budgeted.MaxNoteInputBytes()
 		if maxInput <= 0 || (len(observation.Text())+maxInput-1)/maxInput > *remainingCalls {
-			return nil, ErrModelBudget
+			return nil, false, ErrModelBudget
 		}
 	}
 	proposals, err := extractor.Extract(ctx, observation)
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, model.ErrBackgroundPreempted) {
+		return nil, false, err
 	}
 	if !errors.Is(err, ErrModelBudget) {
 		*remainingCalls--
@@ -262,33 +269,41 @@ func extractNoteSuggestions(ctx context.Context, extractor Extractor, observatio
 	if err == nil {
 		validated, ok := validateModelOutput(proposals)
 		if !ok {
-			return nil, errInvalidModelSuggestions
+			return nil, false, errInvalidModelSuggestions
 		}
-		return validated, nil
+		commitments := countCommitmentLines(observation.Text())
+		if len(validated) < MaxProposals && commitments < 2 {
+			return validated, len(validated) == 0 && commitments > 0, nil
+		}
+		return expandSaturatedNoteSuggestions(ctx, extractor, observation, validated, remainingCalls)
 	}
 	if !errors.Is(err, ErrModelBudget) {
-		return nil, err
+		return nil, false, err
 	}
 	leftText, rightText, ok := splitNoteText(observation.Text())
 	if !ok {
-		return nil, err
+		return nil, false, err
 	}
 	left, err := capture.SanitizeObservation(observation.AppID(), observation.Domain(), leftText, MaxNoteBytes)
 	if err != nil {
-		return nil, ErrInvalid
+		return nil, false, ErrInvalid
 	}
 	right, err := capture.SanitizeObservation(observation.AppID(), observation.Domain(), rightText, MaxNoteBytes)
 	if err != nil {
-		return nil, ErrInvalid
+		return nil, false, ErrInvalid
 	}
-	first, err := extractNoteSuggestions(ctx, extractor, left, remainingCalls)
+	first, firstIncomplete, err := extractNoteSuggestions(ctx, extractor, left, remainingCalls)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	second, err := extractNoteSuggestions(ctx, extractor, right, remainingCalls)
+	second, secondIncomplete, err := extractNoteSuggestions(ctx, extractor, right, remainingCalls)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	return mergeModelSuggestions(first, second), firstIncomplete || secondIncomplete, nil
+}
+
+func mergeModelSuggestions(first, second []Proposal) []Proposal {
 	hasQuestion := false
 	for _, proposal := range first {
 		hasQuestion = hasQuestion || proposal.Kind == Question
@@ -302,7 +317,7 @@ func extractNoteSuggestions(ctx context.Context, extractor Extractor, observatio
 		}
 		first = appendUnique(first, proposal)
 	}
-	return first, nil
+	return first
 }
 
 func splitNoteText(text string) (string, string, bool) {

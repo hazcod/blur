@@ -69,7 +69,7 @@ func (s *Service) ProcessSavedNote(ctx context.Context, sourceID string, guards 
 	if deferred != nil {
 		return result, deferred
 	}
-	if result.Processing != ProcessingModel {
+	if result.Processing != ProcessingModel && result.Processing != ProcessingModelIncomplete {
 		if result.Processing == ProcessingDeterministic {
 			result.Processing = ProcessingUnavailable
 		}

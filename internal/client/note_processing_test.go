@@ -556,3 +556,80 @@ func TestBackgroundNoteChunksPersistBeyondFirstModelPageAfterReopen(t *testing.T
 		}
 	}
 }
+
+type saturatedSingleLineNoteExtractor struct{}
+
+func (saturatedSingleLineNoteExtractor) Extract(context.Context, capture.SanitizedObservation) ([]notes.Proposal, error) {
+	var proposals []notes.Proposal
+	for i := 0; i < notes.MaxProposals; i++ {
+		proposals = append(proposals, notes.Proposal{Kind: notes.Task, Text: fmt.Sprintf("Synthetic action %d", i)})
+	}
+	return proposals, nil
+}
+
+func TestSaturatedUnsplittableNotePersistsSuggestionsAndReportsIncomplete(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	c.notes.(*notes.Service).SetExtractor(saturatedSingleLineNoteExtractor{})
+	receipt, err := c.AddNote("A single synthetic sentence with many possible actions.")
+	if err != nil || receipt.Processing != notes.ProcessingQueued {
+		t.Fatal(receipt, err)
+	}
+	status := waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "unavailable" && s.Pending == 0 })
+	if status.ErrorCode != "suggestions_incomplete" {
+		t.Fatalf("incomplete model coverage was hidden: %+v", status)
+	}
+	date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+	snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 8 {
+		t.Fatalf("valid partial model suggestions were lost: count=%d found=%t err=%v", len(snapshot.TodoCandidates), found, err)
+	}
+	if got := backgroundWorkProblem(status.ErrorCode); !strings.Contains(got, "may be missing") {
+		t.Fatalf("missing-coverage status was not actionable: %q", got)
+	}
+}
+
+type fittingSaturatedNoteExtractor struct{}
+
+func (fittingSaturatedNoteExtractor) Extract(_ context.Context, source capture.SanitizedObservation) ([]notes.Proposal, error) {
+	lines := strings.Split(strings.TrimSpace(source.Text()), "\n")
+	var result []notes.Proposal
+	for _, line := range lines {
+		if line != "" && len(result) < notes.MaxProposals {
+			result = append(result, notes.Proposal{Kind: notes.Task, Text: line})
+		}
+	}
+	return result, nil
+}
+
+func TestBackgroundSaturatedFittingNoteFindsLaterSuggestions(t *testing.T) {
+	c, store, _, path := noteProcessingFixture(t)
+	c.notes.(*notes.Service).SetExtractor(fittingSaturatedNoteExtractor{})
+	var text strings.Builder
+	for i := 0; i < 16; i++ {
+		fmt.Fprintf(&text, "Action item %02d\n", i)
+	}
+	receipt, err := c.AddNote(text.String())
+	if err != nil || receipt.Processing != notes.ProcessingQueued {
+		t.Fatal(receipt, err)
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+	c.Close()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reopened.Close() }()
+	snapshot, found, err := reopened.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 16 {
+		t.Fatalf("later saturated-response suggestions did not survive reopen: count=%d found=%t err=%v", len(snapshot.TodoCandidates), found, err)
+	}
+	for _, candidate := range snapshot.TodoCandidates {
+		if len(candidate.SourceIDs) != 1 || candidate.SourceIDs[0] != receipt.SourceID {
+			t.Fatalf("suggestion lost source attribution: %+v", candidate)
+		}
+	}
+}

@@ -207,3 +207,12 @@ func TestAppleExtractorReportsRuntimeContextBudget(t *testing.T) {
 		t.Fatalf("runtime budget failure=%v, want note budget classification", err)
 	}
 }
+
+func TestAppleExtractionErrorPreservesControlSignalsWithBudget(t *testing.T) {
+	for _, control := range []error{context.Canceled, context.DeadlineExceeded, model.ErrBackgroundPreempted} {
+		combined := errors.Join(model.ErrAppleBudget, control)
+		if err := appleExtractionError(combined); !errors.Is(err, control) {
+			t.Fatalf("budget classification hid control signal %v: %v", control, err)
+		}
+	}
+}

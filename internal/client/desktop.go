@@ -1737,6 +1737,8 @@ func (d *desktop) addNoteWithDraftRevision(quickDraftRevision uint64) {
 					d.status = "Saved. Today is full, so some suggestions could not be added."
 				case notes.ProcessingQueued:
 					d.status = "Saved. Preparing suggestions…"
+				case notes.ProcessingModelIncomplete:
+					d.status = "Saved. Some model suggestions may be missing; review the note."
 				case notes.ProcessingModel:
 					d.status = "Note saved. Review suggested tasks in Today."
 				default:

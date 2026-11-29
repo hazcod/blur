@@ -363,6 +363,8 @@ func noteProcessingError(result notes.Result, err error) string {
 		return "model_budget_exceeded"
 	case result.Processing == notes.ProcessingSuggestionCapacity:
 		return "capacity"
+	case result.Processing == notes.ProcessingModelIncomplete:
+		return "suggestions_incomplete"
 	case result.Processing == notes.ProcessingInvalidOutput:
 		return "invalid_output"
 	case result.Processing != notes.ProcessingModel:
