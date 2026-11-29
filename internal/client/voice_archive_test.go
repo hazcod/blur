@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/meetings"
 	"github.com/hazcod/blur/internal/securestore"
+	"github.com/hazcod/blur/internal/semantic"
 	"github.com/hazcod/blur/internal/storage/durable"
 )
 
@@ -154,5 +155,158 @@ func TestVoiceArchiveInternalSourceDomainsAreNotWebsiteAliases(t *testing.T) {
 	plan, err := assistant.PlanQuestion("What did we discuss in the meeting about Orchid in 2024?", c.AskTime(), apps)
 	if err != nil || len(plan.Domains) != 0 {
 		t.Fatalf("internal recording address became a website qualifier: %+v %v", plan, err)
+	}
+}
+
+func TestVoiceArchiveEmptyTopicalIndexPreservesCoverageWarning(t *testing.T) {
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
+	appendArchiveVoice(t, store, "saved", "Weekly planning", at, []string{"The team discussed launch preparations."})
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(3 * time.Hour) }
+	question := "What did we discuss in the meeting about quasar?"
+	plan, err := assistant.PlanQuestion(question, c.AskTime(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, limited, err := c.recordedContentEvidence(context.Background(), plan)
+	if err != nil || len(evidence) != 0 || !limited {
+		t.Fatalf("empty topical search lost uncertainty: evidence=%+v limited=%v err=%v plan=%+v", evidence, limited, err, plan)
+	}
+	answer, err := c.AskMemory(context.Background(), question)
+	if err != nil || !answer.CoverageLimited || !answer.Answer.InsufficientEvidence {
+		t.Fatalf("Ask hid incomplete archive coverage: %+v %v", answer, err)
+	}
+}
+
+func TestVoiceArchiveFindsOlderMeetingByTitleWithoutTranscriptKeywords(t *testing.T) {
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	_, ids := appendArchiveVoice(t, store, "old-planning", "Quasar migration planning", at, []string{"The launch was postponed until Friday."})
+	for i := 0; i < 55; i++ {
+		appendArchiveVoice(t, store, fmt.Sprintf("recent-%d", i), "Database migration meeting", at.Add(time.Duration(i+1)*time.Hour), []string{"We reviewed the travel plans."})
+	}
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(80 * time.Hour) }
+	answer, err := c.AskMemory(context.Background(), "What did we discuss in the meeting about Quasar migration?")
+	if err != nil || answer.Answer.InsufficientEvidence || len(answer.Sources) != 1 || answer.Sources[0].SourceID != ids[0] || !strings.Contains(answer.Sources[0].Text, "postponed until Friday") || !answer.CoverageLimited {
+		t.Fatalf("older title match lost: %+v %v", answer, err)
+	}
+}
+
+func TestVoiceArchiveTitleMatchSurvivesIncidentalIndexedHit(t *testing.T) {
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	_, wanted := appendArchiveVoice(t, store, "planning", "Quasar migration", at, []string{"The launch was postponed until Friday."})
+	appendArchiveVoice(t, store, "other", "Other meeting", at.Add(time.Hour), []string{"The Quasar migration meeting is tomorrow."})
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(3 * time.Hour) }
+	plan, err := assistant.PlanQuestion("What did we discuss in the meeting about Quasar migration?", c.AskTime(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, limited, err := c.recordedContentEvidence(context.Background(), plan)
+	found := false
+	for _, item := range evidence {
+		found = found || item.SourceID == wanted[0]
+	}
+	if err != nil || !found || !limited {
+		t.Fatalf("title-matched source hidden by indexed hit: %+v limited=%v err=%v", evidence, limited, err)
+	}
+}
+
+func TestVoiceArchiveRejectsPartialTitleFallback(t *testing.T) {
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	appendArchiveVoice(t, store, "other", "Database migration", at, []string{"We reviewed the travel plans."})
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(3 * time.Hour) }
+	plan, err := assistant.PlanQuestion("What did we discuss in the meeting about Quasar migration?", c.AskTime(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, limited, err := c.recordedContentEvidence(context.Background(), plan)
+	if err != nil || len(evidence) != 0 || !limited {
+		t.Fatalf("partial title became associated evidence: %+v limited=%v err=%v", evidence, limited, err)
+	}
+}
+
+func TestVoiceArchiveMeaningHitWithUnprovenTopicIsMarkedUnverified(t *testing.T) {
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	_, ids := appendArchiveVoice(t, store, "other", "Database migration", at, []string{"We discussed the migration timeline."})
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(3 * time.Hour) }
+	service, err := semantic.NewService(store, store, &meaningStub{match: "migration"}, semantic.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	if err := service.Backfill(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c.memoryIndex = &memoryIndexController{settings: DefaultMemoryIndexSettings(), service: service}
+	plan, err := assistant.PlanQuestion("What did we discuss in the meeting about Quasar migration?", c.AskTime(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, limited, err := c.recordedContentEvidence(context.Background(), plan)
+	if err != nil || len(evidence) != 1 || evidence[0].SourceID != ids[0] || !evidence[0].TermsRelaxed || !limited {
+		t.Fatalf("meaning-only association presented as verified: %+v limited=%v err=%v", evidence, limited, err)
+	}
+	answer, err := c.AskMemory(context.Background(), "What did we discuss in the meeting about Quasar migration?")
+	if err != nil || !answer.TermsRelaxed || !strings.Contains(answer.Answer.Text, "closest matches") {
+		t.Fatalf("meaning-only match was not disclosed: %+v %v", answer, err)
+	}
+}
+
+func TestVoiceArchiveFindsMoreThanOneMeetingWithMatchingTitle(t *testing.T) {
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	_, first := appendArchiveVoice(t, store, "first", "Quasar migration", at, []string{"The first review scheduled the launch."})
+	_, second := appendArchiveVoice(t, store, "second", "Quasar migration", at.Add(time.Hour), []string{"The second review postponed the launch."})
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(3 * time.Hour) }
+	plan, err := assistant.PlanQuestion("What did we discuss in the meeting about Quasar migration?", c.AskTime(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, limited, err := c.recordedContentEvidence(context.Background(), plan)
+	found := map[string]bool{}
+	for _, item := range evidence {
+		found[item.SourceID] = true
+	}
+	if err != nil || !limited || !found[first[0]] || !found[second[0]] {
+		t.Fatalf("matching titled recordings omitted: %+v limited=%v err=%v", evidence, limited, err)
 	}
 }

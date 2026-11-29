@@ -108,6 +108,24 @@ func voiceRecallTopicMatch(text string, topics map[string]bool) bool {
 	return false
 }
 
+// A title is evidence for a named topic only when it covers every topic
+// term; one shared word can belong to an unrelated recording.
+func voiceRecallTitleMatch(title string, topics map[string]bool) bool {
+	if len(topics) == 0 {
+		return false
+	}
+	words := make(map[string]bool)
+	for _, word := range strings.FieldsFunc(title, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !search.IsCombiningAccent(r) }) {
+		words[search.FoldWord(word)] = true
+	}
+	for topic := range topics {
+		if !words[topic] {
+			return false
+		}
+	}
+	return true
+}
+
 func asksRecordedContent(plan assistant.Plan) bool {
 	if plan.Kind != assistant.KindLookup && plan.Kind != assistant.KindRecap {
 		return false
@@ -201,14 +219,43 @@ func (c *Client) readRecordedContentEvidence(ctx context.Context, plan assistant
 		return nil, false, nil
 	}
 	topics := voiceRecallTopics(plan)
+	indexedLimited := false
 	if asksAboutSavedRecording(plan) && (len(topics) > 0 || !plan.Scope.IsZero()) {
 		indexed, limited, err := c.indexedMeetingTopicEvidence(ctx, plan, topics, start, end)
 		if err != nil {
 			return nil, false, err
 		}
-		if len(indexed) > 0 {
-			return indexed, limited, nil
+		indexedLimited = limited
+		if len(topics) > 0 && !plan.Literal {
+			titled, titleLimited, err := c.titledMeetingEvidence(ctx, plan, topics, start, end)
+			if err != nil {
+				return nil, false, err
+			}
+			indexedLimited = indexedLimited || titleLimited
+			if len(titled) > 0 {
+				seen := make(map[string]bool, len(titled))
+				for _, item := range titled {
+					seen[item.SourceID] = true
+				}
+				for _, item := range indexed {
+					if seen[item.SourceID] {
+						continue
+					}
+					if len(titled) == assistant.MaxEvidenceItems {
+						indexedLimited = true
+						break
+					}
+					titled = append(titled, item)
+					seen[item.SourceID] = true
+				}
+				return titled, indexedLimited, nil
+			}
 		}
+		if len(indexed) > 0 {
+			return indexed, indexedLimited, nil
+		}
+		// Falling back to recent sessions cannot establish what the indexed
+		// archive search could not cover, even when its catalog page fits.
 	}
 	page, err := c.meetings.repo.ListMeetings(ctx, meetings.PageRequest{Limit: 6})
 	if err != nil {
@@ -236,6 +283,9 @@ func (c *Client) readRecordedContentEvidence(ctx context.Context, plan assistant
 		}
 		var evidence []assistant.Evidence
 		matched := voiceRecallTopicMatch(meeting.Title, topics)
+		if asksAboutSavedRecording(plan) && len(topics) > 0 {
+			matched = voiceRecallTitleMatch(meeting.Title, topics)
+		}
 		after := uint64(0)
 		for {
 			if reads == 3 {
@@ -271,7 +321,11 @@ func (c *Client) readRecordedContentEvidence(ctx context.Context, plan assistant
 				// still carries an uncertain association because the recording may
 				// not correspond to the visible video.
 				item.AssociationUnverified = !asksAboutSavedRecording(plan)
-				matched = matched || voiceRecallTopicMatch(item.Text, topics)
+				textMatched := voiceRecallTopicMatch(item.Text, topics)
+				if asksAboutSavedRecording(plan) && len(topics) > 0 {
+					textMatched = voiceRecallTitleMatch(item.Text, topics)
+				}
+				matched = matched || textMatched
 				if len(evidence) == assistant.MaxEvidenceItems {
 					copy(evidence, evidence[1:])
 					evidence[len(evidence)-1] = item
@@ -279,7 +333,7 @@ func (c *Client) readRecordedContentEvidence(ctx context.Context, plan assistant
 					evidence = append(evidence, item)
 				}
 				if matched && len(evidence) == assistant.MaxEvidenceItems {
-					return evidence, rows.More || row.Sequence != rows.Next || page.More, nil
+					return evidence, indexedLimited || rows.More || row.Sequence != rows.Next || page.More, nil
 				}
 			}
 			if !rows.More {
@@ -288,10 +342,81 @@ func (c *Client) readRecordedContentEvidence(ctx context.Context, plan assistant
 			after = rows.Next
 		}
 		if len(evidence) > 0 && matched {
-			return evidence, page.More, nil
+			return evidence, indexedLimited || page.More, nil
 		}
 	}
-	return nil, page.More, nil
+	return nil, indexedLimited || page.More, nil
+}
+
+// titledMeetingEvidence finds older recordings whose title names the topic
+// even when their spoken words do not repeat it. Catalog and transcript reads
+// are bounded independently; all returned evidence is the original record.
+func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan, topics map[string]bool, start, end time.Time) ([]assistant.Evidence, bool, error) {
+	const maxCatalogPages, maxRecordPages = 8, 3
+	var after uint64
+	var evidence []assistant.Evidence
+	recordReads := 0
+	for catalogReads := 0; catalogReads < maxCatalogPages; catalogReads++ {
+		page, err := c.meetings.repo.ListMeetings(ctx, meetings.PageRequest{After: after, Limit: meetings.MaxPageRows})
+		if err != nil {
+			return nil, false, err
+		}
+		if len(page.Meetings) > meetings.MaxPageRows || page.More && (page.Next == 0 || after != 0 && page.Next >= after) {
+			return nil, false, ErrInvalidRequest
+		}
+		for _, meeting := range page.Meetings {
+			if meeting.Validate() != nil {
+				return nil, false, ErrInvalidRequest
+			}
+			anchor := meeting.StartedAt
+			if !meeting.RecordingStartedAt.IsZero() {
+				anchor = meeting.RecordingStartedAt
+			}
+			if !anchor.Before(end) || !meeting.EndedAt.IsZero() && meeting.EndedAt.Before(start) || meeting.RecordCount == 0 || !voiceRecallTitleMatch(meeting.Title, topics) {
+				continue
+			}
+			var recordAfter uint64
+			for {
+				if recordReads == maxRecordPages {
+					return evidence, true, nil
+				}
+				recordReads++
+				rows, err := c.meetings.repo.MeetingRecords(ctx, meeting.ID, meetings.PageRequest{After: recordAfter, Limit: 20, MaxBytes: 128 << 10})
+				if err != nil {
+					return nil, false, err
+				}
+				if len(rows.Records) > 20 || rows.More && rows.Next <= recordAfter {
+					return nil, false, ErrInvalidRequest
+				}
+				for _, row := range rows.Records {
+					if row.Record.Kind != meetings.TranscriptFinal {
+						continue
+					}
+					item, err := c.meetingSummaryEvidence(ctx, meeting, row)
+					if err != nil {
+						return nil, false, err
+					}
+					if item.CapturedAt.Before(start) || !item.CapturedAt.Before(end) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, meeting.Title) {
+						continue
+					}
+					item.AppName = "Meeting transcript: " + meeting.Title
+					evidence = append(evidence, item)
+					if len(evidence) == assistant.MaxEvidenceItems {
+						return evidence, true, nil
+					}
+				}
+				if !rows.More {
+					break
+				}
+				recordAfter = rows.Next
+			}
+		}
+		if !page.More {
+			return evidence, false, nil
+		}
+		after = page.Next
+	}
+	return evidence, true, nil
 }
 
 // Topic-specific meeting recall uses the encrypted source index, so a relevant
@@ -383,6 +508,11 @@ func (c *Client) indexedMeetingTopicEvidence(ctx context.Context, plan assistant
 			continue
 		}
 		item := newEvidence(hit.SourceID, hit.AppID, hit.Domain, hit.Text)
+		if !plan.Literal && len(topics) > 0 && !voiceRecallTitleMatch(meeting.Title, topics) && !voiceRecallTitleMatch(hit.Text, topics) {
+			// A meaning candidate can be useful without repeating the topic,
+			// but its relationship to this particular request is unverified.
+			item.TermsRelaxed = true
+		}
 		switch kind {
 		case meetings.TranscriptFinal:
 			item.AppName = "Meeting transcript"
