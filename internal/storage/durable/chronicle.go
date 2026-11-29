@@ -425,6 +425,16 @@ func (tx *Tx) finishChronicleErasure(summary chronicle.Summary) error {
 }
 
 func (tx *Tx) finishChronicleErasureAt(summary chronicle.Summary, loc *time.Location, zone string) error {
+	if err := tx.removeChronicleCatalog(summary); err != nil {
+		return err
+	}
+	if err := tx.invalidateRollupsCoveringHourAt(summary.Start, loc); err != nil {
+		return err
+	}
+	return tx.markChronicleDayDirtyAt(summary.Start, loc, zone)
+}
+
+func (tx *Tx) removeChronicleCatalog(summary chronicle.Summary) error {
 	id := summary.HourID
 	day := summary.Start.UTC().Format("2006-01-02")
 	ids, found, err := tx.readChronicleDay(day)
@@ -454,10 +464,7 @@ func (tx *Tx) finishChronicleErasureAt(summary chronicle.Summary, loc *time.Loca
 	if err := tx.deleteKnowledgeRecord(chronicleNS, id); err != nil {
 		return err
 	}
-	if err := tx.invalidateRollupsCoveringHourAt(summary.Start, loc); err != nil {
-		return err
-	}
-	return tx.markChronicleDayDirtyAt(summary.Start, loc, zone)
+	return nil
 }
 
 func (tx *Tx) addChronicleDay(day string) error {

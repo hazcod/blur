@@ -15,6 +15,8 @@ const erasureNamespace = "source-erase-v1"
 const erasureJournalID = "pending"
 
 type sourceErasure struct {
+	RecapOwner  string `json:"recap_owner,omitempty"`
+	RecapStage  int    `json:"recap_stage,omitempty"`
 	RecapZone   string `json:"recap_zone,omitempty"`
 	RecapHour   string `json:"recap_hour,omitempty"`
 	RecapAfter  string `json:"recap_after,omitempty"`
@@ -368,7 +370,7 @@ func (tx *Tx) eraseSourceStep(journal *sourceErasure) (bool, error) {
 	case 4:
 		complete, err = tx.removeActivitySourceBatch(sourceID, 1)
 	case 5:
-		complete, err = tx.removeChroniclesForSourceBatch(sourceID)
+		complete, err = tx.eraseSourceChroniclesStep(journal)
 	case 6:
 		err = tx.removeSemanticSource(sourceID)
 		if err == nil {

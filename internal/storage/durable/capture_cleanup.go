@@ -149,10 +149,12 @@ func (tx *Tx) captureErasePartsStep(j *sourceErasure) (bool, error) {
 	// retained claims or lose the authenticated mapping needed to find them.
 	if j.PartPhase < 8 {
 		part := sourceErasure{SourceID: capturePartSourceID(j.SourceID, r.Publication, j.Part), Phase: j.PartPhase, After: j.PartAfter}
+		copySourceRecapProgress(&part, j)
 		if _, err := tx.eraseSourceStep(&part); err != nil {
 			return false, err
 		}
 		j.PartPhase, j.PartAfter = part.Phase, part.After
+		copySourceRecapProgress(j, &part)
 		return false, nil
 	}
 	tx.mu.Lock()

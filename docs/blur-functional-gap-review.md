@@ -4,6 +4,12 @@ Scope: source capture and publication, exact/semantic indexing, derivation and r
 
 The governing rule is: resource limits bound one request, page or work quantum. Accepted content needs durable continuation, or an explicit failure/coverage receipt. A constant is not justified merely because it keeps a request small.
 
+## Source-owned recap continuation
+
+Staged source erasure now owns a restartable recap cursor rather than trying to unlink every recap dependency in one transaction. It preserves the existing source-erasure gate, follows virtual capture part and cross-part range owners, and bounds rollup invalidation separately. Encrypted-store regressions cover the previously failing 290-link historical recap, interruptions before and after unlinking a recap owner, capture parts and ranges, note and meeting deletion, authored answers, a pending schema-16 journal, and two historical 256-source rollups. Older readers reject the schema-17 store. These fixtures do not establish that every possible full rollup directory fits in one transaction, and the additional commits may lengthen small staged deletions.
+
+The generation fence covers jobs submitted before recap erasure; evidence acquired earlier but submitted later and fresh re-derivation after deletion remain separate unresolved cases. The 64-date Today reverse index and pending-note-work bounds, recap replacement/refresh, and startup derivation migration also remain open. No production memory was opened or migrated by these tests.
+
 ## Confirmed findings
 
 | Priority | Gap and concrete consequence | Location | Verification / disposition |

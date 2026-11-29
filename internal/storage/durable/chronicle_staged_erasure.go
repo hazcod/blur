@@ -157,41 +157,52 @@ func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afte
 	return err
 }
 
-func (tx *Tx) eraseChronicleStep(j *sourceErasure) (bool, error) {
+// eraseChronicleProjectionStep removes at most one question copy or reverse
+// link. It never deletes the forward row, so callers can choose their own
+// bounded finalization while the relevant publication gate remains closed.
+func (tx *Tx) eraseChronicleProjectionStep(j *sourceErasure) (chronicle.Summary, bool, error) {
 	summary, found, err := tx.readChronicleForErasure(j.RecapHour)
 	if err != nil {
-		return false, err
+		return chronicle.Summary{}, false, err
 	}
 	if !found {
-		return false, ErrCorrupt
+		return chronicle.Summary{}, false, ErrCorrupt
 	}
 	if !j.RecapLinks {
 		dates, err := tx.chronicleFollowUpDates(summary)
 		if err != nil {
-			return false, err
+			return chronicle.Summary{}, false, err
 		}
 		i := sort.Search(len(dates), func(i int) bool { return dates[i] > j.RecapAfter })
 		if i < len(dates) {
 			if err := tx.removeChronicleFollowUpDate(summary, dates[i]); err != nil {
-				return false, err
+				return chronicle.Summary{}, false, err
 			}
 			j.RecapAfter = dates[i]
-			return false, nil
+			return summary, false, nil
 		}
 		j.RecapAfter = ""
 		j.RecapLinks = true
-		return false, nil
+		return summary, false, nil
 	}
 	dependencies := summary.DependencyIDs()
 	if j.RecapIndex > len(dependencies) {
-		return false, ErrCorrupt
+		return chronicle.Summary{}, false, ErrCorrupt
 	}
 	if j.RecapIndex < len(dependencies) {
 		if err := tx.removeChronicleSource(dependencies[j.RecapIndex], summary.HourID); err != nil {
-			return false, err
+			return chronicle.Summary{}, false, err
 		}
 		j.RecapIndex++
-		return false, nil
+		return summary, false, nil
+	}
+	return summary, true, nil
+}
+
+func (tx *Tx) eraseChronicleStep(j *sourceErasure) (bool, error) {
+	summary, ready, err := tx.eraseChronicleProjectionStep(j)
+	if err != nil || !ready {
+		return false, err
 	}
 	loc, err := time.LoadLocation(j.RecapZone)
 	if err != nil {

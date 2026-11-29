@@ -235,6 +235,62 @@ func TestChronicleGenerationSchemaUpgradesFifteenAndRejectsOlderReaders(t *testi
 	}
 }
 
+func TestSourceRecapSchemaUpgradesSixteenAndRejectsOlderReaders(t *testing.T) {
+	ctx := context.Background()
+	path, key := durableTestPath(t), durableTestKey(t, 0x82)
+	fixture := writeProcessingSchemaVersion(t, path, key, 16)
+	beforeUpgrade, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloads := processingSchemaPayloads(t, path)
+	interrupted, err := openDurableWithHook(path, key, OpenExisting, func() error { return context.Canceled })
+	if interrupted != nil || !errors.Is(err, ErrMigration) {
+		t.Fatalf("interrupted upgrade was admitted: %v", err)
+	}
+	afterInterrupted, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(beforeUpgrade, afterInterrupted) {
+		t.Fatal("interrupted upgrade changed existing memory")
+	}
+	s, err := OpenDurable(path, key, OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.state.schemaVer != OpenSchemaVersion {
+		t.Fatalf("schema was not upgraded: %d", s.state.schemaVer)
+	}
+	assertProcessingSchemaHistory(t, s, fixture)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(processingSchemaPayloads(t, path), payloads) {
+		t.Fatal("schema upgrade rewrote historical encrypted payloads")
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := newStoreState(key, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.db, err = bolt.OpenExisting(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := &Store{state: state}
+	if err := older.readIdentityWithSchemaLimit(ctx, 16); !errors.Is(err, ErrUnsupportedSchema) {
+		t.Fatalf("schema-16 reader admitted source recap continuation: %v", err)
+	}
+	if err := older.Close(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("older reader changed upgraded memory")
+	}
+}
+
 func TestPendingNoteWorkCoalescesDaysAndAcknowledgesExactReceipt(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	ctx := context.Background()

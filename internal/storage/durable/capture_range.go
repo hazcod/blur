@@ -93,10 +93,12 @@ func (tx *Tx) eraseCaptureRangeStep(j *sourceErasure, id string, edition capture
 	}
 	if j.RangePhase < 8 {
 		part := sourceErasure{SourceID: j.RangeID, Phase: j.RangePhase, After: j.RangeAfter}
+		copySourceRecapProgress(&part, j)
 		if _, err := tx.eraseSourceStep(&part); err != nil {
 			return false, err
 		}
 		j.RangePhase, j.RangeAfter = part.Phase, part.After
+		copySourceRecapProgress(j, &part)
 		return false, nil
 	}
 	tx.mu.Lock()

@@ -337,19 +337,26 @@ func (tx *Tx) markChronicleDayDirty(hourStart time.Time) error {
 	return tx.markChronicleDayDirtyAt(hourStart, loc, zone)
 }
 
-func (tx *Tx) markChronicleDayDirtyAt(hourStart time.Time, loc *time.Location, zone string) error {
+func chronicleDirtyRollupIDs(hourStart time.Time, loc *time.Location) []string {
 	seen := map[string]bool{}
+	var ids []string
 	for _, at := range []time.Time{hourStart, hourStart.Add(time.Hour - time.Nanosecond)} {
 		day := chronicle.DayRollupID(chronicle.DayKeyAt(at, loc))
 		ancestors, _ := chronicle.RollupAncestorIDs(day)
 		for _, id := range append([]string{day}, ancestors...) {
-			if seen[id] {
-				continue
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
 			}
-			seen[id] = true
-			if err := tx.markRollupDirty(id, zone); err != nil {
-				return err
-			}
+		}
+	}
+	return ids
+}
+
+func (tx *Tx) markChronicleDayDirtyAt(hourStart time.Time, loc *time.Location, zone string) error {
+	for _, id := range chronicleDirtyRollupIDs(hourStart, loc) {
+		if err := tx.markRollupDirty(id, zone); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -440,35 +447,44 @@ func (tx *Tx) invalidateRollupsCoveringHour(hourStart time.Time) error {
 	return tx.invalidateRollupsCoveringHourAt(hourStart, loc)
 }
 
-func (tx *Tx) invalidateRollupsCoveringHourAt(hourStart time.Time, loc *time.Location) error {
-	var ids []string
+func chronicleCoveringRollupIDs(hourStart time.Time, loc *time.Location) []string {
+	var candidates []string
 	add := func(date string) {
 		day := chronicle.DayRollupID(date)
 		parents, _ := chronicle.RollupAncestorIDs(day)
-		ids = append(ids, day)
-		ids = append(ids, parents...)
+		candidates = append(candidates, day)
+		candidates = append(candidates, parents...)
 	}
-	// A rollup is dated in its own zone, so look around the UTC date as well
-	// as at the current local date; coverage is checked against its bounds.
 	for _, offset := range []int{-1, 0, 1} {
 		add(hourStart.UTC().AddDate(0, 0, offset).Format("2006-01-02"))
 	}
 	add(chronicle.DayKeyAt(hourStart, loc))
 	add(chronicle.DayKeyAt(hourStart.Add(time.Hour-time.Nanosecond), loc))
 	seen := map[string]bool{}
-	for _, id := range ids {
-		if seen[id] {
-			continue
+	var ids []string
+	for _, id := range candidates {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
 		}
-		seen[id] = true
-		rollup, found, err := tx.readRollup(id)
-		if err != nil {
-			return err
-		}
-		if !found || !hourStart.Add(time.Hour).After(rollup.Start) || !hourStart.Before(rollup.End) {
-			continue
-		}
-		if err := tx.stageRollupCleanup(&rollup, false); err != nil {
+	}
+	return ids
+}
+
+func (tx *Tx) invalidateOneRollupForHour(hourStart time.Time, id string) error {
+	rollup, found, err := tx.readRollup(id)
+	if err != nil {
+		return err
+	}
+	if !found || !hourStart.Add(time.Hour).After(rollup.Start) || !hourStart.Before(rollup.End) {
+		return nil
+	}
+	return tx.stageRollupCleanup(&rollup, false)
+}
+
+func (tx *Tx) invalidateRollupsCoveringHourAt(hourStart time.Time, loc *time.Location) error {
+	for _, id := range chronicleCoveringRollupIDs(hourStart, loc) {
+		if err := tx.invalidateOneRollupForHour(hourStart, id); err != nil {
 			return err
 		}
 	}
@@ -632,8 +648,15 @@ func (tx *Tx) syncRollupSources(id string, prior, current []string) error {
 // the erased capture) and becomes dirty so it is regenerated from the hour
 // recaps that remain. A bounded number of rollups is handled per call.
 func (tx *Tx) removeRollupsForSourceBatch(source string) (bool, error) {
+	return tx.removeRollupsForSourceLimit(source, rollupSourceDropBatch)
+}
+
+func (tx *Tx) removeRollupsForSourceLimit(source string, limit int) (bool, error) {
+	if limit < 1 || limit > rollupSourceDropBatch {
+		return false, ErrCorrupt
+	}
 	emptyVisits := 0
-	for range rollupSourceDropBatch {
+	for range limit {
 		id, done, err := tx.nextRollupSourceEdge(source, &emptyVisits)
 		if err != nil {
 			return false, err
