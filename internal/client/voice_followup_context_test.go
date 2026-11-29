@@ -101,6 +101,36 @@ func TestVoiceFollowupUsesAuthenticatedCitationWithoutRerunningSearch(t *testing
 	}
 }
 
+func TestVoiceTitleFollowupKeepsTranscriptAcrossDateBoundary(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	c, store, _, _ := singleSearchFixture(t)
+	c.localAI = nil
+	ctx := context.Background()
+	start := time.Date(2026, 11, 20, 23, 59, 59, 500000000, time.UTC)
+	c.askNow = func() time.Time { return start.Add(48 * time.Hour) }
+	_, ids := appendArchiveVoice(t, store, "midnight-voice", "Quasar planning", start, []string{"The final decision is to roll forward."})
+	question := "What did we discuss in the meeting about Quasar on November 20 2026?"
+	first, err := c.AskMemory(ctx, question)
+	if err != nil || first.Answer.InsufficientEvidence || len(first.Sources) != 1 || first.Sources[0].SourceID != ids[0] {
+		t.Fatalf("fixture missing title-matched recording: %+v err=%v", first, err)
+	}
+	got, err := c.AskMemoryWithHistory(ctx, "Make it shorter", quickHistoryTurns(appendQuickConversation(nil, question, first)))
+	if err != nil || got.Answer.InsufficientEvidence || len(got.Sources) != 1 || got.Sources[0].SourceID != ids[0] || !got.Sources[0].CapturedAt.Equal(start) || !got.Sources[0].EndAt.Equal(start.Add(time.Second)) {
+		t.Fatalf("follow-up lost the dated transcript interval: %+v err=%v", got, err)
+	}
+	plan := got.Plan
+	plan.Scope.Start, plan.Scope.End = plan.Scope.End, plan.Scope.End.Add(24*time.Hour)
+	nextDay, _, err := c.citedVoiceSources(ctx, plan, ids)
+	if err != nil || len(nextDay) != 1 || !nextDay[0].CapturedAt.Equal(start.Add(time.Second)) || !nextDay[0].EndAt.IsZero() {
+		t.Fatalf("finalization day lost indexed timestamp: %+v err=%v", nextDay, err)
+	}
+	plan.Scope.Start, plan.Scope.End = plan.Scope.Start.Add(-48*time.Hour), plan.Scope.Start.Add(-24*time.Hour)
+	otherDay, _, err := c.citedVoiceSources(ctx, plan, ids)
+	if err != nil || len(otherDay) != 0 {
+		t.Fatalf("unrelated day admitted transcript: %+v err=%v", otherDay, err)
+	}
+}
+
 func TestVoiceFollowupRespectsUnavailableMeetingCapability(t *testing.T) {
 	c, store, _, _ := singleSearchFixture(t)
 	c.localAI = nil

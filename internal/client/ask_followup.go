@@ -426,9 +426,14 @@ func (c *Client) citedVoiceSources(ctx context.Context, plan assistant.Plan, ids
 			return nil, nil, err
 		}
 		if row.Record.Kind == meetings.TranscriptFinal {
-			// Archived transcript observations are indexed at finalization;
-			// keep the same source timestamp used by the original Ask result.
-			item.CapturedAt, item.EndAt = item.EndAt, time.Time{}
+			// Indexed transcripts use finalization time, while title-based
+			// recall uses the segment's start. Preserve the interval when its
+			// start is in scope but finalization crosses the scope boundary.
+			endInScope := (plan.Scope.Start.IsZero() || !item.EndAt.Before(plan.Scope.Start)) &&
+				(plan.Scope.End.IsZero() || item.EndAt.Before(plan.Scope.End))
+			if endInScope {
+				item.CapturedAt, item.EndAt = item.EndAt, time.Time{}
+			}
 		}
 		if !plan.Scope.Start.IsZero() && item.CapturedAt.Before(plan.Scope.Start) || !plan.Scope.End.IsZero() && !item.CapturedAt.Before(plan.Scope.End) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, meeting.Title) || !followupSourceInScope(item, sourceScope) {
 			continue
