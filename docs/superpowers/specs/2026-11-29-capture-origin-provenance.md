@@ -64,6 +64,8 @@ merely because one new visit is eligible. Publication must revalidate epochs
 atomically, and concurrent compatible captures need bounded coalescing without
 silently dropping evidence.
 
-The receipt API is groundwork only. Visit persistence, eligibility filtering,
-multipart and Safari authority, runtime admission, and recovery integration
-remain to be implemented and tested before this behavior is complete.
+The trusted observation APIs now persist and revalidate visit-level origin in
+schema 19, including first sightings and source-owned erasure. They are not yet
+connected to capture or recovery. Eligibility filtering, multipart and Safari
+authority, runtime admission, and recovery integration remain to be implemented
+and tested before this behavior is complete.

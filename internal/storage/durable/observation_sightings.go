@@ -29,9 +29,16 @@ const (
 // contains only the latest visit in that hour; exact times preserve arbitrary
 // sub-hour windows without copying or re-indexing the primary text.
 type observationSightingHour struct {
-	Page     string  `json:"page"`
-	Previous string  `json:"previous,omitempty"`
-	Times    []int64 `json:"times"`
+	Page     string          `json:"page"`
+	Previous string          `json:"previous,omitempty"`
+	Times    []int64         `json:"times"`
+	Origin   *sightingOrigin `json:"origin,omitempty"`
+}
+
+type sightingOrigin struct {
+	At     int64  `json:"at"`
+	Global uint64 `json:"global"`
+	Hour   uint64 `json:"hour"`
 }
 
 // observationSightingCount is the additive per-source tally. It is absent for
@@ -277,6 +284,15 @@ func decodeSightingHour(encoded []byte, hour string) (observationSightingHour, e
 	if json.Unmarshal(encoded, &node) != nil || len(node.Times) == 0 || len(node.Times) > maxSightingTimes {
 		return node, ErrCorrupt
 	}
+	var presence struct {
+		Origin json.RawMessage `json:"origin"`
+	}
+	if json.Unmarshal(encoded, &presence) != nil {
+		return node, ErrCorrupt
+	}
+	if presence.Origin != nil && (node.Origin == nil || decodeCanonicalJSON(encoded, &node) != nil) {
+		return node, ErrCorrupt
+	}
 	pageHour, _, err := parseObservationTimelinePageID(node.Page)
 	if err != nil || pageHour != hour || node.Previous != "" && (!validChronicleHourID(node.Previous) || node.Previous == hour) {
 		return node, ErrCorrupt
@@ -284,6 +300,12 @@ func decodeSightingHour(encoded []byte, hour string) (observationSightingHour, e
 	for i, n := range node.Times {
 		at := time.Unix(0, n).UTC()
 		if !validCaptureTime(at) || observationTimelineHourID(at) != hour || i > 0 && node.Times[i-1] >= n {
+			return node, ErrCorrupt
+		}
+	}
+	if node.Origin != nil {
+		i := sort.Search(len(node.Times), func(i int) bool { return node.Times[i] >= node.Origin.At })
+		if i == len(node.Times) || node.Times[i] != node.Origin.At {
 			return node, ErrCorrupt
 		}
 	}
