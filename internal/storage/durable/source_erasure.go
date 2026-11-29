@@ -315,7 +315,7 @@ func (s *Store) recoverSourceDeletion(ctx context.Context, afterRead func()) err
 		afterRead()
 	}
 	if journal.Phase == 17 {
-		return s.runChronicleStagedErasure(ctx, journal.RecapHour, nil, true)
+		return s.runChronicleStagedErasure(ctx, journal.RecapHour, nil, true, nil, nil)
 	}
 	if journal.LibraryID != "" {
 		return s.resumeInferredKnowledgeErasure(ctx, journal.LibraryID)

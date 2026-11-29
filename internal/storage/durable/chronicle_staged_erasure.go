@@ -20,10 +20,10 @@ func chronicleErasureSourceID(hour string) string {
 // The shared erasure gate prevents both stale reads and writes while question
 // copies and reverse links are removed in individually bounded transactions.
 func (s *Store) deleteChronicleStaged(ctx context.Context, hour string, afterStep func() error) error {
-	return s.runChronicleStagedErasure(ctx, hour, afterStep, false)
+	return s.runChronicleStagedErasure(ctx, hour, afterStep, false, nil, nil)
 }
 
-func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afterStep func() error, resumeOnly bool) error {
+func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afterStep func() error, resumeOnly bool, admit func(bolt.Reader) (bool, error), worked *bool) error {
 	if ctx == nil || !validChronicleHourID(hour) {
 		return &storage.StoreError{Code: storage.Invalid}
 	}
@@ -51,6 +51,23 @@ func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afte
 			state.deletionPending.Store(false)
 		}
 	}()
+	if admit != nil {
+		var allowed bool
+		var checkErr error
+		err := state.db.View(ctx, func(r bolt.Reader) error {
+			allowed, checkErr = admit(r)
+			return checkErr
+		})
+		if checkErr != nil {
+			return checkErr
+		}
+		if err != nil {
+			return mapStorePhysicalError(err)
+		}
+		if !allowed {
+			return nil
+		}
+	}
 	if found {
 		if j.Phase != 17 || j.RecapHour != hour {
 			return ErrDeletionPending
@@ -123,6 +140,9 @@ func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afte
 			return err
 		}
 		durable = true
+	}
+	if worked != nil {
+		*worked = true
 	}
 	_, err = s.runSourceErasureLocked(ctx, &j, afterStep)
 	return err

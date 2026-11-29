@@ -29,7 +29,7 @@
 
 ## Current progress
 
-Individual recap deletion now has a schema-15, gated recovery journal that removes one Today question copy or source link per transaction. Its rollback-only final-transaction preflight uses a persisted IANA zone and includes the manifest flush. This is only part of task 2: bulk recap erasure, source-driven erasure, startup migration, and recap replacement/refresh still need their own safe continuation and visibility protocols. The original 64-date Today and pending-note-work limits remain.
+Individual recap deletion now has a schema-15, gated recovery journal that removes one Today question copy or source link per transaction. Its rollback-only final-transaction preflight uses a persisted IANA zone and includes the manifest flush. Bulk recap erasure now hands dense hours to that journal under the bulk epoch, filters its generated Today questions, and resumes both journals. This is only part of task 2: source-driven erasure, startup migration, recap replacement/refresh, and the separate fence for model generations started before erasure still need safe continuation and publication protocols. The original 64-date Today and pending-note-work limits remain.
 
 ## Tasks
 

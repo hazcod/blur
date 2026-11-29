@@ -3,6 +3,7 @@ package durable
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -167,11 +168,12 @@ func (s *Store) PrepareChronicleRollupWork(ctx context.Context, zone string) (ch
 	if ctx == nil || err != nil {
 		return chronicle.RollupWorkStatus{}, &storage.StoreError{Code: storage.Invalid}
 	}
+	var target denseChronicleTarget
 	err = s.Update(ctx, func(tx *Tx) error {
 		if _, pending, err := s.chronicleErasureReader(tx.writer); err != nil {
 			return err
 		} else if pending {
-			_, err := tx.resumeChronicleErasure()
+			_, err := tx.resumeChronicleErasureTarget(&target)
 			return err
 		}
 		state, err := s.rollupBackfillReader(tx.writer)
@@ -257,6 +259,11 @@ func (s *Store) PrepareChronicleRollupWork(ctx context.Context, zone string) (ch
 		}
 		return tx.PutIndexRecord(rollupWorkNS, "backfill", mustJSON(state))
 	})
+	if errors.Is(err, ErrDeletionPending) {
+		_, err = s.resumePendingBulkChronicle(ctx)
+	} else if errors.Is(err, ErrTransactionBudget) && target.hour != "" {
+		_, err = s.resumeDenseChronicleTarget(ctx, target)
+	}
 	if err != nil {
 		return chronicle.RollupWorkStatus{}, err
 	}

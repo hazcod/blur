@@ -293,6 +293,9 @@ func (s *Store) saveProposals(ctx context.Context, sourceID string, proposals []
 		if err := s.filterNoteDocumentTodayReader(tx.writer, &current); err != nil {
 			return err
 		}
+		if err := s.filterBulkChronicleQuestionsReader(tx.writer, &current); err != nil {
+			return err
+		}
 		if !today.Equal(current, previous) {
 			return ErrInvalidNote
 		}
