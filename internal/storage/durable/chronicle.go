@@ -28,6 +28,14 @@ const (
 )
 
 func (s *Store) PutChronicle(ctx context.Context, summary chronicle.Summary) error {
+	return s.putChronicle(ctx, summary, nil)
+}
+
+func (s *Store) PutChronicleGeneration(ctx context.Context, summary chronicle.Summary, receipt chronicle.GenerationReceipt) error {
+	return s.putChronicle(ctx, summary, &receipt)
+}
+
+func (s *Store) putChronicle(ctx context.Context, summary chronicle.Summary, receipt *chronicle.GenerationReceipt) error {
 	if ctx == nil || !validChronicle(summary) {
 		return &storage.StoreError{Code: storage.Invalid}
 	}
@@ -39,6 +47,15 @@ func (s *Store) PutChronicle(ctx context.Context, summary chronicle.Summary) err
 	defer clear(encoded)
 	dependencies := summary.DependencyIDs()
 	return s.Update(ctx, func(tx *Tx) error {
+		if receipt != nil {
+			current, err := s.chronicleGenerationReceiptReader(tx.writer, summary.HourID)
+			if err != nil {
+				return err
+			}
+			if current != *receipt {
+				return chronicle.ErrGenerationSuperseded
+			}
+		}
 		if j, pending, err := s.chronicleErasureReader(tx.writer); err != nil {
 			return err
 		} else if pending && j.Hours {
@@ -383,6 +400,9 @@ func (tx *Tx) readChronicleForErasure(id string) (chronicle.Summary, bool, error
 }
 
 func (tx *Tx) deleteChronicle(id string) error {
+	if err := tx.advanceChronicleGenerationEpoch(id); err != nil {
+		return err
+	}
 	summary, found, err := tx.readChronicleForErasure(id)
 	if err != nil || !found {
 		return err

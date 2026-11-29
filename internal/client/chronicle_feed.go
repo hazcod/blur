@@ -299,7 +299,27 @@ func (r sourceVerifiedRepository) GetChronicle(ctx context.Context, id string) (
 	return r.inner.GetChronicle(ctx, id)
 }
 
+func (r sourceVerifiedRepository) BeginChronicleGeneration(ctx context.Context, hour string) (chronicle.GenerationReceipt, error) {
+	inner, ok := r.inner.(chronicle.GenerationRepository)
+	if !ok {
+		return chronicle.GenerationReceipt{}, chronicle.ErrWorkerUnavailable
+	}
+	return inner.BeginChronicleGeneration(ctx, hour)
+}
+
+func (r sourceVerifiedRepository) PutChronicleGeneration(ctx context.Context, summary chronicle.Summary, receipt chronicle.GenerationReceipt) error {
+	inner, ok := r.inner.(chronicle.GenerationRepository)
+	if !ok {
+		return chronicle.ErrWorkerUnavailable
+	}
+	return r.putChronicleVerified(ctx, summary, func() error { return inner.PutChronicleGeneration(ctx, summary, receipt) })
+}
+
 func (r sourceVerifiedRepository) PutChronicle(ctx context.Context, summary chronicle.Summary) error {
+	return r.putChronicleVerified(ctx, summary, func() error { return r.inner.PutChronicle(ctx, summary) })
+}
+
+func (r sourceVerifiedRepository) putChronicleVerified(ctx context.Context, summary chronicle.Summary, put func() error) error {
 	epoch, stable := r.client.BeginMemoryRead()
 	if !stable {
 		return ErrMemoryChanging
@@ -315,7 +335,7 @@ func (r sourceVerifiedRepository) PutChronicle(ctx context.Context, summary chro
 		}
 	}
 	var err error
-	if !r.client.PublishMemoryRead(epoch, func() { err = r.inner.PutChronicle(ctx, summary) }) {
+	if !r.client.PublishMemoryRead(epoch, func() { err = put() }) {
 		return ErrMemoryChanging
 	}
 	return err

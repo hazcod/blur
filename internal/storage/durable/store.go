@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hazcod/blur/internal/capture"
+	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/privacy"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
@@ -35,7 +36,7 @@ const (
 	// Schema 14 adds encrypted note-processing work. Older readers cannot erase
 	// its receipts, so reject them before recovery or mutation.
 	// Existing primary and derivative payload ciphertext remains unchanged.
-	OpenSchemaVersion = 15
+	OpenSchemaVersion = 16
 	valueVersion      = 1
 	recordRevision    = 1
 	storedValueHeader = 1 + 4
@@ -400,7 +401,7 @@ func (s *Store) validateAndMigrate(ctx context.Context, migrationHook func() err
 	}
 	for version < OpenSchemaVersion {
 		switch version {
-		case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14:
+		case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15:
 			if err := s.migrateSchema(ctx, version, OpenSchemaVersion, migrationHook); err != nil {
 				return err
 			}
@@ -809,6 +810,9 @@ func sanitizeCallbackError(err error) error {
 	}
 	if errors.Is(err, ErrDeletionPending) {
 		return ErrDeletionPending
+	}
+	if errors.Is(err, chronicle.ErrGenerationSuperseded) {
+		return chronicle.ErrGenerationSuperseded
 	}
 	if errors.Is(err, errChronicleErasurePending) {
 		return errChronicleErasurePending

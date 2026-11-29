@@ -197,3 +197,16 @@ func TestChronicleFeedReportsQueueOmissionBeforeFirstEventIsAccepted(t *testing.
 		t.Fatal("queue omission disappeared before the first accepted event")
 	}
 }
+
+// The production adapter requires a paired generation fence. This test
+// repository has no erasure operations; bind receipts to an hour so the
+// source-deletion test still reaches the model and its publication guard.
+func (r *feedRepo) BeginChronicleGeneration(_ context.Context, hour string) (chronicle.GenerationReceipt, error) {
+	return chronicle.GenerationReceipt{HourID: hour}, nil
+}
+func (r *feedRepo) PutChronicleGeneration(ctx context.Context, summary chronicle.Summary, receipt chronicle.GenerationReceipt) error {
+	if receipt.HourID != summary.HourID {
+		return chronicle.ErrGenerationSuperseded
+	}
+	return r.PutChronicle(ctx, summary)
+}

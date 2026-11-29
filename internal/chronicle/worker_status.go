@@ -70,7 +70,7 @@ func (w *Worker) recordAttempt(err error) {
 		w.telemetry.reason = "foreground"
 		return
 	}
-	if errors.Is(err, context.Canceled) || w.ctx.Err() != nil {
+	if errors.Is(err, context.Canceled) || errors.Is(err, ErrGenerationSuperseded) || w.ctx.Err() != nil {
 		return
 	}
 	code := workerErrorCode(err)

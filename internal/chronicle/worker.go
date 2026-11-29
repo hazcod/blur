@@ -16,16 +16,29 @@ const MaxChronicleOutputTokens = 384
 const MaxQueuedChronicleHours = 24
 
 var (
-	ErrWorkerDisabled    = errors.New("chronicle: background summaries are disabled or not local")
-	ErrWorkerDuplicate   = errors.New("chronicle: hour is already queued or running")
-	ErrWorkerBusy        = errors.New("chronicle: bounded worker queue is full")
-	ErrWorkerPolicy      = errors.New("chronicle: background policy denied the job")
-	ErrWorkerUnavailable = errors.New("chronicle: worker unavailable")
+	ErrWorkerDisabled       = errors.New("chronicle: background summaries are disabled or not local")
+	ErrWorkerDuplicate      = errors.New("chronicle: hour is already queued or running")
+	ErrWorkerBusy           = errors.New("chronicle: bounded worker queue is full")
+	ErrWorkerPolicy         = errors.New("chronicle: background policy denied the job")
+	ErrWorkerUnavailable    = errors.New("chronicle: worker unavailable")
+	ErrGenerationSuperseded = errors.New("chronicle: generation superseded by erasure")
 )
 
 type SummaryRepository interface {
 	PutChronicle(context.Context, Summary) error
 	GetChronicle(context.Context, string) (Summary, bool, error)
+}
+
+// GenerationRepository fences in-flight jobs against recap erasure. Repositories
+// without this optional capability retain the legacy synchronous interface.
+type GenerationReceipt struct {
+	HourID       string
+	Global, Hour uint64
+}
+
+type GenerationRepository interface {
+	BeginChronicleGeneration(context.Context, string) (GenerationReceipt, error)
+	PutChronicleGeneration(context.Context, Summary, GenerationReceipt) error
 }
 
 type SummaryGenerator interface {
@@ -53,7 +66,10 @@ type WorkerConfig struct {
 	Zone func() string
 }
 
-type workerJob struct{ packed Packed }
+type workerJob struct {
+	packed  Packed
+	receipt *GenerationReceipt
+}
 
 // Worker performs optional closed-hour work on a bounded worker pool. It owns
 // no capture source and never polls: callers explicitly submit completed,
@@ -97,6 +113,10 @@ func (w *Worker) Schedule(ctx context.Context, hour Hour) error {
 	if err != nil {
 		return err
 	}
+	receipt, err := w.generationReceipt(ctx, packed.HourID)
+	if err != nil {
+		return err
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
@@ -107,7 +127,7 @@ func (w *Worker) Schedule(ctx context.Context, hour Hour) error {
 	}
 	w.queued[packed.HourID] = struct{}{}
 	select {
-	case w.queue <- workerJob{packed: packed}:
+	case w.queue <- workerJob{packed: packed, receipt: receipt}:
 		return nil
 	default:
 		delete(w.queued, packed.HourID)
@@ -125,7 +145,11 @@ func (w *Worker) Process(ctx context.Context, hour Hour) error {
 	if err != nil {
 		return err
 	}
-	return w.process(ctx, packed)
+	receipt, err := w.generationReceipt(ctx, packed.HourID)
+	if err != nil {
+		return err
+	}
+	return w.processAttempt(ctx, packed, nil, receipt)
 }
 
 func (w *Worker) Close() {
@@ -183,7 +207,7 @@ func (w *Worker) consume() {
 			}
 			receipts := make(map[string]time.Time, len(job.packed.SourceIDs))
 			for {
-				err := w.processAttempt(model.WithBackgroundInferenceGroup(w.ctx, "recaps"), job.packed, receipts)
+				err := w.processAttempt(model.WithBackgroundInferenceGroup(w.ctx, "recaps"), job.packed, receipts, job.receipt)
 				_, canRevalidate := w.repository.(summarySourceReader)
 				if errors.Is(err, model.ErrBackgroundPreempted) && !canRevalidate {
 					err = ErrWorkerUnavailable
@@ -208,7 +232,7 @@ func (w *Worker) consume() {
 						continue
 					}
 				}
-				if err != nil && w.ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+				if err != nil && w.ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, ErrGenerationSuperseded) {
 					w.logJobError(err)
 				}
 				break
@@ -236,11 +260,27 @@ func isProviderUnavailable(err error) bool {
 	return errors.Is(err, model.ErrOllamaUnavailable) || errors.Is(err, model.ErrAppleUnavailable) || errors.Is(err, model.ErrCompatibleUnavailable)
 }
 
-func (w *Worker) process(parent context.Context, packed Packed) error {
-	return w.processAttempt(parent, packed, nil)
+func (w *Worker) generationReceipt(ctx context.Context, hour string) (*GenerationReceipt, error) {
+	repository, ok := w.repository.(GenerationRepository)
+	if !ok {
+		return nil, nil
+	}
+	receipt, err := repository.BeginChronicleGeneration(ctx, hour)
+	if err != nil {
+		return nil, err
+	}
+	return &receipt, nil
 }
 
-func (w *Worker) processAttempt(parent context.Context, packed Packed, receipts map[string]time.Time) (result error) {
+func (w *Worker) process(parent context.Context, packed Packed) error {
+	receipt, err := w.generationReceipt(parent, packed.HourID)
+	if err != nil {
+		return err
+	}
+	return w.processAttempt(parent, packed, nil, receipt)
+}
+
+func (w *Worker) processAttempt(parent context.Context, packed Packed, receipts map[string]time.Time, receipt *GenerationReceipt) (result error) {
 	if w != nil {
 		w.mu.Lock()
 		w.telemetry.reason = ""
@@ -252,6 +292,15 @@ func (w *Worker) processAttempt(parent context.Context, packed Packed, receipts 
 	}
 	if w == nil || !w.enabled() || !validPacked(packed) {
 		return ErrWorkerUnavailable
+	}
+	if receipt != nil {
+		current, err := w.repository.(GenerationRepository).BeginChronicleGeneration(parent, packed.HourID)
+		if err != nil {
+			return err
+		}
+		if current != *receipt {
+			return ErrGenerationSuperseded
+		}
 	}
 	input := inputReceipt(packed)
 	if receipts == nil {
@@ -338,7 +387,11 @@ func (w *Worker) processAttempt(parent context.Context, packed Packed, receipts 
 	}
 	summary.InputReceipt = input
 	summary.InputSourceIDs = append([]string(nil), packed.SourceIDs...)
-	if err := w.repository.PutChronicle(ctx, summary); err != nil {
+	if receipt != nil {
+		if err := w.repository.(GenerationRepository).PutChronicleGeneration(ctx, summary, *receipt); err != nil {
+			return err
+		}
+	} else if err := w.repository.PutChronicle(ctx, summary); err != nil {
 		return err
 	}
 	w.logger.Info("chronicle summary stored", "result", "stored", "source_count", len(summary.SourceIDs))

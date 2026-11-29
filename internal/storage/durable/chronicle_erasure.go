@@ -45,6 +45,11 @@ func (s *Store) beginChronicleErasure(ctx context.Context, hours bool) error {
 		if err := tx.advanceRollupEpoch(); err != nil {
 			return err
 		}
+		if hours {
+			if err := tx.advanceChronicleGenerationEpoch("all"); err != nil {
+				return err
+			}
+		}
 		j = chronicleErasure{Version: 1, Hours: hours, Phase: "rollups"}
 		if hours {
 			j.Phase = "hours"

@@ -91,6 +91,12 @@ func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afte
 			return mapStorePhysicalError(err)
 		}
 		if !exists {
+			// A direct deletion still fences an already-submitted job even if
+			// another operation removed the row before this lock was acquired.
+			// A stale bulk handoff, however, must remain a genuine no-op.
+			if admit == nil {
+				return s.updateLocked(ctx, func(tx *Tx) error { return tx.advanceChronicleGenerationEpoch(hour) })
+			}
 			return nil
 		}
 		loc, zone := s.rollupLocation()
@@ -135,6 +141,9 @@ func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afte
 			return err
 		}
 		if err := s.updateLocked(ctx, func(tx *Tx) error {
+			if err := tx.advanceChronicleGenerationEpoch(hour); err != nil {
+				return err
+			}
 			return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(j))
 		}); err != nil {
 			return err

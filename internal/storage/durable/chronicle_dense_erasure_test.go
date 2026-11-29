@@ -106,7 +106,7 @@ func TestDenseChronicleDeletionPreservesUnrelatedEvidence(t *testing.T) {
 					if err := store.Close(); err != nil {
 						t.Fatal(err)
 					}
-					// A schema-14 reader must reject the store before interpreting its new intent.
+					// A schema-15 reader must reject the store before interpreting its new intent.
 					var state *storeState
 					state, err = newStoreState(key, false)
 					if err != nil {
@@ -117,7 +117,7 @@ func TestDenseChronicleDeletionPreservesUnrelatedEvidence(t *testing.T) {
 						t.Fatal(err)
 					}
 					old := &Store{state: state}
-					if err := old.readIdentityWithSchemaLimit(ctx, 14); !errors.Is(err, ErrUnsupportedSchema) {
+					if err := old.readIdentityWithSchemaLimit(ctx, 15); !errors.Is(err, ErrUnsupportedSchema) {
 						t.Fatal("old reader accepted new intent", err)
 					}
 					if err := old.Close(); err != nil {

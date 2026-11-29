@@ -54,3 +54,43 @@ func TestProductionChronicleRepositoryForwardsExactSourceClockAndFencesMemory(t 
 		t.Fatal("wrapper source preflight resurrected erased evidence", err)
 	}
 }
+
+func TestProductionChronicleRepositoryFencesInFlightErasure(t *testing.T) {
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	client := NewClient(store)
+	defer client.Close()
+	at := time.Date(2026, 11, 13, 10, 1, 0, 0, time.UTC)
+	source, err := capture.SanitizeObservation("editor.app", "", "A synthetic release recap.", 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutObservationAt(ctx, source, at); err != nil {
+		t.Fatal(err)
+	}
+	start := at.Truncate(time.Hour)
+	row := chronicle.Summary{HourID: "hour:" + start.Format("20060102T15Z"), Start: start, End: start.Add(time.Hour), Text: "A synthetic recap.", SourceIDs: []string{source.ContentID()}}
+	verified := sourceVerifiedRepository{inner: store, sources: store, client: client}
+	var repository chronicle.SummaryRepository = verified
+	fenced, ok := repository.(chronicle.GenerationRepository)
+	if !ok {
+		t.Fatal("production wrapper hides generation fence")
+	}
+	receipt, err := fenced.BeginChronicleGeneration(ctx, row.HourID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteAllChronicles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := fenced.PutChronicleGeneration(ctx, row, receipt); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
+		t.Fatal("wrapper accepted erased generation", err)
+	}
+	if _, found, err := store.GetChronicle(ctx, row.HourID); err != nil || found {
+		t.Fatal("stale recap published", found, err)
+	}
+}
