@@ -1,0 +1,36 @@
+# Today Source Continuation Implementation Plan
+
+> **For agentic workers:** Use superpowers:executing-plans and verify each change against the spec before enabling the new on-disk format.
+
+**Goal:** Remove lifetime limits on source-linked Today dates and pending note work without losing erasure or recap authority.
+
+**Architecture:** Introduce encrypted bounded source/date links only after all consumers can continue safely. Journal large recap cleanup and source/work erasure; retain and validate legacy formats until drained. Separate pending-work pagination from Today reverse indexing.
+
+**Tech Stack:** Go, encrypted durable store, Bolt transactions and existing source/chronicle journals.
+
+**Spec:** `docs/superpowers/specs/2026-11-29-today-source-continuation-design.md`
+
+## Global constraints
+
+- Work from the root checkout; preserve existing user memory and signing identity.
+- No transaction may silently remove only a prefix or expose a partially replaced recap.
+- Schema changes must reject older readers and use the existing atomic migration.
+- Every continuation and its effects must commit together and survive reopen.
+
+## Review focus
+
+- New dates added during recap cleanup cannot escape its fence.
+- Same-ID recap replacements refresh dependencies on every copy without exposing mixed versions; prepared snapshots cannot revive stale questions.
+- Nested source, note and bulk-chronicle erasure cannot deadlock or overwrite journals.
+- Dense 512-source snapshot changes must fit an atomic publication protocol under Bolt's 1,024-operation limit.
+- Old arrays, absent snapshots and malformed encrypted links cannot hide derivatives.
+- User answers, unrelated sources and task decisions survive cleanup and replacement.
+- Revision retirement, repeated note saves, failed receipts and restart cannot expose stale work or starve later work.
+
+## Tasks
+
+1. **Pin the boundary and authority.** In `internal/storage/durable/today_test.go` and `chronicle_followup_cleanup_test.go`, add real encrypted 130-date regressions for storage, reopen, source erasure, recap replacement/deletion and preserved answers. Include a replacement that keeps its question ID but changes its dependencies. First reproduce the current 65th-date rejection. Add interruption, concurrent reads/writes and stale prepared-snapshot cases using the existing erasure fixtures; do not ship a new link format until recap operations are safe.
+2. **Make recap cleanup resumable.** Trace `chronicle.go`, `chronicle_erasure.go`, `chronicle_source_links.go`, `chronicle_dependency_migration.go` and `source_erasure.go`. Specify journal ownership, lock-safe internal recovery, startup precedence, affected reads and publication fence before implementation. Test multiple cleanup quanta using at most 64 legacy links; verify rollback, cancellation, restart, both pending-journal orderings, stale prepared snapshots, concurrent reads/writes, dependency-only replacement and unrelated answer preservation. The public 130-date tests remain red until Task 3.
+3. **Add reverse-date continuation.** First design and prove a dense 512-source atomic write protocol within Bolt's operation limit. Introduce a versioned source/date root and links in a focused durable file, and adapt `today.go` plus `note_source_day.go`. Preserve old arrays, union and deduplicate mixed-format membership, direct lookup and bounded source erasure; explicitly reject incomplete atomic removal. Upgrade `OpenSchemaVersion` and its migration path, then prove old-reader rejection and old ciphertext preservation. Run all Task 1 tests, including dense first insert, broad replacement/removal and interruption.
+4. **Page pending note receipts.** Design an atomic revision-retirement fence and restartable physical cleanup before replacing the per-source total bound in `note_work.go`. Adapt queue, acknowledgement, failure, retry, `PendingNoteWorkEligible`, the first-page presence probe, note retirement and source erasure, including atomic multi-source deletion. Add 130-day real-store, interleaved source, empty/failed page, deleted cursor, concurrent insertion/completion, same-day generation, failure fairness, revision, reopen and interrupted cleanup regressions. Test old-format conversion and mixed-format recovery.
+5. **Integrate and verify.** Run focused storage/client race tests, relevant full package tests, and a fresh whole-repository suite; independently review the storage migration and erasure paths. Record exact results and remaining limits in `docs/blur-functional-gap-review.md`. Build using `make macos-app-stable`, verify the exact identity and signed `~/Downloads/Blur.app`, then commit and push under the user's standing instruction. Do not launch or restart the app.
