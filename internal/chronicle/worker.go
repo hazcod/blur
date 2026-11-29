@@ -34,6 +34,7 @@ type SummaryRepository interface {
 type GenerationReceipt struct {
 	HourID       string
 	Global, Hour uint64
+	Store        [16]byte
 }
 
 type GenerationRepository interface {
@@ -113,7 +114,7 @@ func (w *Worker) Schedule(ctx context.Context, hour Hour) error {
 	if err != nil {
 		return err
 	}
-	receipt, err := w.generationReceipt(ctx, packed.HourID)
+	receipt, err := w.receiptForHour(ctx, packed.HourID, hour.Generation)
 	if err != nil {
 		return err
 	}
@@ -145,7 +146,7 @@ func (w *Worker) Process(ctx context.Context, hour Hour) error {
 	if err != nil {
 		return err
 	}
-	receipt, err := w.generationReceipt(ctx, packed.HourID)
+	receipt, err := w.receiptForHour(ctx, packed.HourID, hour.Generation)
 	if err != nil {
 		return err
 	}
@@ -269,6 +270,20 @@ func (w *Worker) generationReceipt(ctx context.Context, hour string) (*Generatio
 	if err != nil {
 		return nil, err
 	}
+	return &receipt, nil
+}
+
+func (w *Worker) receiptForHour(ctx context.Context, hour string, acquired *GenerationReceipt) (*GenerationReceipt, error) {
+	if acquired == nil {
+		return w.generationReceipt(ctx, hour)
+	}
+	if _, ok := w.repository.(GenerationRepository); !ok {
+		return nil, ErrWorkerUnavailable
+	}
+	if acquired.HourID != hour {
+		return nil, ErrGenerationSuperseded
+	}
+	receipt := *acquired
 	return &receipt, nil
 }
 

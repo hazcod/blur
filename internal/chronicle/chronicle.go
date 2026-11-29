@@ -30,6 +30,10 @@ type Hour struct {
 	Start    time.Time
 	End      time.Time
 	Evidence []Evidence
+	// Generation, when present, binds recovered evidence to the erasure
+	// epochs observed before its source window was read. It is transient and
+	// never part of a model request or persisted recap.
+	Generation *GenerationReceipt `json:"-"`
 	// SourceLimitReached records that the bounded source index/feed may have
 	// excluded additional captures. It makes no claim about unobserved activity.
 	SourceLimitReached bool

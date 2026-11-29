@@ -280,3 +280,247 @@ func TestPreemptedHourlyGenerationDoesNotAdoptNewErasureEpoch(t *testing.T) {
 		t.Fatal("preempted recap resurrected", found, err)
 	}
 }
+
+// Recovery reads the retained source before a user erases its recap. Its
+// eventual submission must not adopt the newer deletion epoch.
+func TestRecoveredHourCannotAdoptDeletionAfterEvidenceRead(t *testing.T) {
+	for _, mode := range []string{"single", "all", "unrelated"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
+			source, err := capture.SanitizeObservation("editor.app", "", "Synthetic recovered evidence.", 1024)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutObservationAt(ctx, source, start.Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			hour, err := s.CaptureHourEvidence(ctx, start)
+			if err != nil || len(hour.Evidence) != 1 {
+				t.Fatal("recovered evidence", len(hour.Evidence), err)
+			}
+			id := "hour:" + start.Format("20060102T15Z")
+			switch mode {
+			case "single":
+				err = s.DeleteChronicle(ctx, id)
+			case "all":
+				err = s.DeleteAllChronicles(ctx)
+			case "unrelated":
+				err = s.DeleteChronicle(ctx, "hour:"+start.Add(time.Hour).Format("20060102T15Z"))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := &deletingHourGenerator{erase: func() error { return nil }}
+			w := chronicle.NewWorker(s, durablePolicy{}, g, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+			defer w.Close()
+			err = w.Process(ctx, hour)
+			if mode == "unrelated" {
+				if err != nil {
+					t.Fatal("unrelated deletion rejected recovered work", err)
+				}
+				if _, found, err := s.GetChronicle(ctx, id); err != nil || !found {
+					t.Fatal("valid recap missing", found, err)
+				}
+			} else {
+				if !errors.Is(err, chronicle.ErrGenerationSuperseded) {
+					t.Fatalf("pre-erasure evidence was accepted: %v", err)
+				}
+				if _, found, err := s.GetChronicle(ctx, id); err != nil || found {
+					t.Fatal("deleted recap was recreated", found, err)
+				}
+			}
+		})
+	}
+}
+
+type acquiredEvidenceGenerator struct{ calls atomic.Int32 }
+
+func (*acquiredEvidenceGenerator) CountInputTokens(context.Context, chronicle.Packed) (int, error) {
+	return 10, nil
+}
+func (g *acquiredEvidenceGenerator) Generate(_ context.Context, p chronicle.Packed, _ int) (chronicle.Summary, error) {
+	g.calls.Add(1)
+	return chronicle.Summary{HourID: p.HourID, Start: p.Start, End: p.End, Text: "A recovered hour.", SourceIDs: p.SourceIDs}, nil
+}
+
+type nonFencingSummaryRepository struct{ store *durable.Store }
+
+func (r nonFencingSummaryRepository) PutChronicle(ctx context.Context, summary chronicle.Summary) error {
+	return r.store.PutChronicle(ctx, summary)
+}
+func (r nonFencingSummaryRepository) GetChronicle(ctx context.Context, id string) (chronicle.Summary, bool, error) {
+	return r.store.GetChronicle(ctx, id)
+}
+
+func TestQueuedRecoveredHourIsRejectedBeforeInference(t *testing.T) {
+	ctx := context.Background()
+	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
+	source, err := capture.SanitizeObservation("editor.app", "", "Synthetic queued recovery.", 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.PutObservationAt(ctx, source, start.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	hour, err := s.CaptureHourEvidence(ctx, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "hour:" + start.Format("20060102T15Z")
+	if err = s.DeleteChronicle(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	g := &acquiredEvidenceGenerator{}
+	w := chronicle.NewWorker(s, durablePolicy{}, g, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+	defer w.Close()
+	if err = w.Schedule(ctx, hour); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		status := w.Status()
+		if status.Queued == 0 && status.Running == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("queue did not drain")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if calls := g.calls.Load(); calls != 0 {
+		t.Fatalf("superseded evidence reached inference %d times", calls)
+	}
+	if _, found, err := s.GetChronicle(ctx, id); err != nil || found {
+		t.Fatal("stale recap published", found, err)
+	}
+}
+
+func TestRecoveredHourRequiresItsOwnFenceAndCompatibleRepository(t *testing.T) {
+	ctx := context.Background()
+	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
+	source, _ := capture.SanitizeObservation("editor.app", "", "Synthetic bound evidence.", 1024)
+	if err = s.PutObservationAt(ctx, source, start.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	hour, err := s.CaptureHourEvidence(ctx, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hour.Generation == nil {
+		t.Fatal("recovery did not bind erasure state")
+	}
+	wrong := *hour.Generation
+	wrong.HourID = "hour:20261106T11Z"
+	hour.Generation = &wrong
+	g := &acquiredEvidenceGenerator{}
+	w := chronicle.NewWorker(s, durablePolicy{}, g, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+	if err = w.Process(ctx, hour); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
+		t.Fatal("wrong-hour receipt was admitted", err)
+	}
+	w.Close()
+	hour.Generation.HourID = "hour:20261106T10Z"
+	w = chronicle.NewWorker(nonFencingSummaryRepository{s}, durablePolicy{}, g, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+	defer w.Close()
+	if err = w.Process(ctx, hour); !errors.Is(err, chronicle.ErrWorkerUnavailable) {
+		t.Fatal("unfenced repository admitted bound evidence", err)
+	}
+	if g.calls.Load() != 0 {
+		t.Fatal("invalid receipt reached inference")
+	}
+}
+
+func TestRecoveredHourCannotUseAnotherEncryptedStoreFence(t *testing.T) {
+	ctx := context.Background()
+	key := securestore.OfflineFixtureKey()
+	a, err := durable.OpenDurable(filepath.Join(t.TempDir(), "a.db"), key, durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := durable.OpenDurable(filepath.Join(t.TempDir(), "b.db"), key, durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
+	source, err := capture.SanitizeObservation("editor.app", "", "Synthetic shared evidence.", 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []*durable.Store{a, b} {
+		if err = s.PutObservationAt(ctx, source, start.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hour, err := a.CaptureHourEvidence(ctx, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &acquiredEvidenceGenerator{}
+	w := chronicle.NewWorker(b, durablePolicy{}, g, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+	defer w.Close()
+	if err = w.Process(ctx, hour); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
+		t.Fatal("another store accepted the evidence fence", err)
+	}
+	if g.calls.Load() != 0 {
+		t.Fatal("foreign evidence reached inference")
+	}
+	if _, found, err := b.GetChronicle(ctx, "hour:20261106T10Z"); err != nil || found {
+		t.Fatal("foreign recap published", found, err)
+	}
+}
+
+func TestRecoveredHourFenceSurvivesReopeningSameStore(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "memory.db")
+	key := securestore.OfflineFixtureKey()
+	s, err := durable.OpenDurable(path, key, durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
+	source, _ := capture.SanitizeObservation("editor.app", "", "Synthetic reopened recovery.", 1024)
+	if err = s.PutObservationAt(ctx, source, start.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	hour, err := s.CaptureHourEvidence(ctx, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = durable.OpenDurable(path, key, durable.OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	g := &acquiredEvidenceGenerator{}
+	w := chronicle.NewWorker(s, durablePolicy{}, g, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+	defer w.Close()
+	if err = w.Process(ctx, hour); err != nil {
+		t.Fatal("same-store receipt rejected after reopen", err)
+	}
+	if g.calls.Load() != 1 {
+		t.Fatal("same-store recovery did not reach inference")
+	}
+	if _, found, err := s.GetChronicle(ctx, "hour:20261106T10Z"); err != nil || !found {
+		t.Fatal("recap not stored", found, err)
+	}
+}

@@ -26,7 +26,7 @@ func (s *Store) chronicleGenerationEpochReader(r bolt.Reader, id string) (uint64
 }
 
 func (s *Store) chronicleGenerationReceiptReader(r bolt.Reader, hour string) (chronicle.GenerationReceipt, error) {
-	receipt := chronicle.GenerationReceipt{HourID: hour}
+	receipt := chronicle.GenerationReceipt{HourID: hour, Store: s.state.storeID}
 	var err error
 	receipt.Global, err = s.chronicleGenerationEpochReader(r, "all")
 	if err != nil {

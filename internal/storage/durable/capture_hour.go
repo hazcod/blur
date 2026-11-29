@@ -25,11 +25,17 @@ func (s *Store) CaptureHourEvidence(ctx context.Context, start time.Time) (chron
 	if ctx == nil || start.IsZero() || start.Location() != time.UTC || !start.Equal(start.Truncate(time.Hour)) {
 		return chronicle.Hour{}, &storage.StoreError{Code: storage.Invalid}
 	}
+	// Claim the erasure fence before reading evidence. A deletion between the
+	// two reads (or before scheduling) then supersedes this entire hour.
+	receipt, err := s.BeginChronicleGeneration(ctx, observationTimelineHourID(start))
+	if err != nil {
+		return chronicle.Hour{}, err
+	}
 	page, err := s.ListSourceEvidenceWindow(ctx, storage.ObservationWindowRequest{Start: start, End: start.Add(time.Hour), Limit: chronicle.MaxEvidence, MaxBytes: storage.MaxObservationPageBytes})
 	if err != nil {
 		return chronicle.Hour{}, err
 	}
-	hour := chronicle.Hour{Start: start, End: start.Add(time.Hour), SourceLimitReached: page.HasMore || page.Pending}
+	hour := chronicle.Hour{Start: start, End: start.Add(time.Hour), SourceLimitReached: page.HasMore || page.Pending, Generation: &receipt}
 	for i, source := range page.Sources {
 		score := min(9, 1+len(source.Text())/128)
 		evidence, err := chronicle.NewSourceEvidence(source, page.CapturedAt[i], uint8(score))
