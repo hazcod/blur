@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -458,5 +459,86 @@ func TestChronicleCaptureMetadataOverflowMarksCoverageWithoutPayloadQueue(t *tes
 	f.AddCapture(summary, true, &captureFeedFixture{sources: sources})
 	if len(f.captures) != maxChronicleFeedQueue || f.limitedStart.IsZero() {
 		t.Fatal("capture metadata overflow unbounded or coverage not marked")
+	}
+}
+
+type changingHourFeedReader struct {
+	*captureFeedFixture
+	hours  []chronicle.Hour
+	errors []error
+}
+
+func (r *changingHourFeedReader) CaptureHourEvidence(context.Context, time.Time) (chronicle.Hour, error) {
+	h, err := r.hours[0], r.errors[0]
+	r.hours, r.errors = r.hours[1:], r.errors[1:]
+	return h, err
+}
+
+func TestChronicleCaptureRecoveryRetriesChangedEvidenceWithOriginalFence(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		t.Run(fmt.Sprint(deleted), func(t *testing.T) {
+			start := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
+			original := chronicle.GenerationReceipt{HourID: "hour:" + start.Format("20060102T15Z"), Global: 1}
+			later := original
+			if deleted {
+				later.Global++
+			}
+			partial := chronicle.Hour{Start: start, End: start.Add(time.Hour), Generation: &original}
+			complete := chronicle.Hour{Start: start, End: start.Add(time.Hour), Generation: &later}
+			r := &changingHourFeedReader{captureFeedFixture: &captureFeedFixture{}, hours: []chronicle.Hour{partial, complete}, errors: []error{chronicle.ErrEvidenceChanged, nil}}
+			f := &chronicleFeed{ctx: context.Background(), generation: 1, captureWake: make(chan struct{}, 1)}
+			job := chronicleCaptureJob{edition: "head", at: start.Add(time.Minute), reader: r}
+			f.captures = []chronicleCaptureJob{job, {edition: "sibling", at: start.Add(2 * time.Minute)}}
+			f.recoverCaptureHour(context.Background(), job, 1)
+			if len(f.captures) != 2 || !f.captures[1].retrying || !sameChronicleGeneration(f.captures[1].retryGeneration, &original) || !sameChronicleGeneration(f.captures[0].retryGeneration, &original) {
+				t.Fatalf("retry lost initial fence: %+v", f.captures)
+			}
+			f.captures[0], f.captures[1] = f.captures[1], f.captures[0]
+			f.recoverCaptureHour(context.Background(), f.captures[0], 1)
+			if len(f.captures) != 1 {
+				t.Fatalf("head not finished: %+v", f.captures)
+			}
+			if deleted && f.limitedStart.IsZero() {
+				t.Fatal("superseded recovery not marked limited")
+			}
+		})
+	}
+}
+
+func TestChronicleCaptureRecoveryRotatesAndRejectsDeletedQueuedJobs(t *testing.T) {
+	start := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Hour)
+	original := chronicle.GenerationReceipt{HourID: "hour:" + start.Format("20060102T15Z"), Global: 1}
+	later := original
+	later.Global++
+	partial := chronicle.Hour{Start: start, End: start.Add(time.Hour), Generation: &original}
+	deletedHour := chronicle.Hour{Start: start, End: start.Add(time.Hour), Generation: &later, Evidence: []chronicle.Evidence{workerEvidence(start)}}
+	r := &changingHourFeedReader{captureFeedFixture: &captureFeedFixture{}, hours: []chronicle.Hour{partial, deletedHour, deletedHour}, errors: []error{chronicle.ErrEvidenceChanged, nil, nil}}
+	otherStart := start.Add(time.Hour)
+	otherReceipt := chronicle.GenerationReceipt{HourID: "hour:" + otherStart.Format("20060102T15Z")}
+	other := &captureFeedFixture{hour: chronicle.Hour{Start: otherStart, End: otherStart.Add(time.Hour), Generation: &otherReceipt, Evidence: []chronicle.Evidence{workerEvidence(otherStart)}}}
+	repo := &feedRepo{rows: map[string]chronicle.Summary{}, notify: make(chan struct{}, 1)}
+	worker := chronicle.NewWorker(repo, feedPolicy{}, feedModel{}, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+	defer worker.Close()
+	f := &chronicleFeed{ctx: context.Background(), worker: worker, generation: 1, captureWake: make(chan struct{}, 1)}
+	f.captures = []chronicleCaptureJob{{edition: "head", at: start.Add(time.Minute), reader: r}, {edition: "sibling", at: start.Add(2 * time.Minute), reader: r}, {edition: "other", at: otherStart.Add(time.Minute), reader: other}}
+	for i, want := range []string{"head", "sibling", "other", "head"} {
+		if len(f.captures) == 0 || f.captures[0].edition != want {
+			t.Fatalf("step %d queue = %+v", i, f.captures)
+		}
+		f.recoverCaptureHour(context.Background(), f.captures[0], 1)
+	}
+	select {
+	case <-repo.notify:
+	case <-time.After(3 * time.Second):
+		t.Fatal("unrelated hour did not progress")
+	}
+	if _, found, _ := repo.GetChronicle(context.Background(), original.HourID); found {
+		t.Fatal("deleted hour was scheduled")
+	}
+	if _, found, _ := repo.GetChronicle(context.Background(), otherReceipt.HourID); !found {
+		t.Fatal("unrelated hour missing")
+	}
+	if len(f.captures) != 0 {
+		t.Fatalf("jobs left queued: %+v", f.captures)
 	}
 }

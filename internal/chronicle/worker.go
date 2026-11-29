@@ -21,6 +21,7 @@ var (
 	ErrWorkerBusy           = errors.New("chronicle: bounded worker queue is full")
 	ErrWorkerPolicy         = errors.New("chronicle: background policy denied the job")
 	ErrWorkerUnavailable    = errors.New("chronicle: worker unavailable")
+	ErrEvidenceChanged      = errors.New("chronicle: evidence changed during recovery")
 	ErrGenerationSuperseded = errors.New("chronicle: generation superseded by erasure")
 )
 

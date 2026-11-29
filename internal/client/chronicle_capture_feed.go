@@ -209,7 +209,7 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 	if ok {
 		hour, err = reader.CaptureHourEvidence(ctx, job.at.Truncate(time.Hour))
 	}
-	if err == nil && job.retrying && !sameChronicleGeneration(job.retryGeneration, hour.Generation) {
+	if (err == nil || errors.Is(err, chronicle.ErrEvidenceChanged)) && job.retrying && !sameChronicleGeneration(job.retryGeneration, hour.Generation) {
 		err = chronicle.ErrGenerationSuperseded
 	}
 	f.mu.Lock()
@@ -218,7 +218,7 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 		return
 	}
 	start := job.at.UTC().Truncate(time.Hour)
-	if err == nil && ok && !job.retrying && hour.Generation != nil &&
+	if (err == nil || errors.Is(err, chronicle.ErrEvidenceChanged)) && ok && !job.retrying && hour.Generation != nil &&
 		hour.Start.Equal(start) && hour.End.Equal(start.Add(time.Hour)) && hour.Generation.HourID == "hour:"+start.Format("20060102T15Z") {
 		for i := 1; i < min(queuedBeforeRead, len(f.captures)); i++ {
 			sibling := &f.captures[i]
@@ -234,7 +234,7 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 	if err == nil && ok && worker != nil && len(hour.Evidence) > 0 {
 		err = worker.Schedule(ctx, hour)
 	}
-	if (errors.Is(err, chronicle.ErrWorkerDuplicate) || errors.Is(err, chronicle.ErrWorkerBusy)) && hour.Generation == nil {
+	if (errors.Is(err, chronicle.ErrWorkerDuplicate) || errors.Is(err, chronicle.ErrWorkerBusy) || errors.Is(err, chronicle.ErrEvidenceChanged)) && hour.Generation == nil {
 		// Schedule can obtain a receipt itself, but that receipt is not
 		// available to bind a later retry to the evidence acquisition.
 		err = chronicle.ErrGenerationSuperseded
@@ -244,7 +244,7 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 		f.mu.Unlock()
 		return
 	}
-	if errors.Is(err, chronicle.ErrWorkerDuplicate) || errors.Is(err, chronicle.ErrWorkerBusy) {
+	if errors.Is(err, chronicle.ErrWorkerDuplicate) || errors.Is(err, chronicle.ErrWorkerBusy) || errors.Is(err, chronicle.ErrEvidenceChanged) {
 		// Keep the original fence even if a later retry sees more indexed
 		// sources. A changed fence cannot authorize this old capture job.
 		if !job.retrying {
@@ -253,6 +253,12 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 				receipt := *hour.Generation
 				f.captures[0].retryGeneration = &receipt
 			}
+		}
+		// Let other queued captures make progress under sustained scan churn.
+		if errors.Is(err, chronicle.ErrEvidenceChanged) && len(f.captures) > 1 {
+			retrying := f.captures[0]
+			copy(f.captures, f.captures[1:])
+			f.captures[len(f.captures)-1] = retrying
 		}
 		f.mu.Unlock()
 		timer := time.NewTimer(250 * time.Millisecond)

@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -378,6 +379,45 @@ func TestLateCaptureRecoveryCannotRepublishEvidenceReadBeforeDeletion(t *testing
 				}
 			} else if found || g.calls.Load() != 0 {
 				t.Fatal("late capture revived erased recap", found, g.calls.Load())
+			}
+		})
+	}
+}
+
+type changingStartupReader struct {
+	calls   int
+	deleted bool
+}
+
+func (r *changingStartupReader) CaptureHourEvidence(_ context.Context, start time.Time) (chronicle.Hour, error) {
+	r.calls++
+	if r.calls > 2 {
+		return chronicle.Hour{}, nil
+	}
+	receipt := chronicle.GenerationReceipt{HourID: "hour:" + start.Format("20060102T15Z"), Global: 1}
+	if r.calls == 2 && r.deleted {
+		receipt.Global++
+	}
+	hour := chronicle.Hour{Start: start, End: start.Add(time.Hour), Generation: &receipt, Evidence: []chronicle.Evidence{workerEvidence(start)}}
+	if r.calls == 1 {
+		return hour, chronicle.ErrEvidenceChanged
+	}
+	return hour, nil
+}
+func TestChronicleStartupRecoveryRetriesChangedEvidenceWithOriginalFence(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		t.Run(fmt.Sprint(deleted), func(t *testing.T) {
+			r := &changingStartupReader{deleted: deleted}
+			scheduler := &recoveryScheduler{enabled: true}
+			if err := recoverClosedChronicles(context.Background(), time.Now(), r, scheduler); err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if deleted {
+				want = 0
+			}
+			if len(scheduler.hours) != want {
+				t.Fatalf("scheduled %d hours, want %d", len(scheduler.hours), want)
 			}
 		})
 	}

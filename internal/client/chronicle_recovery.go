@@ -35,7 +35,7 @@ func recoverClosedChronicles(ctx context.Context, now time.Time, reader closedHo
 			return err
 		}
 		start := current.Add(-time.Duration(i) * time.Hour)
-		hour, err := reader.CaptureHourEvidence(ctx, start)
+		hour, err := readClosedChronicleHour(ctx, reader, start)
 		if err != nil {
 			slog.Warn("chronicle recovery skipped", "result", "evidence_unavailable")
 			continue
@@ -50,4 +50,29 @@ func recoverClosedChronicles(ctx context.Context, now time.Time, reader closedHo
 		}
 	}
 	return nil
+}
+
+// Retry bounded snapshot churn without adopting a newer erasure fence.
+func readClosedChronicleHour(ctx context.Context, reader closedHourReader, start time.Time) (chronicle.Hour, error) {
+	var first *chronicle.GenerationReceipt
+	for attempt := 0; attempt < 3; attempt++ {
+		hour, err := reader.CaptureHourEvidence(ctx, start)
+		if first != nil && (err == nil || errors.Is(err, chronicle.ErrEvidenceChanged)) && !sameChronicleGeneration(first, hour.Generation) {
+			return chronicle.Hour{}, chronicle.ErrGenerationSuperseded
+		}
+		if !errors.Is(err, chronicle.ErrEvidenceChanged) {
+			return hour, err
+		}
+		if hour.Generation == nil {
+			return chronicle.Hour{}, chronicle.ErrGenerationSuperseded
+		}
+		if first == nil {
+			receipt := *hour.Generation
+			first = &receipt
+		}
+		if ctx.Err() != nil {
+			return chronicle.Hour{}, ctx.Err()
+		}
+	}
+	return chronicle.Hour{}, chronicle.ErrEvidenceChanged
 }

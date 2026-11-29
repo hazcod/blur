@@ -68,8 +68,15 @@ The trusted observation APIs now persist and revalidate visit-level origin in
 schema 19, including first sightings and source-owned erasure. Bounded native
 observation capture uses a nonblocking cached receipt taken before the read;
 a cold, stale or wrong-hour cache saves the source without claiming origin.
-The cache is warmed at store open and by later observation writes. Multipart and
-Safari capture do not yet attach origin, and the live feed and recovery do not
-yet filter or enforce these records. Eligibility filtering, multipart and
-Safari authority, source-deletion ordering and recovery integration remain to be
-implemented and tested before this behavior is complete.
+The cache is warmed at store open and by later observation writes. For known
+explicit deletions, closed-hour recovery selects matching observation origins
+before ranking, preserves the original generation fence across bounded scan
+retries, and conservatively reports limited coverage. Unrelated writes can
+force a retry; under sustained churn delayed capture rotates behind other queued jobs and startup
+recovery retries a bounded number of times before skipping that hour. Multipart and Safari capture do not yet
+attach origin, so filtered recovery withholds them. The live feed still needs
+exact acquisition identities carried through all model inputs and atomically
+validated on publication; a source ID or timestamp alone is insufficient.
+Already-recreated recaps and derived rollups need cleanup, older schema-19
+readers can bypass the new selection behavior, and pre-schema-18 deletion
+intent is unknown. Source-deletion ordering during acquisition is also open.

@@ -7,8 +7,10 @@ import (
 	"sort"
 	"time"
 
+	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/storage"
+	"github.com/hazcod/blur/internal/storage/physical/bolt"
 	"github.com/hazcod/blur/internal/storage/recordcodec"
 )
 
@@ -22,6 +24,10 @@ const (
 // encrypted time directories for exactly one UTC hour. Revisit evidence uses
 // actual authenticated visit times, independently of saved-first provenance.
 func (s *Store) CaptureHourEvidence(ctx context.Context, start time.Time) (chronicle.Hour, error) {
+	return s.captureHourEvidence(ctx, start, nil, nil)
+}
+
+func (s *Store) captureHourEvidence(ctx context.Context, start time.Time, afterSnapshot, afterScan func()) (chronicle.Hour, error) {
 	if ctx == nil || start.IsZero() || start.Location() != time.UTC || !start.Equal(start.Truncate(time.Hour)) {
 		return chronicle.Hour{}, &storage.StoreError{Code: storage.Invalid}
 	}
@@ -31,9 +37,80 @@ func (s *Store) CaptureHourEvidence(ctx context.Context, start time.Time) (chron
 	if err != nil {
 		return chronicle.Hour{}, err
 	}
-	page, err := s.ListSourceEvidenceWindow(ctx, storage.ObservationWindowRequest{Start: start, End: start.Add(time.Hour), Limit: chronicle.MaxEvidence, MaxBytes: storage.MaxObservationPageBytes})
+	request := storage.ObservationWindowRequest{Start: start, End: start.Add(time.Hour), Limit: chronicle.MaxEvidence, MaxBytes: storage.MaxObservationPageBytes}
+	var origin chronicleRecoveryEpochs
+	err = s.view(ctx, func(r bolt.Reader) error {
+		var err error
+		origin, err = s.chronicleRecoveryEpochsReader(r, observationTimelineHourID(start))
+		return err
+	})
 	if err != nil {
 		return chronicle.Hour{}, err
+	}
+	if afterSnapshot != nil {
+		afterSnapshot()
+	}
+	var page storage.SourceEvidenceWindow
+	if origin.required() {
+		// Multipart visits do not yet have origin authority. Keep their source
+		// data available to ordinary recall, but do not guess its eligibility.
+		var legacy storage.ObservationWindow
+		for attempt := 0; ; attempt++ {
+			s.state.publicationMu.RLock()
+			version := s.state.publicationEpoch
+			s.state.publicationMu.RUnlock()
+			var readErr error
+			legacy, readErr = s.listObservationWindowForChronicle(ctx, request, &origin)
+			if afterScan != nil {
+				afterScan()
+			}
+			s.state.publicationMu.RLock()
+			unchanged := version == s.state.publicationEpoch
+			s.state.publicationMu.RUnlock()
+			if err := ctx.Err(); err != nil {
+				return chronicle.Hour{}, err
+			}
+			if unchanged {
+				if readErr != nil {
+					return chronicle.Hour{}, readErr
+				}
+				break
+			}
+			current, err := s.BeginChronicleGeneration(ctx, observationTimelineHourID(start))
+			if err != nil {
+				return chronicle.Hour{}, err
+			}
+			if current != receipt {
+				return chronicle.Hour{}, chronicle.ErrGenerationSuperseded
+			}
+			if attempt >= 2 {
+				return chronicle.Hour{Start: start, End: start.Add(time.Hour), Generation: &receipt}, chronicle.ErrEvidenceChanged
+			}
+		}
+		for i, observation := range legacy.Observations {
+			evidence, err := capture.ObservationEvidence(observation)
+			if err != nil {
+				return chronicle.Hour{}, ErrCorrupt
+			}
+			page.Sources = append(page.Sources, evidence)
+			page.CapturedAt = append(page.CapturedAt, legacy.CapturedAt[i])
+		}
+		// Untagged and multipart inputs may exist even if none were selected.
+		page.HasMore = true
+	} else {
+		page, err = s.ListSourceEvidenceWindow(ctx, request)
+		if err != nil {
+			return chronicle.Hour{}, err
+		}
+	}
+	// The scan spans bounded transactions. Reject a deletion committed after
+	// the initial snapshot, including one that changed which policy applies.
+	current, err := s.BeginChronicleGeneration(ctx, observationTimelineHourID(start))
+	if err != nil {
+		return chronicle.Hour{}, err
+	}
+	if current != receipt {
+		return chronicle.Hour{}, chronicle.ErrGenerationSuperseded
 	}
 	hour := chronicle.Hour{Start: start, End: start.Add(time.Hour), SourceLimitReached: page.HasMore || page.Pending, Generation: &receipt}
 	for i, source := range page.Sources {

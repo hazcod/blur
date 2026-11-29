@@ -148,19 +148,36 @@ func (s *Store) ListObservationWindow(ctx context.Context, request storage.Obser
 	return s.listObservationWindow(ctx, request)
 }
 
-// listObservationWindow requires publicationMu.RLock for the full multi-
-// transaction scan so no writer can change editions between scan quanta.
+// Ordinary callers hold publicationMu.RLock across this multi-transaction scan.
+// Chronicle recovery uses its own optimistic publication fence.
 func (s *Store) listObservationWindow(ctx context.Context, request storage.ObservationWindowRequest) (storage.ObservationWindow, error) {
+	return s.listObservationWindowForChronicle(ctx, request, nil)
+}
+
+// An origin constraint is used only by recap recovery, never ordinary recall.
+// Apply it while scanning, before candidates compete for the bounded page.
+func (s *Store) listObservationWindowForChronicle(ctx context.Context, request storage.ObservationWindowRequest, origin *chronicleRecoveryEpochs) (storage.ObservationWindow, error) {
 	if ctx == nil || !storage.ValidObservationWindow(request) {
 		return storage.ObservationWindow{}, &storage.StoreError{Code: storage.Invalid}
 	}
 	page := storage.ObservationWindow{Observations: make([]capture.SanitizedObservation, 0, request.Limit), CapturedAt: make([]time.Time, 0, request.Limit)}
+	// Close clears the key, so compute digests under the store lifetime lock.
+	// Do not hold it across view transactions or the publication fence.
+	if s == nil || s.state == nil {
+		return storage.ObservationWindow{}, &storage.StoreError{Code: storage.Closed}
+	}
+	s.state.mu.RLock()
+	if s.state.closed || s.state.db == nil {
+		s.state.mu.RUnlock()
+		return storage.ObservationWindow{}, &storage.StoreError{Code: storage.Closed}
+	}
 	appDigest := s.searchLookupDigest(searchIndexApp, request.AppID)
 	hostDigest := s.searchLookupDigest(searchIndexDomain, request.Domain)
 	excluded := make(map[[32]byte]struct{}, len(request.ExcludeAppIDs))
 	for _, app := range request.ExcludeAppIDs {
 		excluded[s.searchLookupDigest(searchIndexApp, app)] = struct{}{}
 	}
+	s.state.mu.RUnlock()
 	start, end := request.Start.UTC(), request.End.UTC()
 	cursor := newObservationTimelineScanCursor(start, end)
 	candidates := make([]captureWindowCandidate, 0, request.Limit+1)
@@ -178,55 +195,74 @@ func (s *Store) listObservationWindow(ctx context.Context, request storage.Obser
 		if len(entries) == 0 {
 			continue
 		}
-		err = s.viewWithReadLimit(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
-			for _, entry := range entries {
-				if _, duplicate := seen[entry.id]; duplicate {
-					continue
-				}
-				if !entry.at.Before(end) || !s.IsObservationTimeKnown(entry.at) {
-					at, found, err := s.sightingAtBeforeReader(reader, entry.id, entry.at, end)
-					if err != nil {
-						return err
-					}
-					if !found {
+		batchSize := len(entries)
+		if origin != nil {
+			batchSize = 1
+		} // each valid sighting node can be 2 MiB
+		for offset := 0; offset < len(entries); offset += batchSize {
+			batch := entries[offset:min(offset+batchSize, len(entries))]
+			err = s.viewWithReadLimit(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
+				for _, entry := range batch {
+					if _, duplicate := seen[entry.id]; duplicate {
 						continue
 					}
-					entry.at = at
-				}
-				if entry.at.Before(start) || !entry.at.Before(end) || request.AppID != "" && entry.appDigest != appDigest || request.Domain != "" && entry.hostDigest != hostDigest {
-					continue
-				}
-				if _, skip := excluded[entry.appDigest]; skip {
-					continue
-				}
-				if entry.appDigest == s.searchLookupDigest(searchIndexApp, "sh.blur.notes") {
-					current, err := s.isCurrentNoteSourceReader(reader, entry.id)
-					if err != nil {
-						return err
-					}
-					if !current {
-						continue
-					}
-				}
-				seen[entry.id] = struct{}{}
-				if !request.BeforeCapturedAt.IsZero() && (!entry.at.Before(request.BeforeCapturedAt) && (!entry.at.Equal(request.BeforeCapturedAt) || entry.id >= request.BeforeSourceID)) {
-					continue
-				}
-				candidates = append(candidates, entry)
-				if len(candidates) > keep {
-					sort.Slice(candidates, func(i, j int) bool {
-						if !candidates[i].at.Equal(candidates[j].at) {
-							return candidates[i].at.After(candidates[j].at)
+					if origin != nil {
+						at, found, err := s.chronicleRecoveryOriginReader(reader, entry.id, *origin)
+						if err != nil {
+							return err
 						}
-						return candidates[i].id > candidates[j].id
-					})
-					candidates = candidates[:keep]
+						if !found {
+							continue
+						}
+						if at.After(entry.at) {
+							return ErrCorrupt
+						}
+						entry.at = at
+					} else if !entry.at.Before(end) || !s.IsObservationTimeKnown(entry.at) {
+						at, found, err := s.sightingAtBeforeReader(reader, entry.id, entry.at, end)
+						if err != nil {
+							return err
+						}
+						if !found {
+							continue
+						}
+						entry.at = at
+					}
+					if entry.at.Before(start) || !entry.at.Before(end) || request.AppID != "" && entry.appDigest != appDigest || request.Domain != "" && entry.hostDigest != hostDigest {
+						continue
+					}
+					if _, skip := excluded[entry.appDigest]; skip {
+						continue
+					}
+					if entry.appDigest == s.searchLookupDigest(searchIndexApp, "sh.blur.notes") {
+						current, err := s.isCurrentNoteSourceReader(reader, entry.id)
+						if err != nil {
+							return err
+						}
+						if !current {
+							continue
+						}
+					}
+					seen[entry.id] = struct{}{}
+					if !request.BeforeCapturedAt.IsZero() && (!entry.at.Before(request.BeforeCapturedAt) && (!entry.at.Equal(request.BeforeCapturedAt) || entry.id >= request.BeforeSourceID)) {
+						continue
+					}
+					candidates = append(candidates, entry)
+					if len(candidates) > keep {
+						sort.Slice(candidates, func(i, j int) bool {
+							if !candidates[i].at.Equal(candidates[j].at) {
+								return candidates[i].at.After(candidates[j].at)
+							}
+							return candidates[i].id > candidates[j].id
+						})
+						candidates = candidates[:keep]
+					}
 				}
+				return nil
+			})
+			if err != nil {
+				return storage.ObservationWindow{}, err
 			}
-			return nil
-		})
-		if err != nil {
-			return storage.ObservationWindow{}, err
 		}
 	}
 	sort.Slice(candidates, func(i, j int) bool {
@@ -235,43 +271,56 @@ func (s *Store) listObservationWindow(ctx context.Context, request storage.Obser
 		}
 		return candidates[i].id > candidates[j].id
 	})
-	err := s.viewWithReadLimit(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
-		for _, candidate := range candidates {
-			if err := ctx.Err(); err != nil {
-				return err
+	batchSize := len(candidates)
+	if origin != nil {
+		batchSize = 1
+	}
+	if batchSize == 0 {
+		return page, nil
+	}
+	for offset := 0; offset < len(candidates); offset += batchSize {
+		batch := candidates[offset:min(offset+batchSize, len(candidates))]
+		err := s.viewWithReadLimit(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
+			for _, candidate := range batch {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if len(page.Observations) >= request.Limit {
+					page.HasMore = true
+					break
+				}
+				observation, found, err := s.getObservationReader(reader, candidate.id)
+				if err != nil {
+					return err
+				}
+				if !found || request.AppID != "" && observation.AppID() != request.AppID || request.Domain != "" && observation.Domain() != request.Domain {
+					return ErrCorrupt
+				}
+				at, err := s.observationCapturedAtReader(reader, candidate.id)
+				if err != nil {
+					return err
+				}
+				if err := s.verifySightingReader(reader, candidate.id, candidate.at, at); err != nil {
+					return err
+				}
+				bytes := observationSearchBytes(observation)
+				if bytes > request.MaxBytes-page.Bytes {
+					page.HasMore = true
+					break
+				}
+				page.Observations = append(page.Observations, observation)
+				page.CapturedAt = append(page.CapturedAt, candidate.at)
+				page.Bytes += bytes
+				page.NextCapturedAt, page.NextSourceID = candidate.at, candidate.id
 			}
-			if len(page.Observations) >= request.Limit {
-				page.HasMore = true
-				break
-			}
-			observation, found, err := s.getObservationReader(reader, candidate.id)
-			if err != nil {
-				return err
-			}
-			if !found || request.AppID != "" && observation.AppID() != request.AppID || request.Domain != "" && observation.Domain() != request.Domain {
-				return ErrCorrupt
-			}
-			at, err := s.observationCapturedAtReader(reader, candidate.id)
-			if err != nil {
-				return err
-			}
-			if err := s.verifySightingReader(reader, candidate.id, candidate.at, at); err != nil {
-				return err
-			}
-			bytes := observationSearchBytes(observation)
-			if bytes > request.MaxBytes-page.Bytes {
-				page.HasMore = true
-				break
-			}
-			page.Observations = append(page.Observations, observation)
-			page.CapturedAt = append(page.CapturedAt, candidate.at)
-			page.Bytes += bytes
-			page.NextCapturedAt, page.NextSourceID = candidate.at, candidate.id
+			return nil
+		})
+		if err != nil {
+			return storage.ObservationWindow{}, err
 		}
-		return nil
-	})
-	if err != nil {
-		return storage.ObservationWindow{}, err
+		if page.HasMore {
+			break
+		}
 	}
 	return page, nil
 }
