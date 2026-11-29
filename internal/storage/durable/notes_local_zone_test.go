@@ -337,3 +337,182 @@ func TestBackgroundNoteProcessingKeepsOriginalDayAfterTimeZoneChange(t *testing.
 		t.Fatalf("model result appeared on current-zone day: %+v %v", other.TodoCandidates, err)
 	}
 }
+
+func TestSynchronousNoteProcessingKeepsSaveDayAfterTimeZoneChange(t *testing.T) {
+	t.Setenv("TZ", "Europe/Brussels")
+	ctx, cancel := context.WithCancel(context.Background())
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x7b), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); _ = s.Close() }()
+	at := time.Date(2026, 11, 22, 0, 30, 0, 0, time.UTC)
+	text := "I should send the report."
+	source, err := capture.SanitizeObservation("sh.blur.notes", "local", text, notes.MaxNoteBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extractor := zoneChangeExtractor{started: make(chan struct{}), release: make(chan struct{})}
+	service := notes.NewService(s, extractor, func() time.Time { return at })
+	done := make(chan notes.Result, 1)
+	errors := make(chan error, 1)
+	go func() { result, err := service.Add(ctx, text); done <- result; errors <- err }()
+	select {
+	case <-extractor.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("model extraction did not start")
+	}
+	other, err := today.Build(today.Input{Date: "2026-11-21", Zone: "America/New_York", GeneratedAt: at, GenerationID: "other-day", Evidence: []today.Evidence{{SourceID: source.ContentID(), At: at, Change: "Referenced note"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutTodaySnapshot(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TZ", "America/New_York")
+	close(extractor.release)
+	result := <-done
+	if err := <-errors; err != nil || result.Processing != notes.ProcessingModel {
+		t.Fatalf("synchronous processing failed: %+v %v", result, err)
+	}
+	original, _, err := s.GetTodaySnapshot(ctx, "2026-11-22")
+	if err != nil || len(original.TodoCandidates) != 1 || original.TodoCandidates[0].Text != "Send the report" {
+		t.Fatalf("model result missing from saved day: %+v %v", original.TodoCandidates, err)
+	}
+	other, _, err = s.GetTodaySnapshot(ctx, "2026-11-21")
+	if err != nil || len(other.TodoCandidates) != 0 {
+		t.Fatalf("model result appeared on current-zone day: %+v %v", other.TodoCandidates, err)
+	}
+}
+
+func TestSynchronousNoteProcessingCannotRestoreDeletedSource(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	ctx, cancel := context.WithCancel(context.Background())
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x7e), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); _ = s.Close() }()
+	at := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	text := "I should send the report."
+	source, err := capture.SanitizeObservation("sh.blur.notes", "local", text, notes.MaxNoteBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extractor := zoneChangeExtractor{started: make(chan struct{}), release: make(chan struct{})}
+	service := notes.NewService(s, extractor, func() time.Time { return at })
+	done := make(chan notes.Result, 1)
+	errors := make(chan error, 1)
+	go func() { result, err := service.Add(ctx, text); done <- result; errors <- err }()
+	select {
+	case <-extractor.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("model extraction did not start")
+	}
+	if err := s.DeleteObservationRecord(ctx, source.ContentID()); err != nil {
+		t.Fatal(err)
+	}
+	close(extractor.release)
+	result := <-done
+	if err := <-errors; err != nil || result.Processing != notes.ProcessingSuggestionsUnavailable {
+		t.Fatalf("deletion did not invalidate the model result: %+v %v", result, err)
+	}
+	if _, found, err := s.GetObservation(ctx, source.ContentID()); err != nil || found {
+		t.Fatalf("deleted source was restored: found=%t err=%v", found, err)
+	}
+	snapshot, found, err := s.GetTodaySnapshot(ctx, "2026-11-22")
+	if err != nil || found && len(snapshot.TodoCandidates) != 0 {
+		t.Fatalf("deleted source produced suggestions: %+v %v", snapshot.TodoCandidates, err)
+	}
+}
+
+func TestRepeatedNoteSavesKeepSuggestionsOnEachSaveDay(t *testing.T) {
+	t.Setenv("TZ", "Europe/Brussels")
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x7c), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	firstAt := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	secondAt := firstAt.Add(24 * time.Hour)
+	first, err := notes.NewService(s, nil, func() time.Time { return firstAt }).AddReceipt(ctx, "TODO: Repeated note task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := notes.NewService(s, nil, func() time.Time { return secondAt }).AddReceipt(ctx, "TODO: Repeated note task")
+	if err != nil || second.SourceID != first.SourceID || second.Processing != notes.ProcessingDeterministic {
+		t.Fatalf("repeated note save failed: %+v %v", second, err)
+	}
+	for _, date := range []string{"2026-11-20", "2026-11-21"} {
+		snapshot, found, err := s.GetTodaySnapshot(ctx, date)
+		if err != nil || !found || len(snapshot.TodoCandidates) != 1 || snapshot.TodoCandidates[0].Text != "Repeated note task" {
+			t.Fatalf("repeated suggestion missing on %s: found=%t %+v %v", date, found, snapshot.TodoCandidates, err)
+		}
+	}
+}
+
+func TestRepeatedSynchronousNoteUsesItsOwnSaveDayAfterTimeZoneChange(t *testing.T) {
+	t.Setenv("TZ", "Europe/Brussels")
+	ctx, cancel := context.WithCancel(context.Background())
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x7d), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); _ = s.Close() }()
+	text := "I should send the report."
+	firstAt := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	first, err := notes.NewService(s, nil, func() time.Time { return firstAt }).AddReceipt(ctx, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondAt := time.Date(2026, 11, 22, 0, 30, 0, 0, time.UTC)
+	extractor := zoneChangeExtractor{started: make(chan struct{}), release: make(chan struct{})}
+	service := notes.NewService(s, extractor, func() time.Time { return secondAt })
+	done := make(chan notes.Result, 1)
+	errors := make(chan error, 1)
+	go func() { result, err := service.Add(ctx, text); done <- result; errors <- err }()
+	select {
+	case <-extractor.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("model extraction did not start")
+	}
+	other, err := today.Build(today.Input{Date: "2026-11-21", Zone: "America/New_York", GeneratedAt: secondAt, GenerationID: "other-day", Evidence: []today.Evidence{{SourceID: first.SourceID, At: secondAt, Change: "Referenced note"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutTodaySnapshot(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TZ", "America/New_York")
+	close(extractor.release)
+	result := <-done
+	if err := <-errors; err != nil || result.SourceID != first.SourceID || result.Processing != notes.ProcessingModel {
+		t.Fatalf("repeat processing failed: %+v %v", result, err)
+	}
+	day, _, err := s.GetTodaySnapshot(ctx, "2026-11-22")
+	if err != nil || len(day.TodoCandidates) != 1 || day.TodoCandidates[0].Text != "Send the report" {
+		t.Fatalf("repeat result missing from its save day: %+v %v", day.TodoCandidates, err)
+	}
+	other, _, err = s.GetTodaySnapshot(ctx, "2026-11-21")
+	if err != nil || len(other.TodoCandidates) != 0 {
+		t.Fatalf("repeat result appeared on another day: %+v %v", other.TodoCandidates, err)
+	}
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongStart := time.Date(2026, 11, 21, 0, 0, 0, 0, zone)
+	proposal := notes.Proposal{ID: "forged-sighting", Kind: notes.Task, Text: "Do not misplace", SourceID: first.SourceID, CreatedAt: secondAt}
+	if err := s.SaveProposalsForSighting(ctx, first.SourceID, []notes.Proposal{proposal}, secondAt, wrongStart, wrongStart.AddDate(0, 0, 1)); err == nil {
+		t.Fatal("unrelated day with a source reference was accepted as the save day")
+	}
+	proposal.CreatedAt = secondAt.Add(time.Minute)
+	start, end, _, err := s.NoteSaveWindow(ctx, first.SourceID, secondAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveProposalsForSighting(ctx, first.SourceID, []notes.Proposal{proposal}, proposal.CreatedAt, start, end); err == nil {
+		t.Fatal("a sighting that was never saved was accepted")
+	}
+}

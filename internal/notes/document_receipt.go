@@ -16,6 +16,36 @@ type savedNoteWindowReader interface {
 	SavedNoteWindow(context.Context, string) (time.Time, time.Time, error)
 }
 
+// NoteSaveDayRepository resolves a particular committed save, including a
+// later save of an identical source, before model work can outlive its zone.
+type NoteSaveDayRepository interface {
+	NoteSaveWindow(context.Context, string, time.Time) (time.Time, time.Time, bool, error)
+	SaveProposalsForSighting(context.Context, string, []Proposal, time.Time, time.Time, time.Time) error
+}
+
+func (s *Service) noteSaveProposalWriter(ctx context.Context, sourceID string, at time.Time) (proposalWriter, time.Time, time.Time, error) {
+	repository, ok := s.repository.(NoteSaveDayRepository)
+	if !ok {
+		return s.repository.SaveProposals, time.Time{}, time.Time{}, nil
+	}
+	start, end, original, err := repository.NoteSaveWindow(ctx, sourceID, at)
+	if err != nil {
+		return nil, time.Time{}, time.Time{}, err
+	}
+	if original {
+		scoped, ok := s.repository.(WindowedProposalRepository)
+		if !ok {
+			return nil, time.Time{}, time.Time{}, ErrWindowedSuggestionsUnavailable
+		}
+		return func(ctx context.Context, id string, proposals []Proposal) error {
+			return scoped.SaveProposalsInWindow(ctx, id, proposals, start, end)
+		}, start, end, nil
+	}
+	return func(ctx context.Context, id string, proposals []Proposal) error {
+		return repository.SaveProposalsForSighting(ctx, id, proposals, at, start, end)
+	}, start, end, nil
+}
+
 var ErrWindowedSuggestionsUnavailable = errors.New("notes: day-scoped suggestion storage unavailable")
 
 func (s *Service) savedNoteProposalWriter(ctx context.Context, sourceID string) (proposalWriter, error) {

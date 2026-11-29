@@ -64,6 +64,26 @@ func (r unscopedSavedRepository) GetObservationWithCaptureTime(ctx context.Conte
 	return r.repo.GetObservationWithCaptureTime(ctx, id)
 }
 
+type unavailableSaveDayRepository struct{ *savedRepository }
+
+func (*unavailableSaveDayRepository) NoteSaveWindow(context.Context, string, time.Time) (time.Time, time.Time, bool, error) {
+	return time.Time{}, time.Time{}, false, ErrWindowedSuggestionsUnavailable
+}
+func (*unavailableSaveDayRepository) SaveProposalsForSighting(context.Context, string, []Proposal, time.Time, time.Time, time.Time) error {
+	return nil
+}
+
+func TestNoteReceiptDoesNotGuessWhenSaveDayUnavailable(t *testing.T) {
+	for _, text := range []string{"TODO: Save the report", "A note that may need model interpretation."} {
+		repo := &unavailableSaveDayRepository{savedRepository: &savedRepository{}}
+		service := NewService(repo, nil, nil)
+		result, err := service.AddReceipt(context.Background(), text)
+		if err != nil || result.SourceID == "" || result.Processing != ProcessingSuggestionsUnavailable || repo.noteWrites != 1 || repo.proposalWrites != 0 {
+			t.Fatalf("unavailable save day was ignored: %+v notes=%d proposals=%d err=%v", result, repo.noteWrites, repo.proposalWrites, err)
+		}
+	}
+}
+
 type ignoringSavedExtractor struct{ started, release chan struct{} }
 
 func (e ignoringSavedExtractor) Extract(context.Context, capture.SanitizedObservation) ([]Proposal, error) {

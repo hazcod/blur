@@ -182,7 +182,11 @@ New note revisions also retain their original day boundaries in their existing
 encrypted source reference. Background model processing and saved-document
 processing use those boundaries after a time-zone change. Older revisions use an
 unambiguous source-linked save event when one remains; otherwise their day is
-reported unavailable. Synchronous note addition still uses the current zone.
+reported unavailable. Synchronous addition resolves the save day before model
+work, and repeated identical notes use their authenticated save occurrence;
+background processing coalesces duplicates per source and day. A repeat whose
+bounded save event is no longer present reports unavailable, and the background
+queue still has no durable restart continuation.
 A note can now be saved or edited when that calendar date already has a Today
 view from another zone. The view adopts the current zone and retains its notes;
 recorded per-source day boundaries keep delayed interpretation and overflow

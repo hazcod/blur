@@ -22,11 +22,15 @@ type NoteProcessingStatus struct {
 
 type noteProcessingKey struct {
 	sourceID                 string
+	day                      string
 	memoryEpoch, policyEpoch uint64
 }
 type noteProcessingJob struct {
 	key     noteProcessingKey
 	service *notes.Service
+	at      time.Time
+	start   time.Time
+	end     time.Time
 }
 type noteProcessingWorker struct {
 	client       *Client
@@ -138,7 +142,7 @@ func (c *Client) queueNoteProcessing(ctx context.Context, result notes.Result, e
 	}
 	c.noteProcessingMu.Unlock()
 	c.lifeMu.Unlock()
-	job := noteProcessingJob{key: noteProcessingKey{sourceID: result.SourceID, memoryEpoch: epoch, policyEpoch: c.aiPolicyEpoch}, service: service}
+	job := noteProcessingJob{key: noteProcessingKey{sourceID: result.SourceID, day: result.SaveDay, memoryEpoch: epoch, policyEpoch: c.aiPolicyEpoch}, service: service, at: result.CreatedAt, start: result.SaveStart, end: result.SaveEnd}
 	state := notes.ProcessingSuggestionsUnavailable
 	changed := false
 	if err := c.CommitDerivedMemory(epoch, func() error {
@@ -279,7 +283,7 @@ func (w *noteProcessingWorker) process(job noteProcessingJob) {
 	w.activeCancel = cancel
 	w.mu.Unlock()
 	ctx = model.WithBackgroundInferenceGroup(ctx, "notes")
-	result, err := job.service.ProcessSavedNote(ctx, job.key.sourceID, func(write func() error) error {
+	guard := func(write func() error) error {
 		c.aiPolicyMu.RLock()
 		defer c.aiPolicyMu.RUnlock()
 		if err := ctx.Err(); err != nil {
@@ -289,7 +293,13 @@ func (w *noteProcessingWorker) process(job noteProcessingJob) {
 			return context.Canceled
 		}
 		return c.CommitDerivedMemory(job.key.memoryEpoch, write)
-	})
+	}
+	var result notes.Result
+	if job.key.day == "" {
+		result, err = job.service.ProcessSavedNote(ctx, job.key.sourceID, guard)
+	} else {
+		result, err = job.service.ProcessSavedNoteAt(ctx, job.key.sourceID, job.at, job.start, job.end, guard)
+	}
 	deferred := errors.Is(err, model.ErrBackgroundPreempted) && ctx.Err() == nil
 	c.unregisterAsk(id)
 	cancel()

@@ -77,11 +77,15 @@ const (
 )
 
 type Result struct {
-	SourceID           string          `json:"source_id"`
-	CreatedAt          time.Time       `json:"created_at"`
-	Proposals          []Proposal      `json:"proposals"`
-	ProposalsPaged     bool            `json:"proposals_paged,omitempty"` // receipt may omit suggestions saved in later pages
-	Processing         ProcessingState `json:"processing"`
+	SourceID       string          `json:"source_id"`
+	CreatedAt      time.Time       `json:"created_at"`
+	Proposals      []Proposal      `json:"proposals"`
+	ProposalsPaged bool            `json:"proposals_paged,omitempty"` // receipt may omit suggestions saved in later pages
+	Processing     ProcessingState `json:"processing"`
+	// SaveDay is local queue metadata; it is not included in API receipts.
+	SaveDay            string    `json:"-"`
+	SaveStart          time.Time `json:"-"`
+	SaveEnd            time.Time `json:"-"`
 	deterministicCount int
 	deterministicValid bool
 }
@@ -165,7 +169,13 @@ func (s *Service) add(ctx context.Context, text string, extract bool) (Result, e
 	} else if err := s.repository.SaveNote(ctx, observation, at); err != nil {
 		return Result{}, err
 	}
+	// Capture the saved occurrence's day before optional model work can outlive
+	// a time-zone change. The original source can also have later sightings.
+	writer, saveStart, saveEnd, writerErr := s.noteSaveProposalWriter(ctx, observation.ContentID(), at)
 	result, generation, _ := s.prepare(ctx, observation, at, extract)
+	if !saveStart.IsZero() {
+		result.SaveDay, result.SaveStart, result.SaveEnd = saveStart.Format("2006-01-02"), saveStart, saveEnd
+	}
 	if extract {
 		// Cancellation alone cannot retire an uncooperative provider. Serialize
 		// model-derived persistence with SetExtractor, preserving only local
@@ -179,10 +189,14 @@ func (s *Service) add(ctx context.Context, text string, extract bool) (Result, e
 		}
 	}
 	if result.deterministicValid {
-		if err := s.savePreparedSuggestions(ctx, observation, at, &result); err != nil {
-			result.Processing = suggestionSaveState(err)
-			if !extract && !errors.Is(err, ErrSuggestionCapacity) {
-				result.Processing = ProcessingSuggestionsUnavailable
+		if writerErr != nil {
+			result.Processing = ProcessingSuggestionsUnavailable
+		} else if writerErr == nil {
+			if err := s.savePreparedSuggestionsWithWriter(ctx, observation, at, &result, writer); err != nil {
+				result.Processing = suggestionSaveState(err)
+				if !extract && !errors.Is(err, ErrSuggestionCapacity) {
+					result.Processing = ProcessingSuggestionsUnavailable
+				}
 			}
 		}
 	}

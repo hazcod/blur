@@ -80,7 +80,7 @@ func (s *Store) saveNoteLocked(ctx context.Context, observation capture.Sanitize
 // the encrypted Today projection. It never creates a notification or fires an
 // external reminder.
 func (s *Store) SaveProposals(ctx context.Context, sourceID string, proposals []notes.Proposal) error {
-	return s.saveProposals(ctx, sourceID, proposals, time.Time{}, time.Time{})
+	return s.saveProposals(ctx, sourceID, proposals, time.Time{}, time.Time{}, time.Time{})
 }
 
 // SaveProposalsInWindow replays a saved source into its existing day rather
@@ -89,10 +89,19 @@ func (s *Store) SaveProposalsInWindow(ctx context.Context, sourceID string, prop
 	if start.IsZero() || !end.After(start) {
 		return ErrInvalidNote
 	}
-	return s.saveProposals(ctx, sourceID, proposals, start, end)
+	return s.saveProposals(ctx, sourceID, proposals, start, end, time.Time{})
 }
 
-func (s *Store) saveProposals(ctx context.Context, sourceID string, proposals []notes.Proposal, start, end time.Time) error {
+// SaveProposalsForSighting binds a repeated save to its exact authenticated
+// visit and source-linked day, rather than to the source's first capture.
+func (s *Store) SaveProposalsForSighting(ctx context.Context, sourceID string, proposals []notes.Proposal, at, start, end time.Time) error {
+	if !validCaptureTime(at) || !validCaptureTime(at.Add(time.Nanosecond)) || start.IsZero() || !end.After(start) || end.Sub(start) > 48*time.Hour || at.Before(start) || !at.Before(end) {
+		return ErrInvalidNote
+	}
+	return s.saveProposals(ctx, sourceID, proposals, start, end, at)
+}
+
+func (s *Store) saveProposals(ctx context.Context, sourceID string, proposals []notes.Proposal, start, end, sighting time.Time) error {
 	if s == nil || s.state == nil || ctx == nil || ctx.Err() != nil || len(proposals) == 0 || len(proposals) > notes.MaxProposals || len(sourceID) != 64 {
 		return ErrInvalidNote
 	}
@@ -130,12 +139,22 @@ func (s *Store) saveProposals(ctx context.Context, sourceID string, proposals []
 	}
 	date, _ := localDate(at)
 	if !start.IsZero() {
-		originalStart, originalEnd, err := s.SavedNoteWindow(ctx, sourceID)
-		if err != nil {
-			return err
-		}
-		if start.Format("2006-01-02") != originalStart.Format("2006-01-02") || !start.Equal(originalStart) || !end.Equal(originalEnd) {
-			return notes.ErrWindowedSuggestionsUnavailable
+		if sighting.IsZero() {
+			originalStart, originalEnd, err := s.SavedNoteWindow(ctx, sourceID)
+			if err != nil {
+				return err
+			}
+			if start.Format("2006-01-02") != originalStart.Format("2006-01-02") || !start.Equal(originalStart) || !end.Equal(originalEnd) {
+				return notes.ErrWindowedSuggestionsUnavailable
+			}
+		} else {
+			visit, found, err := s.ObservationSightingAt(ctx, sourceID, sighting, sighting.Add(time.Nanosecond))
+			if err != nil {
+				return err
+			}
+			if !found || !visit.Equal(sighting) {
+				return notes.ErrSourceUnavailable
+			}
 		}
 		date = start.Format("2006-01-02")
 	}
@@ -151,15 +170,31 @@ func (s *Store) saveProposals(ctx context.Context, sourceID string, proposals []
 		if snapshot.Zone == "Local" {
 			return notes.ErrWindowedSuggestionsUnavailable
 		}
-		_, capturedAt, found, err := s.GetObservationWithCaptureTime(ctx, sourceID)
-		if err != nil {
-			return err
-		}
-		if !found || capturedAt.IsZero() || !s.IsObservationTimeKnown(capturedAt) {
-			return notes.ErrSourceTimeUnknown
-		}
-		if capturedAt.Before(start) || !capturedAt.Before(end) {
-			return notes.ErrSourceUnavailable
+		capturedAt := sighting
+		if sighting.IsZero() {
+			_, capturedAt, found, err = s.GetObservationWithCaptureTime(ctx, sourceID)
+			if err != nil {
+				return err
+			}
+			if !found || capturedAt.IsZero() || !s.IsObservationTimeKnown(capturedAt) {
+				return notes.ErrSourceTimeUnknown
+			}
+			if capturedAt.Before(start) || !capturedAt.Before(end) {
+				return notes.ErrSourceUnavailable
+			}
+		} else {
+			// A source can be referenced on many dates. Require the matching
+			// explicit save event, not just arbitrary source membership.
+			matched := false
+			for _, change := range snapshot.RecentChanges {
+				if change.Origin == today.ChangeOriginUser && change.At.Equal(sighting) && len(change.SourceIDs) == 1 && change.SourceIDs[0] == sourceID {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return notes.ErrWindowedSuggestionsUnavailable
+			}
 		}
 		for _, proposal := range proposals {
 			if !proposal.CreatedAt.Equal(capturedAt) {

@@ -55,6 +55,139 @@ func noteProcessingFixture(t *testing.T) (*Client, *durable.Store, *noteProcessi
 	t.Cleanup(func() { extractor.unblock(); c.Close(); controller.Close(); _ = store.Close() })
 	return c, store, extractor, path
 }
+
+func TestBackgroundNoteProcessesRepeatedSaveOnAnotherDay(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	c, store, extractor, _ := noteProcessingFixture(t)
+	firstAt := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	var clock atomic.Int64
+	clock.Store(firstAt.UnixNano())
+	service := notes.NewService(store, extractor, func() time.Time { return time.Unix(0, clock.Load()).UTC() })
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	first, err := c.AddNote("After the meeting, send the revised draft.")
+	if err != nil || first.Processing != notes.ProcessingQueued {
+		t.Fatal(first, err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first extraction did not start")
+	}
+	extractor.unblock()
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	clock.Store(firstAt.Add(24 * time.Hour).UnixNano())
+	second, err := c.AddNote("After the meeting, send the revised draft.")
+	if err != nil || second.SourceID != first.SourceID || second.Processing != notes.ProcessingQueued {
+		t.Fatalf("later save did not queue model processing: %+v %v", second, err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("later save did not start extraction")
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	for _, date := range []string{"2026-11-20", "2026-11-21"} {
+		snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+		if err != nil || !found || len(snapshot.TodoCandidates) != 1 || snapshot.TodoCandidates[0].SourceIDs[0] != first.SourceID {
+			t.Fatalf("saved-day model suggestion missing for %s: found=%t %+v %v", date, found, snapshot.TodoCandidates, err)
+		}
+	}
+}
+
+func TestBackgroundNoteQueuesLaterDayWhileEarlierSaveIsProcessing(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	c, store, extractor, _ := noteProcessingFixture(t)
+	firstAt := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	var clock atomic.Int64
+	clock.Store(firstAt.UnixNano())
+	service := notes.NewService(store, extractor, func() time.Time { return time.Unix(0, clock.Load()).UTC() })
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	first, err := c.AddNote("After the meeting, send the revised draft.")
+	if err != nil || first.Processing != notes.ProcessingQueued {
+		t.Fatal(first, err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first extraction did not start")
+	}
+	clock.Store(firstAt.Add(24 * time.Hour).UnixNano())
+	second, err := c.AddNote("After the meeting, send the revised draft.")
+	if err != nil || second.SourceID != first.SourceID || second.Processing != notes.ProcessingQueued {
+		t.Fatalf("later save was not queued: %+v %v", second, err)
+	}
+	extractor.unblock()
+	select {
+	case <-extractor.started:
+	case <-time.After(8 * time.Second):
+		t.Fatal("later-day extraction did not start")
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	if extractor.calls.Load() != 2 {
+		t.Fatalf("got %d model calls, want two", extractor.calls.Load())
+	}
+	for _, date := range []string{"2026-11-20", "2026-11-21"} {
+		snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+		if err != nil || !found || len(snapshot.TodoCandidates) != 1 || snapshot.TodoCandidates[0].SourceIDs[0] != first.SourceID {
+			t.Fatalf("queued suggestion missing for %s: found=%t %+v %v", date, found, snapshot.TodoCandidates, err)
+		}
+	}
+}
+
+func TestBackgroundRepeatedSaveKeepsDayWhenProjectionZoneChangesInQueue(t *testing.T) {
+	t.Setenv("TZ", "Europe/Brussels")
+	c, store, extractor, _ := noteProcessingFixture(t)
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC).UnixNano())
+	service := notes.NewService(store, extractor, func() time.Time { return time.Unix(0, clock.Load()).UTC() })
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	first, err := c.AddNote("After the meeting, send the revised draft.")
+	if err != nil || first.Processing != notes.ProcessingQueued {
+		t.Fatal(first, err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first extraction did not start")
+	}
+	clock.Store(time.Date(2026, 11, 22, 0, 30, 0, 0, time.UTC).UnixNano())
+	second, err := c.AddNote("After the meeting, send the revised draft.")
+	if err != nil || second.Processing != notes.ProcessingQueued {
+		t.Fatal(second, err)
+	}
+	t.Setenv("TZ", "America/New_York")
+	clock.Store(time.Date(2026, 11, 22, 6, 0, 0, 0, time.UTC).UnixNano())
+	c.localAI.mu.Lock()
+	c.localAI.settings.Enabled = false
+	c.localAI.mu.Unlock()
+	_, err = c.AddNote("Another note changes the day view's zone.")
+	c.localAI.mu.Lock()
+	c.localAI.settings.Enabled = true
+	c.localAI.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	extractor.unblock()
+	select {
+	case <-extractor.started:
+	case <-time.After(8 * time.Second):
+		t.Fatal("later save did not start")
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	snapshot, found, err := store.GetTodaySnapshot(context.Background(), "2026-11-22")
+	if err != nil || !found || snapshot.Zone != "America/New_York" || len(snapshot.TodoCandidates) != 1 || snapshot.TodoCandidates[0].SourceIDs[0] != second.SourceID {
+		t.Fatalf("queued save lost its original day: found=%t candidates=%+v err=%v", found, snapshot.TodoCandidates, err)
+	}
+}
 func waitNoteProcessing(t *testing.T, c *Client, match func(NoteProcessingStatus) bool) NoteProcessingStatus {
 	t.Helper()
 	timer := time.NewTimer(3 * time.Second)
