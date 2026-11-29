@@ -37,6 +37,18 @@ type GenerationReceipt struct {
 	Store        [16]byte
 }
 
+// AcquisitionReceipt snapshots erasure authority before a trusted in-process
+// capture begins. It is not an authentication token for external input. A
+// consumer must bind it to the actual acquisition and validate it atomically
+// when persisting provenance; a receipt alone does not authorize recovery.
+type AcquisitionReceipt struct {
+	Generation                   GenerationReceipt
+	ExplicitGlobal, ExplicitHour uint64
+	// NotBefore is a caller-supplied lower bound, not the actual visit time.
+	// A consumer must independently bind the receipt to a real acquisition.
+	NotBefore time.Time
+}
+
 type GenerationRepository interface {
 	BeginChronicleGeneration(context.Context, string) (GenerationReceipt, error)
 	PutChronicleGeneration(context.Context, Summary, GenerationReceipt) error

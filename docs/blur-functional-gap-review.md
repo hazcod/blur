@@ -20,6 +20,13 @@ Schema 18 records explicit single-hour and bulk recap-deletion intent separately
 
 ## Confirmed findings
 
+The deleted-recap recovery gap remains open. A new, currently unused
+pre-acquisition receipt atomically snapshots store identity, hour, generation
+epochs and explicit deletion epochs. It does not yet attach authority to
+visits or change recovery behavior. The remaining storage, selection and
+runtime work is described in
+[capture origin and deleted recap recovery](superpowers/specs/2026-11-29-capture-origin-provenance.md).
+
 | Priority | Gap and concrete consequence | Location | Verification / disposition |
 |---|---|---|---|
 | P1 | A Today snapshot prepared before a recap deletion or dependency change could restore an obsolete generated question. A snapshot prepared before question creation, answer or dismissal could also discard the newer question or decision. | `internal/storage/durable/today.go`, `chronicle_followup_cleanup.go` | Writes now reject questions no longer authorized by their current recap, and preserve committed generated questions and user resolutions when a stale snapshot is refreshed. Capacity conflicts reject the transaction rather than overwrite the decision. Retired note-revision questions are filtered using the same transaction-visible rules as readers, so hidden questions do not consume slots for current suggestions. Encrypted regressions reproduce deletion, dependency replacement, new-question, answer, dismissal and retired-note capacity cases; focused race checks pass. An audit with eight question shapes and 512 distinct retired note sources initially exceeded the write transaction budget (`/tmp/blur-distinct-note-budget2.log`). Today projection writes now allow up to 4,096 total operations while retaining the 1,024-write, 16 MiB and cancellation limits; the 512-source fixture succeeds and survives encrypted reopen. It directly installs a synthetic historical snapshot and does not establish normal producers generated that exact history. Tests cover the physical limits, rollback, cancellation and recap-writer delegation. Operations exceeding those bounds can still fail without a continuation. These changes do not remove the separate 64-date storage bound or the 8-question Today projection limit. |
