@@ -236,3 +236,29 @@ func TestSingleCharacterIdentityCanBeRecalledWithoutIgnoringDismissals(t *testin
 		}
 	})
 }
+
+func TestShortNameAskWithLargeLibrary(t *testing.T) {
+	ctx := context.Background()
+	var names []string
+	for i := 0; i < 513; i++ {
+		names = append(names, fmt.Sprintf("Colleague %04d", i))
+	}
+	names = append(names, "Q Smith")
+	c := libraryNameFixture(t, names...)
+	answer, err := c.AskMemory(ctx, "What do you remember about Q?")
+	if err != nil || answer.Answer.InsufficientEvidence || !strings.Contains(answer.Answer.Text, "Q Smith owns the vendor contract renewal.") {
+		t.Fatalf("short-name Ask in large Library: %+v err=%v", answer, err)
+	}
+	store := c.data.(*durable.Store)
+	entries, err := store.FindInferredKnowledge(ctx, "Q Smith")
+	if err != nil || len(entries) != 1 || len(entries[0].Facts) != 1 {
+		t.Fatal(entries, err)
+	}
+	if err := store.DismissInferredFact(ctx, entries[0].ID, entries[0].Facts[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	answer, err = c.AskMemory(ctx, "What do you remember about Q?")
+	if err != nil || !answer.Answer.InsufficientEvidence || len(answer.Sources) != 0 {
+		t.Fatalf("dismissed short name in large Library was ignored: %+v err=%v", answer, err)
+	}
+}

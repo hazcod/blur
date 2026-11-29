@@ -330,8 +330,170 @@ func TestUnindexedNameScanDisclosesTruncatedDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Simulate an existing Library whose new name-parts index has not yet
+	// completed. The bounded fallback must not claim the scan is complete.
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		return tx.deleteInferredIndex(inferredMetaNS, namePartsCursorID)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	got, candidates, _, err := s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"Q"}, 4, nil, nil, nil, nil)
 	if err != nil || !candidates || len(got) != 0 {
 		t.Fatalf("truncated scan claimed a complete negative: %+v candidates=%t err=%v", got, candidates, err)
+	}
+}
+
+func TestShortNameLookupBeyondDirectoryScanLimit(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xf1), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const total = 514
+	for start := 0; start < total; start += 32 {
+		end := min(start+32, total)
+		if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+			for i := start; i < end; i++ {
+				name := fmt.Sprintf("Project %04d", i)
+				if i == total-1 {
+					name = "Q Smith"
+				}
+				id := enrich.EntityID(knowledge.Project, name, "editor.app", "work.example")
+				fact := knowledge.Fact{ID: "fact", Text: name + " is active.", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
+				record := inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: name, State: knowledge.Proposed, Facts: []knowledge.Fact{fact}}}
+				if err := tx.putInferredRecord(record, false); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, more, facts, err := s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"Q"}, 4, nil, nil, nil, nil)
+	if err != nil || more || facts || len(got) != 1 || got[0].Name != "Q Smith" {
+		t.Fatalf("short name in large Library: rows=%+v candidates=%t facts=%t err=%v", got, more, facts, err)
+	}
+}
+
+func TestNamePartsBackfillResumesAndTracksLongNames(t *testing.T) {
+	ctx := context.Background()
+	path, key := durableTestPath(t), durableTestKey(t, 0xf2)
+	s, err := OpenDurable(path, key, CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	longName := "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec"
+	putNamedEntity(t, s, "work.example", "Q Smith")
+	putNamedEntity(t, s, "work.example", "S Drop")
+	putNamedEntity(t, s, "work.example", longName)
+	short, err := s.FindInferredKnowledge(ctx, "Q Smith")
+	if err != nil || len(short) != 1 {
+		t.Fatal(short, err)
+	}
+	removed, err := s.FindInferredKnowledge(ctx, "S Drop")
+	if err != nil || len(removed) != 1 {
+		t.Fatal(removed, err)
+	}
+	long, err := s.FindInferredKnowledge(ctx, longName)
+	if err != nil || len(long) != 1 {
+		t.Fatal(long, err)
+	}
+	// Restore the v2 layout: it omitted short words and all long-name postings.
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		if err := tx.deletePosting(wordPostings, "q", short[0].ID); err != nil {
+			return err
+		}
+		if err := tx.deletePosting(wordPostings, "s", removed[0].ID); err != nil {
+			return err
+		}
+		if err := tx.deletePosting(longNamePostings, "all", long[0].ID); err != nil {
+			return err
+		}
+		return tx.deleteInferredIndex(inferredMetaNS, namePartsCursorID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := s.LibraryNameIndexPending(ctx); err != nil || !pending {
+		t.Fatal("upgrade not pending", pending, err)
+	}
+	if more, err := s.IndexPendingLibraryNames(ctx, 1); err != nil || !more {
+		t.Fatal("first backfill batch", more, err)
+	}
+	if err := s.DeleteInferredKnowledge(ctx, removed[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	putNamedEntity(t, s, "work.example", "R Jones")
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = OpenDurable(path, key, OpenExisting); err != nil {
+		t.Fatal(err)
+	}
+	for round := 0; round < 10; round++ {
+		more, err := s.IndexPendingLibraryNames(ctx, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			break
+		}
+	}
+	if pending, err := s.LibraryNameIndexPending(ctx); err != nil || pending {
+		t.Fatal("backfill not complete", pending, err)
+	}
+	for query, want := range map[string]string{
+		"Q": "Q Smith", "R": "R Jones",
+		"alpha bravo charlie delta echo foxtrot golf hotel india": longName,
+	} {
+		got, candidates, facts, err := s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{query}, 4, nil, nil, nil, nil)
+		if err != nil || candidates || facts || len(got) != 1 || got[0].Name != want {
+			t.Fatalf("query %q after restart: %+v candidates=%t facts=%t err=%v", query, got, candidates, facts, err)
+		}
+	}
+	deleted, candidates, _, err := s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"S"}, 4, nil, nil, nil, nil)
+	if err != nil || candidates || len(deleted) != 0 {
+		t.Fatalf("backfill resurrected deleted short name: %+v candidates=%t err=%v", deleted, candidates, err)
+	}
+	if err := s.DeleteInferredKnowledge(ctx, long[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := countPostings(t, s, kindLongName); n != 0 {
+		t.Fatalf("long-name posting survived deletion: %d", n)
+	}
+	got, candidates, _, err := s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"alpha bravo charlie delta echo foxtrot golf hotel india"}, 4, nil, nil, nil, nil)
+	if err != nil || candidates || len(got) != 0 {
+		t.Fatalf("deleted long name found: %+v candidates=%t err=%v", got, candidates, err)
+	}
+}
+
+func TestLongNameOverflowDisclosesIncompleteCandidates(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xf3), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for start := 0; start < enrich.MaxNameEntries+1; start += 16 {
+		end := min(start+16, enrich.MaxNameEntries+1)
+		if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+			for i := start; i < end; i++ {
+				name := fmt.Sprintf("alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa item%03d", i)
+				id := enrich.EntityID(knowledge.Project, name, "editor.app", "work.example")
+				fact := knowledge.Fact{ID: "fact", Text: "Active.", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
+				if err := tx.putInferredRecord(inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: name, State: knowledge.Proposed, Facts: []knowledge.Fact{fact}}}, false); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, candidates, _, err := s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"unrelated"}, 4, nil, nil, nil, nil)
+	if err != nil || !candidates || len(got) != 0 {
+		t.Fatalf("long-name bound hidden: %+v candidates=%t err=%v", got, candidates, err)
 	}
 }

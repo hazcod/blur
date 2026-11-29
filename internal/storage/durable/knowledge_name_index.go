@@ -14,11 +14,10 @@ import (
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
 )
 
-// Inferred Library names are found through three keyed posting kinds. Every key
-// below is derived from search.NormalizeTokens, search.OrderedTokens and
-// search.FoldLower, so changing any of those rules changes what a correct index
-// contains: bump the namespaces and nameTokenCursorID together so existing
-// stores rebuild instead of silently missing entries.
+// Inferred Library names are found through keyed posting kinds. Their keys are
+// derived from search.NormalizeTokens, search.OrderedTokens and search.FoldLower.
+// Changes to those rules require versioned namespaces and backfill cursors so
+// existing stores rebuild instead of silently missing entries.
 //
 // Kind bytes share the order group with other indexes and must stay distinct
 // from kindInferredEntity (0x05), kindInferredSource (0x06), taskOrderKind
@@ -35,13 +34,14 @@ const (
 	kindTokenSetName byte = 0x0a
 	kindSquashedName byte = 0x0b
 	kindWordName     byte = 0x0c
+	kindLongName     byte = 0x0d
 
 	nameTokenCursorID = "name-tokens-v2"
+	namePartsCursorID = "name-parts-v3"
 	foldedRetiredID   = "folded-names-v1-retired"
 
 	// Names longer than this are sentences: they get no word postings.
 	maxWordPostingTokens = 16
-	minWordPostingRunes  = 2
 	// Retirement deletes at most this many v1 postings per transaction.
 	foldedRetireBatch = 128
 
@@ -68,6 +68,7 @@ var (
 	tokenSetPostings = namePostingKind{kindTokenSetName, tokenSetNameNS}
 	squashedPostings = namePostingKind{kindSquashedName, squashedNameNS}
 	wordPostings     = namePostingKind{kindWordName, wordNameNS}
+	longNamePostings = namePostingKind{kindLongName, "lib-long-name-v1"}
 )
 
 // Separate postings avoid a shared per-name capacity limit. Variants keep their
@@ -89,7 +90,7 @@ func foldedNameForm(name string) string {
 }
 
 // nameForms are the posting forms of one entity name. Words is empty for
-// sentence-length names and omits single-rune tokens.
+// sentence-length names, which are tracked separately.
 type nameForms struct {
 	TokenSet string
 	Squashed string
@@ -109,9 +110,7 @@ func nameFormsOf(name string) (nameForms, error) {
 	forms := nameForms{TokenSet: joinTokens(set, " "), Squashed: joinTokens(ordered, ""), Distinct: len(set)}
 	if len(set) <= maxWordPostingTokens {
 		for _, token := range set {
-			if utf8.RuneCountInString(token) >= minWordPostingRunes {
-				forms.Words = append(forms.Words, token)
-			}
+			forms.Words = append(forms.Words, token)
 		}
 	}
 	return forms, nil
@@ -174,6 +173,29 @@ func (tx *Tx) putNamePostings(entity knowledge.Entity) error {
 			return err
 		}
 	}
+	if forms.Distinct > maxWordPostingTokens {
+		return tx.putPosting(longNamePostings, "all", entity.ID)
+	}
+	return nil
+}
+
+// The v2 index already contains the longer-word and exact-name postings. Only
+// write the new short words or long-name marker during the v3 backfill.
+func (tx *Tx) putNamePartsUpgradePostings(entity knowledge.Entity) error {
+	forms, err := nameFormsOf(entity.Name)
+	if err != nil {
+		return enrich.ErrInvalid
+	}
+	if forms.Distinct > maxWordPostingTokens {
+		return tx.putPosting(longNamePostings, "all", entity.ID)
+	}
+	for _, word := range forms.Words {
+		if utf8.RuneCountInString(word) == 1 {
+			if err := tx.putPosting(wordPostings, word, entity.ID); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -199,6 +221,9 @@ func (tx *Tx) deleteNamePostings(entity knowledge.Entity) error {
 			return err
 		}
 	}
+	if forms.Distinct > maxWordPostingTokens {
+		return tx.deletePosting(longNamePostings, "all", entity.ID)
+	}
 	return nil
 }
 
@@ -223,7 +248,11 @@ func (tx *Tx) putNewEntityNamePostings(entity knowledge.Entity) error {
 // transaction; existing nonempty Libraries keep their backfill requirement.
 func (tx *Tx) initializeEmptyLibraryNameIndex() error {
 	cursor, err := tx.store.libraryNameCursorReader(tx.writer, nameTokenCursorID)
-	if err != nil || cursor.Complete || cursor.After != "" {
+	if err != nil {
+		return err
+	}
+	parts, err := tx.store.libraryNameCursorReader(tx.writer, namePartsCursorID)
+	if err != nil || cursor.Complete && parts.Complete || cursor.After != "" || parts.After != "" {
 		return err
 	}
 	entries, _, err := tx.writer.Scan([]byte{groupOrder, kindInferredEntity}, nil, 1, 1024)
@@ -234,10 +263,18 @@ func (tx *Tx) initializeEmptyLibraryNameIndex() error {
 	if len(entries) != 0 {
 		return nil
 	}
-	if err := tx.putIndexValueLocked(inferredMetaNS, foldedRetiredID, mustJSON(libraryNameCursor{Complete: true})); err != nil {
-		return err
+	if !cursor.Complete {
+		if err := tx.putIndexValueLocked(inferredMetaNS, foldedRetiredID, mustJSON(libraryNameCursor{Complete: true})); err != nil {
+			return err
+		}
+		if err := tx.putIndexValueLocked(inferredMetaNS, nameTokenCursorID, mustJSON(libraryNameCursor{Complete: true})); err != nil {
+			return err
+		}
 	}
-	return tx.putIndexValueLocked(inferredMetaNS, nameTokenCursorID, mustJSON(libraryNameCursor{Complete: true}))
+	if !parts.Complete {
+		return tx.putIndexValueLocked(inferredMetaNS, namePartsCursorID, mustJSON(libraryNameCursor{Complete: true}))
+	}
+	return nil
 }
 
 // nameLookup resolves names under one read snapshot and one shared operation
@@ -344,8 +381,8 @@ func (l *nameLookup) exact(name string) ([]string, bool, error) {
 	return ids, more, nil
 }
 
-// unindexedNameCandidates scans a bounded subject-directory prefix when a
-// query contains a word that has no posting. A truncated scan cannot establish
+// unindexedNameCandidates scans a bounded subject-directory prefix while the
+// name-parts upgrade is incomplete. A truncated scan cannot establish
 // ambiguity, so callers must not publish its partial candidate set.
 func (l *nameLookup) unindexedNameCandidates(ctx context.Context) ([]string, bool, error) {
 	const maxUnindexedNameScan = 512
@@ -494,6 +531,14 @@ func (s *Store) findInferredKnowledgeByNamePartsDetailedInScope(ctx context.Cont
 		// Keep room to hydrate a prefix when candidate metadata is large.
 		budget := &inferredReadBudget{reader: reader, maxOps: partReadLimit, maxBytes: bolt.MaxTransactionBytes - (2 << 20)}
 		lookup := &nameLookup{s: s, reader: budget, budget: partScanBudget}
+		partsCursor, err := s.libraryNameCursorReader(budget, namePartsCursorID)
+		if err != nil {
+			if budget.exhausted {
+				hasMore = true
+				return nil
+			}
+			return err
+		}
 		if strict {
 			cursor, err := s.libraryNameCursorReader(budget, nameTokenCursorID)
 			if err != nil {
@@ -530,14 +575,20 @@ func (s *Store) findInferredKnowledgeByNamePartsDetailedInScope(ctx context.Cont
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			unindexed := len(tokens) > maxWordPostingTokens || slices.ContainsFunc(tokens, func(token string) bool { return utf8.RuneCountInString(token) < minWordPostingRunes })
 			var ids []string
 			var more bool
 			var err error
-			if unindexed {
+			if !partsCursor.Complete {
 				ids, more, err = lookup.unindexedNameCandidates(ctx)
 			} else {
-				ids, more, err = lookup.partialCandidates(tokens)
+				if len(tokens) <= maxWordPostingTokens {
+					ids, more, err = lookup.partialCandidates(tokens)
+				}
+				if err == nil && !more {
+					var longIDs []string
+					longIDs, more, err = lookup.scan(longNamePostings, "all")
+					ids = append(ids, longIDs...)
+				}
 			}
 			if err != nil {
 				if budget.exhausted {
@@ -589,14 +640,12 @@ func (s *Store) findInferredKnowledgeByNamePartsDetailedInScope(ctx context.Cont
 					metas[id] = m
 					records[id] = record
 				}
-				if unindexed {
-					nameTokens, err := search.NormalizeTokens(records[id].Entity.Name, knowledge.MaxTextBytes)
-					if err != nil {
-						return ErrCorrupt
-					}
-					if slices.ContainsFunc(tokens, func(token string) bool { return !slices.Contains(nameTokens, token) }) {
-						continue
-					}
+				nameTokens, err := search.NormalizeTokens(records[id].Entity.Name, knowledge.MaxTextBytes)
+				if err != nil {
+					return ErrCorrupt
+				}
+				if slices.ContainsFunc(tokens, func(token string) bool { return !slices.Contains(nameTokens, token) }) {
+					continue
 				}
 				if 2*len(tokens) < m.count || len(kinds) > 0 && !slices.Contains(kinds, m.kind) ||
 					len(appIDs) > 0 && !slices.Contains(appIDs, m.app) || len(domains) > 0 && !slices.Contains(domains, m.domain) {
@@ -718,7 +767,7 @@ func libraryEntitiesExist(reader bolt.Reader) (bool, error) {
 }
 
 // Missing metadata schedules backfill without adding work to store open.
-// Pending covers both the token backfill and the v1 retirement sweep.
+// Pending covers token and name-parts backfills and the v1 retirement sweep.
 func (s *Store) LibraryNameIndexPending(ctx context.Context) (bool, error) {
 	var pending bool
 	err := s.view(ctx, func(reader bolt.Reader) error {
@@ -731,6 +780,17 @@ func (s *Store) LibraryNameIndexPending(ctx context.Context) (bool, error) {
 			if cursor.After == "" {
 				// Empty Libraries have no incomplete lookup coverage. In particular,
 				// do not suppress a general answer while an unused index is absent.
+				pending, err = libraryEntitiesExist(reader)
+			}
+			return err
+		}
+		parts, err := s.libraryNameCursorReader(reader, namePartsCursorID)
+		if err != nil {
+			return err
+		}
+		if !parts.Complete {
+			pending = true
+			if parts.After == "" {
 				pending, err = libraryEntitiesExist(reader)
 			}
 			return err
@@ -768,7 +828,14 @@ func (s *Store) IndexPendingLibraryNames(ctx context.Context, maxBatches int) (b
 				return err
 			}
 			if !cursor.Complete {
-				return tx.backfillOneEntityName(cursor)
+				return tx.backfillOneEntityName(cursor, nameTokenCursorID)
+			}
+			parts, err := s.libraryNameCursorReader(tx.writer, namePartsCursorID)
+			if err != nil {
+				return err
+			}
+			if !parts.Complete {
+				return tx.backfillOneEntityName(parts, namePartsCursorID)
 			}
 			retired, err := s.libraryNameCursorReader(tx.writer, foldedRetiredID)
 			if err != nil {
@@ -791,7 +858,7 @@ func (s *Store) IndexPendingLibraryNames(ctx context.Context, maxBatches int) (b
 	return s.LibraryNameIndexPending(ctx)
 }
 
-func (tx *Tx) backfillOneEntityName(cursor libraryNameCursor) error {
+func (tx *Tx) backfillOneEntityName(cursor libraryNameCursor, cursorID string) error {
 	s := tx.store
 	var after []byte
 	if cursor.After != "" {
@@ -815,13 +882,18 @@ func (tx *Tx) backfillOneEntityName(cursor libraryNameCursor) error {
 		if !found {
 			return ErrCorrupt
 		}
-		if err := tx.putNamePostings(record.Entity); err != nil {
+		if cursorID == namePartsCursorID {
+			err = tx.putNamePartsUpgradePostings(record.Entity)
+		} else {
+			err = tx.putNamePostings(record.Entity)
+		}
+		if err != nil {
 			return err
 		}
 		cursor.After = order.ID
 	}
 	cursor.Complete = !more
-	return tx.putIndexValueLocked(inferredMetaNS, nameTokenCursorID, mustJSON(cursor))
+	return tx.putIndexValueLocked(inferredMetaNS, cursorID, mustJSON(cursor))
 }
 
 // retireFoldedPostings removes v1 postings by scanning their kind prefix: v1
