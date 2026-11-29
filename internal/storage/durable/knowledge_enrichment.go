@@ -467,12 +467,6 @@ func (tx *Tx) appendInferredSource(record *inferredRecord, sourceID string) erro
 	if slices.Contains(record.Sources, sourceID) {
 		return nil
 	}
-	if record.SourceCount < knowledge.MaxFacts {
-		record.Sources = append(record.Sources, sourceID)
-		sort.Strings(record.Sources)
-		record.SourceCount++
-		return nil
-	}
 	for pageIndex := 0; pageIndex < record.SourcePageCount; pageIndex++ {
 		page, err := tx.store.readInferredSourcePage(tx.writer, record.Entity.ID, pageIndex)
 		if err != nil {
@@ -481,6 +475,12 @@ func (tx *Tx) appendInferredSource(record *inferredRecord, sourceID string) erro
 		if slices.Contains(page.Sources, sourceID) {
 			return nil
 		}
+	}
+	if record.SourceCount < knowledge.MaxFacts {
+		record.Sources = append(record.Sources, sourceID)
+		sort.Strings(record.Sources)
+		record.SourceCount++
+		return nil
 	}
 	pageIndex := record.SourcePageCount - 1
 	page := inferredSourcePage{EntityID: record.Entity.ID, Index: 0, Sources: []string{}}
@@ -608,6 +608,10 @@ func (tx *Tx) deleteInferredRecord(record inferredRecord) error {
 			return err
 		}
 	}
+	return tx.deleteInferredRecordMetadata(record)
+}
+
+func (tx *Tx) deleteInferredRecordMetadata(record inferredRecord) error {
 	if err := tx.deleteNamePostings(record.Entity); err != nil {
 		return err
 	}
@@ -1196,30 +1200,7 @@ func (s *Store) DismissInferredFact(ctx context.Context, id, factID string) erro
 }
 
 func (s *Store) DeleteInferredKnowledge(ctx context.Context, id string) error {
-	if ctx == nil || !enrich.IsEntityID(id) {
-		return enrich.ErrInvalid
-	}
-	return s.inferredUpdate(ctx, func(tx *Tx) error {
-		record, found, err := s.readInferredRecord(tx.writer, id)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return enrich.ErrInvalid
-		}
-		for _, sourceID := range record.Sources {
-			progress, _, err := s.readEnrichmentProgress(tx.writer, sourceID)
-			if err != nil {
-				return err
-			}
-			progress.Entities = removeString(progress.Entities, id)
-			progress.Suppressed = true
-			if err := tx.putEnrichmentProgress(progress); err != nil {
-				return err
-			}
-		}
-		return tx.deleteInferredRecord(record)
-	})
+	return s.deleteInferredKnowledgeStaged(ctx, id, nil)
 }
 
 func (tx *Tx) removeInferredClaims(progress enrich.Progress) error {

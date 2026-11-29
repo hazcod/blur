@@ -19,6 +19,9 @@ func (j sourceErasure) capturePlanID() string {
 }
 
 func (j sourceErasure) valid() bool {
+	if j.LibraryID != "" || j.Phase == 16 || j.LibraryStage != 0 || j.LibraryPage != 0 || j.LibraryRow != 0 {
+		return j.validInferredEntryErasure()
+	}
 	if !validHash(j.SourceID) || j.RequestedID != "" && (!validHash(j.RequestedID) || j.CaptureScope || j.MeetingID != "" || j.NoteID != "") || j.Phase < 0 || j.Phase > 15 ||
 		j.After != "" && (j.Phase != 2 || !validOpaqueID(j.After)) ||
 		j.Part < 0 || j.Part != 0 && j.Phase != 8 ||

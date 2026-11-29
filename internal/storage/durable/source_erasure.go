@@ -43,6 +43,10 @@ type sourceErasure struct {
 	NoteLast     uint64 `json:"note_last,omitempty"`
 	NoteNext     uint64 `json:"note_next,omitempty"`
 	NoteAt       int64  `json:"note_at,omitempty"`
+	LibraryID    string `json:"library_id,omitempty"`
+	LibraryStage int    `json:"library_stage,omitempty"`
+	LibraryPage  int    `json:"library_page,omitempty"`
+	LibraryRow   int    `json:"library_row,omitempty"`
 }
 
 // Every step and its cursor commit together. No intermediate projection is
@@ -146,7 +150,7 @@ func (s *Store) deleteSourceStagedPreparedIf(ctx context.Context, sourceID strin
 	}()
 	requestedID := sourceID
 	if found {
-		if journal.SourceID != sourceID && journal.RequestedID != sourceID {
+		if journal.LibraryID != "" || journal.SourceID != sourceID && journal.RequestedID != sourceID {
 			return false, ErrDeletionPending
 		}
 	} else {
@@ -274,6 +278,10 @@ func (s *Store) resumePendingSourceDeletion(ctx context.Context) error {
 // coordinator calls it before a retry reads task state for native cleanup;
 // that cleanup was confirmed before the original intent was committed.
 func (s *Store) RecoverSourceDeletion(ctx context.Context) error {
+	return s.recoverSourceDeletion(ctx, nil)
+}
+
+func (s *Store) recoverSourceDeletion(ctx context.Context, afterRead func()) error {
 	if ctx == nil {
 		return &storage.StoreError{Code: storage.Invalid}
 	}
@@ -297,6 +305,12 @@ func (s *Store) RecoverSourceDeletion(ctx context.Context) error {
 	s.state.mu.RUnlock()
 	if err != nil || !found {
 		return err
+	}
+	if afterRead != nil {
+		afterRead()
+	}
+	if journal.LibraryID != "" {
+		return s.resumeInferredKnowledgeErasure(ctx, journal.LibraryID)
 	}
 	return s.deleteSourceStaged(ctx, journal.SourceID, nil)
 }
@@ -416,6 +430,8 @@ func (tx *Tx) eraseSourceStep(journal *sourceErasure) (bool, error) {
 		return tx.meetingPlanErasureStep(journal)
 	case 15:
 		return tx.noteDocumentPlanErasureStep(journal)
+	case 16:
+		return tx.eraseInferredEntryStep(journal)
 	default:
 		return false, ErrCorrupt
 	}
