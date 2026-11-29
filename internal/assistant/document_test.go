@@ -25,6 +25,13 @@ func (c constrainedDocumentCounter) CountInputTokens(_ context.Context, _, user 
 
 type boundedDocumentGenerator struct{ calls int }
 
+type cancelDocumentGenerator struct{ cancel context.CancelFunc }
+
+func (g cancelDocumentGenerator) Generate(context.Context, PackedContext, int) (ModelAnswer, error) {
+	g.cancel()
+	return ModelAnswer{}, ErrAnswer
+}
+
 var errDocumentRepeated = errors.New("document reduction did not converge")
 
 func (g *boundedDocumentGenerator) Generate(_ context.Context, p PackedContext, _ int) (ModelAnswer, error) {
@@ -230,6 +237,31 @@ func TestWholeDocumentAskRejectsUnverifiedModelCitation(t *testing.T) {
 	}
 	if result.Answer.Text == "unverified claim" || len(result.Sources) != 0 || result.GenerationIssue != GenerationInvalidResponse {
 		t.Fatalf("unverified whole-document answer escaped validation: %+v", result)
+	}
+}
+
+func TestWholeDocumentAskRejectsUnverifiedCitationDuringStreaming(t *testing.T) {
+	text := strings.Repeat("Planning detail. ", 2000)
+	id := strings.Repeat("1", 64)
+	part := Evidence{SourceID: id, AppID: "com.example.Browser", Text: text, Document: DocumentProvenance{EditionID: strings.Repeat("b", 64), FamilyID: strings.Repeat("a", 64), Publication: strings.Repeat("c", 64), PartCount: 1, TotalBytes: int64(len(text)), End: int64(len(text))}}
+	generator := &documentTestGenerator{invalid: true}
+	service := NewService(&documentTestRetriever{parts: []Evidence{part}, candidates: []Evidence{part}, byID: map[string]Evidence{id: part}}, generator, documentTestCounter{}, 2048)
+	result, err := service.Ask(context.Background(), "Summarize the whole page")
+	if err != nil || result.GenerationIssue != GenerationInvalidResponse || !result.Answer.InsufficientEvidence || len(result.Sources) != 0 || strings.Contains(result.Answer.Text, "unverified claim") {
+		t.Fatalf("unverified streaming result = %+v, err = %v", result, err)
+	}
+}
+
+func TestWholeDocumentStreamingCancellationIsNotReplacedByRecovery(t *testing.T) {
+	text := strings.Repeat("Planning detail. ", 2000)
+	id := strings.Repeat("1", 64)
+	part := Evidence{SourceID: id, AppID: "com.example.Browser", Text: text, Document: DocumentProvenance{EditionID: strings.Repeat("b", 64), FamilyID: strings.Repeat("a", 64), Publication: strings.Repeat("c", 64), PartCount: 1, TotalBytes: int64(len(text)), End: int64(len(text))}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service := NewService(&documentTestRetriever{parts: []Evidence{part}, candidates: []Evidence{part}}, cancelDocumentGenerator{cancel}, documentTestCounter{}, 2048)
+	result, err := service.Ask(ctx, "Summarize the whole page")
+	if !errors.Is(err, context.Canceled) || result.Answer.Text != "" {
+		t.Fatalf("result = %+v, err = %v; want cancellation", result, err)
 	}
 }
 

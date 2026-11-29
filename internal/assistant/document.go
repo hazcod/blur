@@ -97,6 +97,7 @@ func (s *Service) answerWholeDocument(ctx context.Context, question string, plan
 	var pending []documentInput
 	pendingBytes := 0
 	var partsRead, bytesRead int64
+	var streamingGenerationErr error
 	lastIndex := int64(-1)
 	readOne := func(source Evidence) error {
 		if source.Layer != LayerSource || !validSourceID(source.SourceID) || source.Text == "" || !utf8.ValidString(source.Text) || strings.ContainsRune(source.Text, 0) {
@@ -125,6 +126,9 @@ func (s *Service) answerWholeDocument(ctx context.Context, question string, plan
 			offset = end
 			if pendingBytes >= wholeDocumentMapBytes {
 				if err := reducer.mapAndPush(pending); err != nil {
+					if invalidGroundedResponse(err) || err == ErrSummaryInsufficientEvidence {
+						streamingGenerationErr = err
+					}
 					return err
 				}
 				pending, pendingBytes = nil, 0
@@ -143,9 +147,21 @@ func (s *Service) answerWholeDocument(ctx context.Context, question string, plan
 			return Result{}, ErrAskUnavailable
 		}
 		if err := reader.StreamWholeDocumentParts(ctx, selected, readOne); err != nil {
+			if ctx.Err() != nil {
+				return Result{}, ctx.Err()
+			}
+			if streamingGenerationErr != nil && err == streamingGenerationErr {
+				return documentGenerationFailure(err, plan)
+			}
 			return Result{}, err
 		}
 	} else if err := readOne(selected); err != nil {
+		if ctx.Err() != nil {
+			return Result{}, ctx.Err()
+		}
+		if streamingGenerationErr != nil && err == streamingGenerationErr {
+			return documentGenerationFailure(err, plan)
+		}
 		return Result{}, err
 	}
 	if selected.Document.PartCount > 0 && (partsRead != selected.Document.PartCount || bytesRead != selected.Document.TotalBytes || lastIndex != selected.Document.PartCount-1) {
