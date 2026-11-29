@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -420,6 +421,43 @@ func TestDirectEntityBudgetFallbackWithUnreadCorrectionDoesNotAssertStaleFacts(t
 	if err != nil || !result.CoverageLimited || !result.Answer.InsufficientEvidence || len(result.Sources) != 0 {
 		t.Fatalf("unread correction allowed an unsupported assertion: %+v err=%v", result, err)
 	}
+	// The ordinary topic lookup must honor the same correction authority as
+	// the direct identity shortcut, even when the stale source is an exact hit.
+	lookup := NewClient(store)
+	defer lookup.Close()
+	lookupPlan := assistant.Plan{Kind: assistant.KindLookup, Question: "Who owns project detail 128 for Mira?", Terms: []string{"128", "detail", "mira", "project"}, MatchOnly: true}
+	gotLookup, err := lookup.RetrievePlan(ctx, lookupPlan)
+	if err != nil || !gotLookup.Diagnosis.LibraryRecallLimited {
+		t.Fatalf("topic lookup did not disclose unread correction authority: %+v err=%v", gotLookup.Diagnosis, err)
+	}
+	corrected := false
+	for _, item := range gotLookup.Evidence {
+		if item.SourceID == lastID || strings.Contains(item.Text, lastText) {
+			t.Fatalf("topic lookup returned superseded source with unread correction: %+v", item)
+		}
+		corrected = corrected || strings.Contains(item.Text, "Mira no longer owns the project.")
+	}
+	if !corrected {
+		t.Fatal("topic lookup failed to recover the later correction")
+	}
+	historicalPlan := lookupPlan
+	historicalPlan.Question = "What did I read about Mira project detail 128?"
+	historical, err := lookup.RetrievePlan(ctx, historicalPlan)
+	if err != nil || !slices.ContainsFunc(historical.Evidence, func(item assistant.Evidence) bool { return item.SourceID == lastID }) {
+		t.Fatalf("historical source request lost original evidence: %+v err=%v", historical, err)
+	}
+	mixedPlan := lookupPlan
+	mixedPlan.Question = "What did I read about Mira project detail 128, and who owns it now?"
+	mixed, err := lookup.RetrievePlan(ctx, mixedPlan)
+	if err != nil || slices.ContainsFunc(mixed.Evidence, func(item assistant.Evidence) bool {
+		return item.SourceID == lastID || strings.Contains(item.Text, lastText)
+	}) {
+		t.Fatalf("mixed historical and current request leaked superseded claim: %+v err=%v", mixed, err)
+	}
+	original, err := store.SearchExact(ctx, search.ExactQuery{Terms: []string{"128", "detail", "mira", "project"}, AppID: "editor.app", Domain: "blocked.example", TopK: 3, MaxRows: 48, MaxBytes: search.MaxIndexBytes})
+	if err != nil || len(original.Hits) != 1 || original.Hits[0].SourceID != lastID {
+		t.Fatalf("original source was lost from search: %+v err=%v", original, err)
+	}
 }
 
 func TestDirectEntityBudgetFallbackHonorsDateScope(t *testing.T) {
@@ -461,5 +499,51 @@ func TestDirectInferredFallbackDatesSurvivingSupport(t *testing.T) {
 	got, incomplete, err := client.directInferredFallback(ctx, plan, map[string]bool{current.ContentID(): true})
 	if err != nil || incomplete || len(got) != 0 {
 		t.Fatalf("dated claim survived on out-of-range support: %+v limited=%t err=%v", got, incomplete, err)
+	}
+}
+
+func TestTopicCorrectionWithholdsIndependentContradictorySourceAndFollowup(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	old, entity := directEntityCorrectionSource(t, store, "Mira", "editor.app", "work.example", "Mira owns project Aurora.", now)
+	other, err := capture.SanitizeObservation("editor.app", "work.example", "Mira owns the Aurora project and leads delivery.", 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutObservationAt(ctx, other, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyEnrichment(ctx, enrich.Chunk{SourceID: other.ContentID(), ModelKey: enrich.ModelKey("direct-entity-correction"), End: len(other.Text()), Next: len(other.Text()), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Person, Name: "Mira", Fact: other.Text(), SourceID: other.ContentID()}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CorrectInferredFact(ctx, entity.ID, entity.Facts[0].ID, "Mira no longer owns project Aurora."); err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(store)
+	defer c.Close()
+	plan := assistant.Plan{Kind: assistant.KindLookup, Question: "Who owns the Aurora project for Mira?", Terms: []string{"aurora", "mira", "project"}, MatchOnly: true}
+	got, err := c.RetrievePlan(ctx, plan)
+	if err != nil || !got.Diagnosis.LibraryRecallLimited {
+		t.Fatalf("missing coverage warning: %+v, %v", got, err)
+	}
+	for _, item := range got.Evidence {
+		if item.SourceID == old || item.SourceID == other.ContentID() || strings.Contains(item.Text, other.Text()) {
+			t.Fatalf("contradictory source escaped: %+v", item)
+		}
+	}
+	if !slices.ContainsFunc(got.Evidence, func(e assistant.Evidence) bool {
+		return strings.Contains(e.Text, "Mira no longer owns project Aurora.")
+	}) {
+		t.Fatalf("correction missing: %+v", got)
+	}
+	followup, err := c.RetrieveSources(ctx, plan, []string{other.ContentID()})
+	if err != nil || slices.ContainsFunc(followup.Evidence, func(e assistant.Evidence) bool { return e.SourceID == other.ContentID() }) {
+		t.Fatalf("followup replayed contradictory source: %+v, %v", followup, err)
+	}
+	historical := plan
+	historical.Question = "What did I read today about Mira and Aurora?"
+	prior, err := c.RetrievePlan(ctx, historical)
+	if err != nil || !slices.ContainsFunc(prior.Evidence, func(e assistant.Evidence) bool { return e.SourceID == old || e.SourceID == other.ContentID() }) {
+		t.Fatalf("historical originals missing: %+v, %v", prior, err)
 	}
 }

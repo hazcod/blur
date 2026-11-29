@@ -121,6 +121,7 @@ type storeState struct {
 	publicationMu         sync.RWMutex
 	publicationEpoch      uint64
 	voicePublicationEpoch uint64
+	topicPublicationEpoch uint64
 	knowledgeMu           sync.RWMutex
 	taskMu                sync.RWMutex
 	profileMu             sync.RWMutex
@@ -776,6 +777,9 @@ func (s *Store) updateLocked(ctx context.Context, callback func(*Tx) error) erro
 	}
 	if err == nil && dirty {
 		s.state.publicationEpoch++
+		if safe, _ := ctx.Value(topicSafeAppendKey{}).(bool); !safe {
+			s.state.topicPublicationEpoch++
+		}
 		if voiceDirty {
 			s.state.voicePublicationEpoch++
 		}
@@ -1486,9 +1490,12 @@ func (s *Store) PutObservation(ctx context.Context, observation capture.Sanitize
 }
 
 func (s *Store) PutObservationAt(ctx context.Context, observation capture.SanitizedObservation, capturedAt time.Time) error {
-	if capturedAt.IsZero() || !validCaptureTime(capturedAt) {
+	if ctx == nil || capturedAt.IsZero() || !validCaptureTime(capturedAt) {
 		return &storage.StoreError{Code: storage.Invalid}
 	}
+	// This standalone transaction adds a new immutable source and its exact
+	// index only. It cannot edit a note, correction, receipt or existing source.
+	ctx = context.WithValue(ctx, topicSafeAppendKey{}, true)
 	return s.Update(ctx, func(tx *Tx) error { return tx.PutObservationAt(observation, capturedAt) })
 }
 

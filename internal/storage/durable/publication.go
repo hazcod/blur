@@ -1,5 +1,8 @@
 package durable
 
+// Only fixed, append-only store entry points may carry this private marker.
+type topicSafeAppendKey struct{}
+
 // BeginPublicationRead captures the committed-write epoch without storage IO.
 // All updateLocked callers hold state.mu before taking publicationMu.
 func (s *Store) BeginPublicationRead() (uint64, bool) {
@@ -8,6 +11,34 @@ func (s *Store) BeginPublicationRead() (uint64, bool) {
 
 func (s *Store) BeginVoicePublicationRead() (uint64, bool) {
 	return s.beginPublicationRead(true)
+}
+
+func (s *Store) BeginTopicPublicationRead() (uint64, bool) {
+	if s == nil || s.state == nil || !s.state.mu.TryRLock() {
+		return 0, false
+	}
+	defer s.state.mu.RUnlock()
+	if s.state.closed || s.state.deletionPending.Load() || !s.state.publicationMu.TryRLock() {
+		return 0, false
+	}
+	defer s.state.publicationMu.RUnlock()
+	return s.state.topicPublicationEpoch, true
+}
+
+func (s *Store) PublishTopicRead(epoch uint64, publish func()) bool {
+	if s == nil || s.state == nil || publish == nil || !s.state.mu.TryRLock() {
+		return false
+	}
+	defer s.state.mu.RUnlock()
+	if s.state.closed || s.state.deletionPending.Load() || !s.state.publicationMu.TryRLock() {
+		return false
+	}
+	defer s.state.publicationMu.RUnlock()
+	if s.state.topicPublicationEpoch != epoch {
+		return false
+	}
+	publish()
+	return true
 }
 
 func (s *Store) beginPublicationRead(voice bool) (uint64, bool) {

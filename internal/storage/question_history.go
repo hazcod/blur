@@ -55,3 +55,7 @@ type QuestionHistoryReadWriter interface {
 type VoiceQuestionHistoryReadWriter interface {
 	AppendQuestionAtVoiceRead(context.Context, QuestionRecord, uint64) (next uint64, accepted bool, err error)
 }
+
+type TopicQuestionHistoryReadWriter interface {
+	AppendQuestionAtTopicRead(context.Context, QuestionRecord, uint64) (next uint64, accepted bool, err error)
+}

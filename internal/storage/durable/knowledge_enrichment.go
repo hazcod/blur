@@ -704,22 +704,22 @@ const (
 )
 
 func (s *Store) ListInferredFactsPage(ctx context.Context, entityID string, request knowledge.FactPageRequest) (knowledge.FactPage, error) {
-	page, _, err := s.listInferredFactsPage(ctx, entityID, request, "", false)
+	page, _, err := s.listInferredFactsPage(ctx, entityID, request, "", false, 0, 0)
 	return page, err
 }
 
 func (s *Store) ListInferredFactSnapshot(ctx context.Context, entityID string, request enrich.FactSnapshotRequest) (enrich.FactSnapshotPage, error) {
-	if request.Revision == "" && request.After != "" || request.Revision != "" && request.Revision != "legacy" && !validFactCursorEpoch(request.Revision) {
+	if request.Revision == "" && request.After != "" || request.Revision != "" && request.Revision != "legacy" && !validFactCursorEpoch(request.Revision) || request.MaxReadOps < 0 || request.MaxReadBytes < 0 || (request.MaxReadOps == 0) != (request.MaxReadBytes == 0) || request.MaxReadOps > bolt.MaxTransactionOps || request.MaxReadBytes > bolt.MaxTransactionBytes {
 		return enrich.FactSnapshotPage{}, enrich.ErrInvalid
 	}
-	page, revision, err := s.listInferredFactsPage(ctx, entityID, knowledge.FactPageRequest{After: request.After, Limit: request.Limit}, request.Revision, true)
+	page, revision, err := s.listInferredFactsPage(ctx, entityID, knowledge.FactPageRequest{After: request.After, Limit: request.Limit}, request.Revision, true, request.MaxReadOps, request.MaxReadBytes)
 	if err != nil {
 		return enrich.FactSnapshotPage{}, err
 	}
 	return enrich.FactSnapshotPage{FactPage: page, Revision: revision}, nil
 }
 
-func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, request knowledge.FactPageRequest, expectedRevision string, snapshot bool) (knowledge.FactPage, string, error) {
+func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, request knowledge.FactPageRequest, expectedRevision string, snapshot bool, maxReadOps, maxReadBytes int) (knowledge.FactPage, string, error) {
 	if ctx == nil || !enrich.IsEntityID(entityID) || request.Limit < 1 || request.Limit > knowledge.MaxFacts {
 		return knowledge.FactPage{}, "", enrich.ErrInvalid
 	}
@@ -735,7 +735,12 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 	}
 	page := knowledge.FactPage{Facts: []knowledge.Fact{}}
 	revision := ""
+	var budget *inferredReadBudget
 	err = s.view(ctx, func(reader bolt.Reader) error {
+		if maxReadOps > 0 {
+			budget = &inferredReadBudget{reader: reader, maxOps: maxReadOps, maxBytes: maxReadBytes}
+			reader = budget
+		}
 		record, found, err := s.readInferredRecord(reader, entityID)
 		if err != nil {
 			return err
@@ -922,6 +927,12 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 		}
 		return nil
 	})
+	if budget != nil && budget.exhausted {
+		if ctx.Err() != nil {
+			return knowledge.FactPage{}, "", ctx.Err()
+		}
+		return knowledge.FactPage{}, "", enrich.ErrCapacity
+	}
 	return page, revision, err
 }
 

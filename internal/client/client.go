@@ -890,6 +890,7 @@ func (c *Client) askMemoryWithModeProgress(ctx context.Context, question string,
 		wholeAskRead.epoch, wholeAskStable = fence.BeginPublicationRead()
 	}
 	wholeVoiceRead, wholeVoiceStable := c.beginVoicePublication()
+	wholeTopicRead, wholeTopicStable := c.beginTopicPublication()
 	var result assistant.Result
 	if text, calculated := assistant.Calculate(question); calculated {
 		result = assistant.Result{Answer: assistant.Answer{Text: text}, Direct: true, General: true, Plan: assistant.Plan{Question: question}}
@@ -899,9 +900,14 @@ func (c *Client) askMemoryWithModeProgress(ctx context.Context, question string,
 	if err != nil {
 		return assistant.Result{}, err
 	}
-	if (result.Plan.Kind == assistant.KindTime || recordedAnswerNeedsPublication(result)) && result.Publication == nil {
+	voiceAnswer := recordedAnswerNeedsPublication(result)
+	_, hasInferredRepository := c.inferredRepository()
+	topicAuthorityRead := hasInferredRepository && !voiceAnswer && (result.Plan.Kind == assistant.KindLookup || result.Plan.SubjectFollowup) && !result.Plan.WholeDocument && !result.Plan.Conversation && len(result.Plan.TechnicalSubjects) == 0 && !topicRequestsHistoricalSource(result.Plan.Question)
+	if (result.Plan.Kind == assistant.KindTime || voiceAnswer || topicAuthorityRead) && result.Publication == nil {
 		read, stable := wholeAskRead, wholeAskStable
-		if result.Plan.Kind != assistant.KindTime {
+		if topicAuthorityRead {
+			read, stable = wholeTopicRead, wholeTopicStable
+		} else if result.Plan.Kind != assistant.KindTime {
 			voiceOnly, err := c.recordedAnswerVoiceOnly(askCtx, result)
 			if err != nil {
 				return assistant.Result{}, err

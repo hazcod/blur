@@ -30,6 +30,15 @@ func (c *Client) beginVoicePublication() (memoryReadPublication, bool) {
 	return c.beginMemoryPublication()
 }
 
+func (c *Client) beginTopicPublication() (memoryReadPublication, bool) {
+	if c != nil {
+		if topic, ok := c.data.(storage.TopicReadPublicationFence); ok {
+			return c.beginPublication(topicPublicationFence{topic})
+		}
+	}
+	return c.beginMemoryPublication()
+}
+
 func (c *Client) beginPublication(fence storage.ReadPublicationFence) (memoryReadPublication, bool) {
 	if c == nil {
 		return memoryReadPublication{}, false
@@ -90,6 +99,23 @@ func (r memoryReadPublication) publish(c *Client, install func()) bool {
 
 type voicePublicationFence struct {
 	storage.VoiceReadPublicationFence
+}
+
+type topicPublicationFence struct {
+	storage.TopicReadPublicationFence
+}
+
+func (f topicPublicationFence) BeginPublicationRead() (uint64, bool) {
+	return f.BeginTopicPublicationRead()
+}
+func (f topicPublicationFence) PublishRead(epoch uint64, install func()) bool {
+	return f.PublishTopicRead(epoch, install)
+}
+func (f topicPublicationFence) AppendQuestionAtRead(ctx context.Context, record storage.QuestionRecord, epoch uint64) (uint64, bool, error) {
+	if writer, ok := f.TopicReadPublicationFence.(storage.TopicQuestionHistoryReadWriter); ok {
+		return writer.AppendQuestionAtTopicRead(ctx, record, epoch)
+	}
+	return 0, false, nil
 }
 
 func (f voicePublicationFence) BeginPublicationRead() (uint64, bool) {

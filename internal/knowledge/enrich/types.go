@@ -117,6 +117,10 @@ type FactSnapshotRequest struct {
 	After    string
 	Revision string
 	Limit    int
+	// Optional physical read limits; both must be set together. Exhaustion
+	// returns ErrCapacity without publishing a partial page.
+	MaxReadOps   int
+	MaxReadBytes int
 }
 
 type FactSnapshotPage struct {

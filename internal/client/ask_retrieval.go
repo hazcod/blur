@@ -17,6 +17,7 @@ import (
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/knowledge"
+	"github.com/hazcod/blur/internal/knowledge/enrich"
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/semantic"
 	"github.com/hazcod/blur/internal/storage"
@@ -527,8 +528,23 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 	var topicLibrary []assistant.Evidence
 	var supersededTopicSources []string
 	var topicLibraryLimited bool
-	if plan.Kind == assistant.KindLookup && !voiceRequested && !plan.WholeDocument && !plan.Conversation && len(plan.TechnicalSubjects) == 0 {
-		topicLibrary, topicLibraryLimited, supersededTopicSources, err = c.inferredTopicEvidence(ctx, plan)
+	var topicRead memoryReadPublication
+	var topicReadActive bool
+	var authority *topicAuthority
+	if plan.Kind == assistant.KindLookup && !voiceRequested && !plan.WholeDocument && !plan.Conversation && len(plan.TechnicalSubjects) == 0 && !topicRequestsHistoricalSource(plan.Question) {
+		if repository, ok := c.inferredRepository(); ok {
+			var stable bool
+			topicRead, stable = c.beginTopicPublication()
+			if !stable {
+				return assistant.Retrieval{}, ErrMemoryChanging
+			}
+			topicReadActive = true
+			reader, _ := c.data.(enrich.FactSnapshotReader)
+			authority = newTopicAuthority(repository, reader)
+		}
+		if authority != nil {
+			topicLibrary, topicLibraryLimited, supersededTopicSources, err = c.inferredTopicEvidenceWithAuthority(ctx, plan, authority)
+		}
 		if err != nil {
 			return assistant.Retrieval{}, err
 		}
@@ -587,6 +603,14 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 		return assistant.Retrieval{}, err
 	}
 	if plan.Kind == assistant.KindLookup && !voiceRequested && !plan.WholeDocument && !plan.Conversation {
+		if topicReadActive {
+			var sourceLimited bool
+			retrieval.Evidence, sourceLimited, err = authority.filterSources(ctx, retrieval.Evidence)
+			if err != nil {
+				return assistant.Retrieval{}, err
+			}
+			topicLibraryLimited = topicLibraryLimited || sourceLimited
+		}
 		if len(supersededTopicSources) > 0 {
 			superseded := make(map[string]bool, len(supersededTopicSources))
 			for _, sourceID := range supersededTopicSources {
@@ -625,6 +649,9 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 			retrieval.Diagnosis.AppKnown = true
 			break
 		}
+	}
+	if topicReadActive && !topicRead.publish(c, func() {}) {
+		return assistant.Retrieval{}, ErrMemoryChanging
 	}
 	return retrieval, nil
 }

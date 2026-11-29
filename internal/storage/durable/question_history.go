@@ -80,22 +80,36 @@ func validQuestionRow(row questionRow) bool {
 // live source are dropped, in the same transaction as the write, so a late
 // answer cannot re-link a source that was just erased.
 func (s *Store) AppendQuestion(ctx context.Context, record storage.QuestionRecord) error {
-	_, _, err := s.appendQuestion(ctx, record, nil, false)
+	_, _, err := s.appendQuestion(ctx, record, nil, questionReadAll)
 	return err
 }
 
 func (s *Store) AppendQuestionAtRead(ctx context.Context, record storage.QuestionRecord, epoch uint64) (uint64, bool, error) {
-	return s.appendQuestion(ctx, record, &epoch, false)
+	return s.appendQuestion(ctx, record, &epoch, questionReadAll)
 }
 
 func (s *Store) AppendQuestionAtVoiceRead(ctx context.Context, record storage.QuestionRecord, epoch uint64) (uint64, bool, error) {
-	return s.appendQuestion(ctx, record, &epoch, true)
+	return s.appendQuestion(ctx, record, &epoch, questionReadVoice)
 }
 
-func (s *Store) appendQuestion(ctx context.Context, record storage.QuestionRecord, expected *uint64, voice bool) (uint64, bool, error) {
+func (s *Store) AppendQuestionAtTopicRead(ctx context.Context, record storage.QuestionRecord, epoch uint64) (uint64, bool, error) {
+	return s.appendQuestion(ctx, record, &epoch, questionReadTopic)
+}
+
+type questionReadKind uint8
+
+const (
+	questionReadAll questionReadKind = iota
+	questionReadVoice
+	questionReadTopic
+)
+
+func (s *Store) appendQuestion(ctx context.Context, record storage.QuestionRecord, expected *uint64, kind questionReadKind) (uint64, bool, error) {
 	if ctx == nil || !storage.ValidQuestionText(record.Question) || !validQuestionKind(record.PlanKind) || !validCaptureTime(record.AskedAt) {
 		return 0, false, &storage.StoreError{Code: storage.Invalid}
 	}
+	// Convenience history cannot change source or correction authority.
+	ctx = context.WithValue(ctx, topicSafeAppendKey{}, true)
 	cited := make([]string, 0, len(record.SourceIDs))
 	for _, id := range record.SourceIDs {
 		if validHash(id) && !slices.Contains(cited, id) {
@@ -111,8 +125,10 @@ func (s *Store) appendQuestion(ctx context.Context, record storage.QuestionRecor
 	err := s.Update(ctx, func(tx *Tx) error {
 		// Update owns publicationMu through commit and epoch advancement.
 		current := s.state.publicationEpoch
-		if voice {
+		if kind == questionReadVoice {
 			current = s.state.voicePublicationEpoch
+		} else if kind == questionReadTopic {
+			current = s.state.topicPublicationEpoch
 		}
 		if expected != nil && current != *expected {
 			return nil
@@ -134,7 +150,7 @@ func (s *Store) appendQuestion(ctx context.Context, record storage.QuestionRecor
 			return err
 		}
 		next, accepted = current, true
-		if !voice {
+		if kind == questionReadAll {
 			next++
 		}
 		return nil

@@ -449,6 +449,15 @@ func (c *Client) inferredTopicEvidence(ctx context.Context, plan assistant.Plan)
 	if !ok || len(plan.Terms) == 0 {
 		return nil, false, nil, nil
 	}
+	reader, _ := c.data.(enrich.FactSnapshotReader)
+	return c.inferredTopicEvidenceWithAuthority(ctx, plan, newTopicAuthority(repository, reader))
+}
+
+func (c *Client) inferredTopicEvidenceWithAuthority(ctx context.Context, plan assistant.Plan, authority *topicAuthority) ([]assistant.Evidence, bool, []string, error) {
+	if len(plan.Terms) == 0 {
+		return nil, false, nil, nil
+	}
+	repository := authority.repository
 	queries := topicKnowledgeQueries(plan.Terms, plan.Question)
 	entities := make([]knowledge.Entity, 0, maxTopicKnowledgeCandidates)
 	limited := false
@@ -509,6 +518,7 @@ func (c *Client) inferredTopicEvidence(ctx context.Context, plan assistant.Plan)
 			}
 		}
 	}
+	authority.discoveryLimited = limited
 	seen := make(map[string]bool, len(entities))
 	filtered := entities[:0]
 	for _, entity := range entities {
@@ -523,15 +533,38 @@ func (c *Client) inferredTopicEvidence(ctx context.Context, plan assistant.Plan)
 		filtered = append(filtered, entity)
 	}
 	entities = filtered
+	var checkedEntities []knowledge.Entity
+	var supersededSources []string
+	for _, entity := range entities {
+		checked, superseded, complete, err := authority.project(ctx, entity)
+		if err != nil {
+			return nil, limited, nil, err
+		}
+		limited = limited || !complete
+		authority.discoveryLimited = authority.discoveryLimited || !complete
+		supersededSources = append(supersededSources, superseded...)
+		if len(checked.Facts) > 0 || len(checked.OpenLoops) > 0 {
+			checkedEntities = append(checkedEntities, checked)
+		}
+	}
+	entities = checkedEntities
 	// Correction authority survives date projection. An undated correction
 	// cannot answer "today", but its replaced capture must not reappear as
 	// current truth when that correction is excluded from the dated evidence.
-	supersededSources := supersededLibrarySources(entities)
+	supersededSources = append(supersededSources, supersededLibrarySources(entities)...)
 	// Only a whole-name match carries correction authority over captures, so
 	// name-part matches join after the supersession list is final.
 	for _, entity := range partMatches {
 		if !slices.ContainsFunc(entities, func(have knowledge.Entity) bool { return have.ID == entity.ID }) {
-			entities = append(entities, entity)
+			checked, _, complete, err := authority.project(ctx, entity)
+			if err != nil {
+				return nil, limited, nil, err
+			}
+			limited = limited || !complete
+			authority.discoveryLimited = authority.discoveryLimited || !complete
+			if len(checked.Facts) > 0 || len(checked.OpenLoops) > 0 {
+				entities = append(entities, checked)
+			}
 		}
 	}
 	entities, err := c.datedLibraryEntities(ctx, plan, entities)

@@ -163,6 +163,35 @@ func TestInferredFactSnapshotRejectsUnboundContinuation(t *testing.T) {
 	}
 }
 
+func TestInferredFactSnapshotHonorsPhysicalReadBudget(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xe6), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
+	seedSparseInferredFacts(t, s, id, 3, 1)
+	for _, request := range []enrich.FactSnapshotRequest{
+		{Limit: 2, MaxReadOps: 1, MaxReadBytes: 6 << 20},
+		{Limit: 2, MaxReadOps: 100, MaxReadBytes: 1},
+	} {
+		page, err := s.ListInferredFactSnapshot(ctx, id, request)
+		if !errors.Is(err, enrich.ErrCapacity) || len(page.Facts) != 0 || page.Revision != "" || page.Next != "" {
+			t.Fatalf("budget exhaustion published a partial snapshot: page=%+v err=%v", page, err)
+		}
+	}
+	page, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{Limit: 2, MaxReadOps: 100, MaxReadBytes: 6 << 20})
+	if err != nil || len(page.Facts) != 2 || page.Revision == "" {
+		t.Fatalf("bounded snapshot did not succeed: %+v %v", page, err)
+	}
+	for _, request := range []enrich.FactSnapshotRequest{{Limit: 1, MaxReadOps: 1}, {Limit: 1, MaxReadBytes: 1}, {Limit: 1, MaxReadOps: -1, MaxReadBytes: 1}} {
+		if _, err := s.ListInferredFactSnapshot(ctx, id, request); !errors.Is(err, enrich.ErrInvalid) {
+			t.Fatalf("invalid budget accepted: %+v %v", request, err)
+		}
+	}
+}
+
 func TestOverflowConfirmationPreservesLegacyFactCursor(t *testing.T) {
 	ctx := context.Background()
 	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xe6), CreateNew)

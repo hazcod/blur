@@ -15,3 +15,10 @@ type VoiceReadPublicationFence interface {
 	BeginVoicePublicationRead() (uint64, bool)
 	PublishVoiceRead(epoch uint64, publish func()) bool
 }
+
+// TopicReadPublicationFence invalidates correction-sensitive topic reads for
+// authority changes while allowing independent new observations to arrive.
+type TopicReadPublicationFence interface {
+	BeginTopicPublicationRead() (uint64, bool)
+	PublishTopicRead(epoch uint64, publish func()) bool
+}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/hazcod/blur/internal/appidentity"
 	"github.com/hazcod/blur/internal/assistant"
+	"github.com/hazcod/blur/internal/knowledge/enrich"
 )
 
 // RetrieveSources is a bounded read of an earlier answer's handles, never a
@@ -60,27 +61,6 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 			return assistant.Retrieval{}, err
 		}
 		result = fresh
-		if plan.Scope.IsZero() {
-			// Current library corrections remain authoritative for unbounded
-			// subject questions; they cannot establish what happened inside a
-			// newly requested historical window.
-			derived, err := c.inferredEntityEvidence(ctx, plan, &result.Diagnosis)
-			if err != nil {
-				return assistant.Retrieval{}, err
-			}
-			seen := make(map[string]bool)
-			var evidence []assistant.Evidence
-			for _, item := range append(derived, fresh.Evidence...) {
-				if len(evidence) >= assistant.MaxEvidenceItems {
-					break
-				}
-				if !seen[item.SourceID] && followupSourceInScope(item, plan) {
-					evidence = append(evidence, item)
-					seen[item.SourceID] = true
-				}
-			}
-			result.Evidence = evidence
-		}
 	} else if plan.Kind == assistant.KindTime {
 		direct, handled, err := c.AnswerDirect(ctx, plan)
 		if err != nil {
@@ -96,6 +76,32 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		if err != nil {
 			return assistant.Retrieval{}, err
 		}
+		// Rehydrated citations are current claims unless the user explicitly
+		// requests the original. Re-check authority before replaying them.
+		if !topicRequestsHistoricalSource(plan.Question) {
+			if repository, ok := c.inferredRepository(); ok {
+				read, stable := c.beginTopicPublication()
+				if !stable {
+					return assistant.Retrieval{}, ErrMemoryChanging
+				}
+				reader, _ := c.data.(enrich.FactSnapshotReader)
+				authority := newTopicAuthority(repository, reader)
+				_, limited, _, err := c.inferredTopicEvidenceWithAuthority(ctx, plan, authority)
+				if err != nil {
+					return assistant.Retrieval{}, err
+				}
+				if len(plan.Terms) == 0 {
+					authority.discoveryLimited = true
+				}
+				var filtered bool
+				raw, filtered, err = authority.filterSources(ctx, raw)
+				if err != nil {
+					return assistant.Retrieval{}, err
+				}
+				publication = &memoryAnswerPublication{client: c, read: read}
+				result.Diagnosis.LibraryRecallLimited = limited || filtered
+			}
+		}
 		for _, item := range raw {
 			if !plan.Scope.Explicit && item.AppID != appidentity.BundleID && followupSourceInScope(item, plan) {
 				result.Evidence = append(result.Evidence, item)
@@ -108,7 +114,9 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		if err != nil {
 			return assistant.Retrieval{}, err
 		}
+		limited := result.Diagnosis.LibraryRecallLimited
 		result.Diagnosis = fresh.Diagnosis
+		result.Diagnosis.LibraryRecallLimited = result.Diagnosis.LibraryRecallLimited || limited
 		var selected []assistant.Evidence
 		for _, item := range fresh.Evidence {
 			if slices.Contains(ids, item.SourceID) || plan.Kind == assistant.KindEntity && item.Origin == assistant.OriginUserCorrection {
