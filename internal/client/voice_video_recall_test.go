@@ -68,6 +68,26 @@ func TestVideoRecallIncludesRecentSavedVoiceOutsideWebsiteScope(t *testing.T) {
 	t.Fatal("website-scoped video question excluded the saved voice transcript")
 }
 
+func TestVideoVoiceFollowupKeepsUnverifiedAssociation(t *testing.T) {
+	f, voiceID := savedVoiceVideoFixture(t)
+	question := "What was my youtube video about?"
+	first, err := f.c.AskMemory(t.Context(), question)
+	if err != nil || first.Answer.InsufficientEvidence || len(first.Sources) != 1 || first.Sources[0].SourceID != voiceID {
+		t.Fatalf("fixture missing voice source: %+v err=%v", first, err)
+	}
+	history := quickHistoryTurns(appendQuickConversation(nil, question, first))
+	got, err := f.c.AskMemoryWithHistory(t.Context(), "Make it shorter", history)
+	if err != nil || got.Answer.InsufficientEvidence || len(got.Sources) != 1 || got.Sources[0].SourceID != voiceID || !got.Sources[0].AssociationUnverified || !got.CoverageLimited {
+		t.Fatalf("video follow-up lost its qualified voice association: %+v err=%v", got, err)
+	}
+	changed := first.Plan
+	changed.Question, changed.ReferenceQuestion, changed.Domains = "Make it shorter", question, []string{"wikipedia.org"}
+	other, err := f.c.RetrieveSources(t.Context(), changed, first.Answer.SourceIDs)
+	if err != nil || len(other.Evidence) != 0 {
+		t.Fatalf("video follow-up crossed a changed website scope: %+v err=%v", other.Evidence, err)
+	}
+}
+
 func TestVideoRecallDoesNotPresentBrowserChromeAsSpokenContent(t *testing.T) {
 	f, _ := savedVoiceVideoFixture(t)
 	f.c.askNow = func() time.Time { return f.now.Add(6 * time.Hour) }

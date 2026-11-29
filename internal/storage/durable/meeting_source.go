@@ -18,16 +18,22 @@ func (s *Store) MeetingForSource(ctx context.Context, sourceID string) (meetings
 // transcript segment or a user-authored note. It applies the same
 // authentication as MeetingForSource.
 func (s *Store) MeetingRecordKindForSource(ctx context.Context, sourceID string) (meetings.RecordKind, bool, error) {
-	_, kind, found, err := s.meetingRecordForSource(ctx, sourceID)
-	return kind, found, err
+	_, record, found, err := s.meetingRecordForSource(ctx, sourceID)
+	return record.Record.Kind, found, err
 }
 
-func (s *Store) meetingRecordForSource(ctx context.Context, sourceID string) (meetings.Meeting, meetings.RecordKind, bool, error) {
+func (s *Store) MeetingRecordForSource(ctx context.Context, sourceID string) (meetings.Meeting, meetings.StoredRecord, bool, error) {
+	return s.meetingRecordForSource(ctx, sourceID)
+}
+
+var _ meetings.SourceRecordReader = (*Store)(nil)
+
+func (s *Store) meetingRecordForSource(ctx context.Context, sourceID string) (meetings.Meeting, meetings.StoredRecord, bool, error) {
 	if ctx == nil || !validHash(sourceID) {
-		return meetings.Meeting{}, "", false, meetings.ErrInvalid
+		return meetings.Meeting{}, meetings.StoredRecord{}, false, meetings.ErrInvalid
 	}
 	var result meetings.Meeting
-	var resultKind meetings.RecordKind
+	var resultRecord meetings.StoredRecord
 	found := false
 	err := s.view(ctx, func(reader bolt.Reader) error {
 		o, live, err := s.getObservationReader(reader, sourceID)
@@ -91,11 +97,11 @@ func (s *Store) meetingRecordForSource(ctx context.Context, sourceID string) (me
 		if _, _, err := validateMeetingRecord(h, record); err != nil {
 			return ErrCorrupt
 		}
-		result, resultKind, found = h.Meeting, record.Kind, true
+		result, resultRecord, found = h.Meeting, meetings.StoredRecord{Sequence: row.Sequence, Record: record, SourceID: sourceID}, true
 		return nil
 	})
 	if err != nil {
-		return meetings.Meeting{}, "", false, err
+		return meetings.Meeting{}, meetings.StoredRecord{}, false, err
 	}
-	return result, resultKind, found, nil
+	return result, resultRecord, found, nil
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/knowledge"
 	"github.com/hazcod/blur/internal/knowledge/enrich"
+	"github.com/hazcod/blur/internal/meetings"
 )
 
 // RetrieveSources is a bounded read of an earlier answer's handles, never a
@@ -92,8 +93,26 @@ func (c *Client) retrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		anchoredCorrections := make(map[string][]assistant.Evidence)
 		wholeSubjectCorrections := make(map[string]bool)
 		var scopedOriginals []assistant.Evidence
+		var voiceAnchors []assistant.Evidence
+		voiceDirect := false
 		var followupAuthority *topicAuthority
 		historical := topicRequestsHistoricalSource(plan.Question)
+		voiceFollowup := asksRecordedContent(plan)
+		if !voiceFollowup && plan.ReferenceQuestion != "" {
+			reference := plan
+			reference.Question = plan.ReferenceQuestion
+			voiceFollowup = asksRecordedContent(reference)
+		}
+		if voiceFollowup {
+			// A source's meeting-looking app ID is not proof that it belongs
+			// to a recording. Reselect through the authenticated voice path.
+			raw = nil
+			voiceAnchors, publication, err = c.citedVoiceSources(ctx, plan, ids)
+			if err != nil {
+				return assistant.Retrieval{}, err
+			}
+			voiceDirect = publication != nil
+		}
 		if !plan.WholeDocument && historical && len(subjects) > 0 {
 			originals, guard, limited, err := c.correctionOriginals(ctx, plan, ids, subjects)
 			if err != nil {
@@ -109,7 +128,7 @@ func (c *Client) retrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		}
 		// Rehydrated citations are current claims unless the user explicitly
 		// requests the original. Re-check authority before replaying them.
-		if !plan.WholeDocument && !historical {
+		if !plan.WholeDocument && !historical && !voiceFollowup {
 			if repository, ok := c.inferredRepository(); ok {
 				read, stable := c.beginTopicPublication()
 				if !stable {
@@ -213,12 +232,38 @@ func (c *Client) retrieveSources(ctx context.Context, plan assistant.Plan, ids [
 				result.Evidence = append(result.Evidence, item)
 			}
 		}
+		result.Evidence = append(result.Evidence, voiceAnchors...)
 		// Current summaries/corrections may use app-owned synthetic handles. A
 		// fresh selection replaces only the anchored items; it never admits the
 		// whole recent window to a request to rewrite an earlier answer.
-		fresh, err := c.RetrievePlan(ctx, plan)
-		if err != nil {
-			return assistant.Retrieval{}, err
+		freshPlan := plan
+		if voiceFollowup && !asksRecordedContent(plan) && plan.ReferenceQuestion != "" {
+			freshPlan.Question = plan.ReferenceQuestion
+		}
+		var fresh assistant.Retrieval
+		if voiceFollowup && voiceDirect {
+			// The authenticated source reader already checked every cited
+			// record. Do not let a new search page or model call displace it.
+			pending, err := c.ExactIndexPending(ctx)
+			if err != nil {
+				return assistant.Retrieval{}, err
+			}
+			fresh.Evidence = voiceAnchors
+			fresh.Diagnosis.VoiceRequested = true
+			fresh.Diagnosis.VoiceRecallLimited = len(voiceAnchors) < len(uniqueStrings(ids))
+			fresh.Diagnosis.IndexingPending = pending
+			fresh.Diagnosis.AppKnown = true
+			fresh.Diagnosis.SourcesInScope = len(voiceAnchors)
+			fresh.Diagnosis.CaptureIssue = captureIssueForHealth(c.CaptureHealth())
+			if state := c.captureStateReader(); state != nil {
+				running, since := state()
+				fresh.Diagnosis.CapturePaused, fresh.Diagnosis.PausedSince = !running, since
+			}
+		} else {
+			fresh, err = c.RetrievePlan(ctx, freshPlan)
+			if err != nil {
+				return assistant.Retrieval{}, err
+			}
 		}
 		if followupAuthority != nil {
 			var cited []assistant.Evidence
@@ -247,6 +292,9 @@ func (c *Client) retrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		limited := result.Diagnosis.LibraryRecallLimited
 		result.Diagnosis = fresh.Diagnosis
 		result.Diagnosis.LibraryRecallLimited = result.Diagnosis.LibraryRecallLimited || limited
+		for _, item := range voiceAnchors {
+			result.Diagnosis.VoiceAssociationUnverified = result.Diagnosis.VoiceAssociationUnverified || item.AssociationUnverified
+		}
 		var selected []assistant.Evidence
 		for _, item := range fresh.Evidence {
 			if item.Origin == assistant.OriginUserCorrection && (plan.Kind != assistant.KindEntity || len(subjects) > 0) && !wholeSubjectCorrections[item.SourceID] && !slices.Contains(ids, item.SourceID) {
@@ -316,6 +364,80 @@ func (c *Client) retrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		return assistant.Retrieval{}, ErrMemoryChanging
 	}
 	return result, nil
+}
+
+// citedVoiceSources authenticates the exact cited records rather than relying
+// on their presence in a new bounded search page. Adapters without direct
+// source resolution continue through the existing authenticated search path.
+func (c *Client) citedVoiceSources(ctx context.Context, plan assistant.Plan, ids []string) ([]assistant.Evidence, assistant.PublicationGuard, error) {
+	if !c.CanUseMeetings() {
+		return nil, nil, nil
+	}
+	reader, ok := c.data.(meetings.SourceRecordReader)
+	if !ok {
+		return nil, nil, nil
+	}
+	read, stable := c.beginVoicePublication()
+	if !stable {
+		return nil, nil, ErrMemoryChanging
+	}
+	reference := plan
+	if reference.ReferenceQuestion != "" {
+		reference.Question = reference.ReferenceQuestion
+	}
+	sourceScope := plan
+	if !asksAboutSavedRecording(reference) && reference.ReferenceQuestion != "" && len(plan.AppIDs)+len(plan.Domains) > 0 {
+		// A website filter on the original video question identifies the
+		// screen, not this separately recorded audio. Only retain that
+		// association when the follow-up has not changed the source scope.
+		apps, err := c.KnownApps(ctx)
+		if err == nil {
+			original, err := assistant.PlanQuestion(reference.Question, c.AskTime(), apps)
+			if err == nil && slices.Equal(original.AppIDs, plan.AppIDs) && slices.Equal(original.Domains, plan.Domains) {
+				sourceScope.AppIDs, sourceScope.Domains = nil, nil
+			}
+		}
+	}
+	// Identifier support is checked against the full authenticated title
+	// below; the display label can be truncated before that identifier.
+	sourceScope.TechnicalSubjects = nil
+	var result []assistant.Evidence
+	seen := make(map[string]bool)
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		meeting, row, found, err := reader.MeetingRecordForSource(ctx, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !found {
+			continue
+		}
+		if meeting.Validate() != nil || row.SourceID != id || row.Sequence == 0 {
+			return nil, nil, ErrInvalidRequest
+		}
+		item, err := c.meetingSummaryEvidence(ctx, meeting, row)
+		if err != nil {
+			if !read.publish(c, func() {}) {
+				return nil, nil, ErrMemoryChanging
+			}
+			return nil, nil, err
+		}
+		if row.Record.Kind == meetings.TranscriptFinal {
+			// Archived transcript observations are indexed at finalization;
+			// keep the same source timestamp used by the original Ask result.
+			item.CapturedAt, item.EndAt = item.EndAt, time.Time{}
+		}
+		if !plan.Scope.Start.IsZero() && item.CapturedAt.Before(plan.Scope.Start) || !plan.Scope.End.IsZero() && !item.CapturedAt.Before(plan.Scope.End) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, meeting.Title) || !followupSourceInScope(item, sourceScope) {
+			continue
+		}
+		item.AppName = meetingEvidenceAppName(row.Record.Kind, meeting.Title)
+		item.AssociationUnverified = !asksAboutSavedRecording(reference)
+		result = append(result, item)
+	}
+	return result, &memoryAnswerPublication{client: c, read: read}, nil
 }
 
 // Subject hints are navigation aids, not authority. Every returned fact must

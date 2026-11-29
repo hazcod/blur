@@ -101,6 +101,12 @@ type RecordPage struct {
 	More    bool
 }
 
+// SourceRecordReader resolves an original source through authenticated live
+// meeting membership without scanning the recording's ordinal history.
+type SourceRecordReader interface {
+	MeetingRecordForSource(context.Context, string) (Meeting, StoredRecord, bool, error)
+}
+
 // AgendaTail is a bounded live view, independent of forward history pages.
 // Cursor is the last allocated ordinal, including erased slots, and is used
 // only for subsequent append polling. Older means earlier ordinal slots remain

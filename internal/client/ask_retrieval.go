@@ -531,7 +531,7 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 	var topicRead memoryReadPublication
 	var topicReadActive bool
 	var authority *topicAuthority
-	if plan.Kind == assistant.KindLookup && !voiceRequested && !plan.WholeDocument && !plan.Conversation && len(plan.TechnicalSubjects) == 0 && !topicRequestsHistoricalSource(plan.Question) {
+	if plan.Kind == assistant.KindLookup && !voiceRequested && !plan.WholeDocument && !plan.Conversation && !topicRequestsHistoricalSource(plan.Question) {
 		if repository, ok := c.inferredRepository(); ok {
 			var stable bool
 			topicRead, stable = c.beginTopicPublication()
@@ -542,7 +542,7 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 			reader, _ := c.data.(enrich.FactSnapshotReader)
 			authority = newTopicAuthority(repository, reader)
 		}
-		if authority != nil {
+		if authority != nil && len(plan.TechnicalSubjects) == 0 {
 			topicLibrary, topicLibraryLimited, supersededTopicSources, err = c.inferredTopicEvidenceWithAuthority(ctx, plan, authority)
 		}
 		if err != nil {
@@ -604,10 +604,24 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 	}
 	if plan.Kind == assistant.KindLookup && !voiceRequested && !plan.WholeDocument && !plan.Conversation {
 		if topicReadActive {
+			original := retrieval.Evidence
+			if len(plan.TechnicalSubjects) > 0 {
+				if err := prepareTechnicalAuthority(ctx, authority, original); err != nil {
+					return assistant.Retrieval{}, err
+				}
+			}
 			var sourceLimited bool
 			retrieval.Evidence, sourceLimited, err = authority.filterSources(ctx, retrieval.Evidence)
 			if err != nil {
 				return assistant.Retrieval{}, err
+			}
+			if len(plan.TechnicalSubjects) > 0 {
+				var correctionLimited bool
+				retrieval.Evidence, correctionLimited, err = c.technicalCorrectionEvidence(ctx, plan, authority, original, retrieval.Evidence)
+				if err != nil {
+					return assistant.Retrieval{}, err
+				}
+				sourceLimited = sourceLimited || correctionLimited
 			}
 			topicLibraryLimited = topicLibraryLimited || sourceLimited
 		}
@@ -626,6 +640,17 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 		}
 		retrieval.Evidence = uniqueEvidence(append(topicLibrary, retrieval.Evidence...), technicalEvidenceLimit(plan))
 		retrieval.Diagnosis.LibraryRecallLimited = retrieval.Diagnosis.LibraryRecallLimited || topicLibraryLimited
+		if technicalComparison(plan) {
+			retrieval.Diagnosis.MissingTechnicalSubjects = nil
+			for _, subject := range plan.TechnicalSubjects {
+				if !slices.ContainsFunc(retrieval.Evidence, func(item assistant.Evidence) bool { return slices.Contains(item.TechnicalSubjects, subject) }) {
+					retrieval.Diagnosis.MissingTechnicalSubjects = append(retrieval.Diagnosis.MissingTechnicalSubjects, subject)
+				}
+			}
+			if len(retrieval.Diagnosis.MissingTechnicalSubjects) > 0 {
+				retrieval.Diagnosis.SemanticIssue = "limited"
+			}
+		}
 	}
 	if (plan.Kind == assistant.KindLookup || plan.Kind == assistant.KindEntity) && !voiceRequested && !plan.WholeDocument && !plan.Conversation && len(plan.TechnicalSubjects) == 0 {
 		// Once a saved source already answers the topic, do not make Ask run a

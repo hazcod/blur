@@ -24,6 +24,10 @@ func TestMeetingForSourceResolvesOnlyAuthenticatedLiveMembership(t *testing.T) {
 	if err != nil || !found || resolved.ID != m.ID || resolved.RecordCount != 1 {
 		t.Fatal("real source membership did not resolve", resolved, found, err)
 	}
+	resolved, row, found, err := s.MeetingRecordForSource(ctx, receipt.SourceID)
+	if err != nil || !found || resolved.ID != m.ID || row.SourceID != receipt.SourceID || row.Record != r || row.Sequence != 1 {
+		t.Fatal("authenticated source record did not resolve", resolved, row, found, err)
+	}
 	spoof, err := capture.SanitizeObservation(meetingAppID, "forged.meeting.local", "Looks like a voice source", 1024)
 	if err != nil {
 		t.Fatal(err)
@@ -34,11 +38,17 @@ func TestMeetingForSourceResolvesOnlyAuthenticatedLiveMembership(t *testing.T) {
 	if _, found, err := s.MeetingForSource(ctx, spoof.ContentID()); err != nil || found {
 		t.Fatal("app/domain spoof granted meeting membership", found, err)
 	}
+	if _, _, found, err := s.MeetingRecordForSource(ctx, spoof.ContentID()); err != nil || found {
+		t.Fatal("app/domain spoof granted a record", found, err)
+	}
 	if err := s.DeleteMeeting(ctx, m.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, found, err := s.MeetingForSource(ctx, receipt.SourceID); err != nil || found {
 		t.Fatal("deleted source resolved its old session", found, err)
+	}
+	if _, _, found, err := s.MeetingRecordForSource(ctx, receipt.SourceID); err != nil || found {
+		t.Fatal("deleted source resolved its old record", found, err)
 	}
 }
 
@@ -67,5 +77,8 @@ func TestMeetingForSourceRejectsMisdirectedAuthenticatedReverseEdge(t *testing.T
 	}
 	if _, found, err := s.MeetingForSource(ctx, first.SourceID); found || !errors.Is(err, ErrCorrupt) {
 		t.Fatal("mismatched reverse edge granted membership", found, err)
+	}
+	if _, _, found, err := s.MeetingRecordForSource(ctx, first.SourceID); found || !errors.Is(err, ErrCorrupt) {
+		t.Fatal("mismatched reverse edge granted a record", found, err)
 	}
 }

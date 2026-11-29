@@ -2,12 +2,15 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/meetings"
+	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/storage/durable"
 )
 
@@ -70,6 +73,92 @@ func TestVoiceFollowupKeepsAuthenticatedRecordingContext(t *testing.T) {
 	answer, err = c.AskMemory(ctx, "Wat zei ik in mijn spraaknotitie over Cedar Lantern?")
 	if err != nil || answer.Answer.InsufficientEvidence || len(answer.Sources) != 1 || answer.Sources[0].SourceID != ids[0] {
 		t.Fatal("Dutch voice query lost recording context", answer, err)
+	}
+}
+
+type unavailableVoiceSearch struct{ *durable.Store }
+
+func (*unavailableVoiceSearch) SearchExact(context.Context, search.ExactQuery) (search.ExactPage, error) {
+	return search.ExactPage{}, errors.New("synthetic search outage")
+}
+
+func TestVoiceFollowupUsesAuthenticatedCitationWithoutRerunningSearch(t *testing.T) {
+	c, store, _, _ := singleSearchFixture(t)
+	c.localAI = nil
+	ctx, now := context.Background(), time.Now()
+	c.askNow = func() time.Time { return now }
+	_, old := appendArchiveVoice(t, store, "voice-direct-anchor", "Cobalt planning", now.Add(-time.Hour), []string{"Cobalt launch owner is Mira."})
+	question := "What did I say in my voice note about Cobalt?"
+	first, err := c.AskMemory(ctx, question)
+	if err != nil || first.Answer.InsufficientEvidence || len(first.Sources) != 1 || first.Sources[0].SourceID != old[0] {
+		t.Fatalf("fixture missing original recording: %+v err=%v", first, err)
+	}
+	history := quickHistoryTurns(appendQuickConversation(nil, question, first))
+	c.data = &unavailableVoiceSearch{Store: store}
+	got, err := c.AskMemoryWithHistory(ctx, "Make it shorter", history)
+	if err != nil || got.Answer.InsufficientEvidence || len(got.Sources) != 1 || got.Sources[0].SourceID != old[0] {
+		t.Fatalf("search outage hid an authenticated cited recording: %+v err=%v", got, err)
+	}
+}
+
+func TestVoiceFollowupRespectsUnavailableMeetingCapability(t *testing.T) {
+	c, store, _, _ := singleSearchFixture(t)
+	c.localAI = nil
+	ctx, now := context.Background(), time.Now()
+	c.askNow = func() time.Time { return now }
+	_, ids := appendArchiveVoice(t, store, "voice-unavailable", "Cobalt planning", now.Add(-time.Hour), []string{"Cobalt launch owner is Mira."})
+	question := "What did I say in my voice note about Cobalt?"
+	first, err := c.AskMemory(ctx, question)
+	if err != nil || len(first.Sources) != 1 || first.Sources[0].SourceID != ids[0] {
+		t.Fatalf("fixture missing original recording: %+v err=%v", first, err)
+	}
+	history := quickHistoryTurns(appendQuickConversation(nil, question, first))
+	previous := c.meetings
+	c.meetings = nil
+	defer func() { c.meetings = previous }()
+	got, err := c.AskMemoryWithHistory(ctx, "Make it shorter", history)
+	if err != nil || !got.Answer.InsufficientEvidence || len(got.Sources) != 0 {
+		t.Fatalf("voice follow-up bypassed unavailable meeting capability: %+v err=%v", got, err)
+	}
+}
+
+func TestVoiceFollowupKeepsCitedSourceAfterNewerMatches(t *testing.T) {
+	c, store, _, _ := singleSearchFixture(t)
+	c.localAI = nil
+	ctx, now := context.Background(), time.Now()
+	c.askNow = func() time.Time { return now }
+	_, old := appendArchiveVoice(t, store, "voice-anchored-old", "Cobalt planning", now.Add(-3*time.Hour), []string{"Cobalt launch owner is Mira."})
+	question := "What did I say in my voice note about Cobalt?"
+	first, err := c.AskMemory(ctx, question)
+	if err != nil || first.Answer.InsufficientEvidence || len(first.Sources) != 1 || first.Sources[0].SourceID != old[0] {
+		t.Fatalf("fixture missing original recording: %+v err=%v", first, err)
+	}
+	history := quickHistoryTurns(appendQuickConversation(nil, question, first))
+	for i := 0; i < 24; i++ {
+		appendArchiveVoice(t, store, fmt.Sprintf("voice-decoy-%02d", i), "Cobalt planning", now.Add(-time.Duration(i+1)*time.Minute), []string{fmt.Sprintf("Cobalt unrelated meeting entry %02d.", i)})
+	}
+	got, err := c.AskMemoryWithHistory(ctx, "Make it shorter", history)
+	if err != nil || got.Answer.InsufficientEvidence || len(got.Sources) != 1 || got.Sources[0].SourceID != old[0] {
+		t.Fatalf("newer matches hid an authenticated cited recording: %+v err=%v", got, err)
+	}
+}
+
+func TestVoiceFollowupKeepsIdentifierFoundOnlyInRecordingTitle(t *testing.T) {
+	c, store, _, _ := singleSearchFixture(t)
+	c.localAI = nil
+	ctx, now := context.Background(), time.Now()
+	c.askNow = func() time.Time { return now }
+	title := strings.Repeat("Long title context ", 10) + "agent_build_01"
+	_, ids := appendArchiveVoice(t, store, "voice-title-identifier", title, now.Add(-time.Hour), []string{"The release is ready for review."})
+	question := "What did we discuss in the meeting about agent_build_01?"
+	first, err := c.AskMemory(ctx, question)
+	if err != nil || first.Answer.InsufficientEvidence || len(first.Sources) != 1 || first.Sources[0].SourceID != ids[0] {
+		t.Fatalf("fixture missing title-only technical source: %+v err=%v", first, err)
+	}
+	history := quickHistoryTurns(appendQuickConversation(nil, question, first))
+	got, err := c.AskMemoryWithHistory(ctx, "Make it shorter", history)
+	if err != nil || got.Answer.InsufficientEvidence || len(got.Sources) != 1 || got.Sources[0].SourceID != ids[0] {
+		t.Fatalf("title-only identifier was lost on follow-up: %+v err=%v", got, err)
 	}
 }
 

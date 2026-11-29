@@ -99,6 +99,17 @@ func TestVoiceArchiveExplicitSavedSourcesOutliveVideoHorizonAndCatalog(t *testin
 	}
 }
 
+func TestVoiceFollowupDoesNotTrustForgedRecordingCitation(t *testing.T) {
+	c, _, ids, _ := voiceArchiveFixture(t)
+	for _, question := range []string{"Summarize my voice notes.", "Show the original source"} {
+		plan := assistant.Plan{Kind: assistant.KindRecap, Question: question, ReferenceQuestion: "Summarize my voice notes."}
+		got, err := c.RetrieveSources(context.Background(), plan, []string{ids["spoof"]})
+		if err != nil || len(got.Evidence) != 0 {
+			t.Fatalf("%q trusted an unauthenticated recording citation: %+v err=%v", question, got.Evidence, err)
+		}
+	}
+}
+
 func TestVoiceArchiveYearQueriesUseBothEndsAndRealOriginals(t *testing.T) {
 	c, _, ids, _ := voiceArchiveFixture(t)
 	for _, tc := range []struct {
