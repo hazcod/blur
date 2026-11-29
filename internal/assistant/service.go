@@ -754,16 +754,11 @@ func (s *Service) answerWithoutEvidenceContext(ctx context.Context, question str
 	if err != nil {
 		return Result{}, err
 	}
-	packed, err := packGeneralConversation(question, rules, history, inputBudget)
+	packed, inputTokens, err := prepareGeneralInput(ctx, s.counter, inputBudget, len(rules), func(byteBudget int) (generalContext, error) {
+		return packGeneralConversation(question, rules, history, byteBudget)
+	})
 	if err != nil {
 		return Result{}, err
-	}
-	inputTokens, err := s.counter.CountInputTokens(ctx, packed.System, packed.User)
-	if err != nil {
-		return Result{}, err
-	}
-	if inputTokens < 0 || inputTokens > inputBudget {
-		return Result{}, ErrTokenBudget
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err

@@ -34,6 +34,79 @@ func TestAdaptiveMemoryUsesAvailableNativeTokensForLongSource(t *testing.T) {
 	}
 }
 
+type adaptiveSmallContextCounter struct{ adaptiveTokenCounter }
+
+func (*adaptiveSmallContextCounter) ContextTokenLimit(context.Context) (int, error) { return 4096, nil }
+
+func TestAdaptiveMemoryAdmitsLongQuestionWhenNativeTokensFit(t *testing.T) {
+	id := strings.Repeat("1", 64)
+	question := "Summarize my planning notes about " + strings.Repeat("launch ", 400)
+	retriever := &testRetriever{evidence: []Evidence{{SourceID: id, Text: "The rollout owner is Mira."}}}
+	generator := &testGenerator{answer: ModelAnswer{Text: "Mira owns the rollout.", SourceIDs: []string{id}}}
+	counter := &adaptiveSmallContextCounter{adaptiveTokenCounter{bytesPerToken: 4}}
+	result, err := NewService(retriever, generator, counter, ContextTokenLimit).Ask(context.Background(), question)
+	if err != nil || generator.calls != 1 || !strings.Contains(generator.packed.User, "Mira") || result.InputTokens+MaxAnswerTokens+PromptTemplateReserve > 4096 {
+		t.Fatalf("long question was rejected despite native token capacity: calls=%d bytes=%d tokens=%d err=%v", generator.calls, generator.packed.InputBytes, result.InputTokens, err)
+	}
+}
+
+func TestAdaptiveGeneralAdmitsLongQuestionWhenNativeTokensFit(t *testing.T) {
+	question := "Explain these design constraints: " + strings.Repeat("bounded storage; ", 180)
+	generator := &testGeneralGenerator{answer: "The design needs bounded storage."}
+	counter := &adaptiveSmallContextCounter{adaptiveTokenCounter{bytesPerToken: 4}}
+	result, err := NewService(&testRetriever{}, generator, counter, ContextTokenLimit).AskWithHistoryMode(context.Background(), question, nil, "general")
+	if err != nil || !result.General || generator.calls != 1 || generator.input != strings.TrimSpace(question) || result.InputTokens+generalAnswerTokens+PromptTemplateReserve > 4096 {
+		t.Fatalf("general question was rejected despite native token capacity: calls=%d tokens=%d err=%v", generator.calls, result.InputTokens, err)
+	}
+}
+
+type adaptiveGeneralGenerator struct {
+	testGeneralGenerator
+	preparedUser string
+}
+
+func (g *adaptiveGeneralGenerator) GenerateGeneralPrompt(_ context.Context, _, user string, _ int) (string, error) {
+	g.calls++
+	g.preparedUser = user
+	return "The revised explanation.", nil
+}
+
+func TestAdaptiveGeneralKeepsAdmittedConversationWhenTokensFit(t *testing.T) {
+	question := "Rewrite the explanation with these constraints: " + strings.Repeat("be concise; ", 120)
+	prior := strings.Repeat("Earlier general explanation. ", 80) + " PRIOR_END_MARKER"
+	history := []Turn{
+		{Question: "Private memory", Answer: "PRIVATE_CAPTURE_SENTINEL", Plan: Plan{Kind: KindLookup}},
+		{Question: "Explain the design.", Answer: prior, General: true, Plan: Plan{Kind: KindGeneral}},
+	}
+	generator := &adaptiveGeneralGenerator{}
+	counter := &adaptiveSmallContextCounter{adaptiveTokenCounter{bytesPerToken: 4}}
+	result, err := NewService(&testRetriever{}, generator, counter, ContextTokenLimit).WithPersonalContext(true).AskWithHistoryMode(context.Background(), question, history, "general")
+	if err != nil || !result.General || generator.calls != 1 || result.ConversationTurns != 1 || result.ConversationTruncated != 0 || !strings.Contains(generator.preparedUser, "PRIOR_END_MARKER") || strings.Contains(generator.preparedUser, "PRIVATE_CAPTURE_SENTINEL") || result.InputTokens+generalAnswerTokens+PromptTemplateReserve > 4096 {
+		t.Fatalf("general context was clipped or crossed its privacy boundary: calls=%d turns=%d truncated=%d tokens=%d err=%v", generator.calls, result.ConversationTurns, result.ConversationTruncated, result.InputTokens, err)
+	}
+}
+
+func TestAdaptiveMemoryRejectsLongQuestionWhenNativeTokensDoNotFit(t *testing.T) {
+	id := strings.Repeat("2", 64)
+	question := "Summarize my planning notes about " + strings.Repeat("launch ", 400)
+	generator := &testGenerator{answer: ModelAnswer{Text: "A saved detail.", SourceIDs: []string{id}}}
+	counter := &adaptiveSmallContextCounter{adaptiveTokenCounter{bytesPerToken: 1}}
+	_, err := NewService(&testRetriever{evidence: []Evidence{{SourceID: id, Text: "Saved detail."}}}, generator, counter, ContextTokenLimit).Ask(context.Background(), question)
+	if !errors.Is(err, ErrTokenBudget) || generator.calls != 0 {
+		t.Fatalf("over-budget long question reached the model: calls=%d err=%v", generator.calls, err)
+	}
+}
+
+func TestAdaptiveGeneralRejectsLongQuestionWhenNativeTokensDoNotFit(t *testing.T) {
+	question := "Explain these design constraints: " + strings.Repeat("bounded storage; ", 180)
+	generator := &testGeneralGenerator{answer: "An answer."}
+	counter := &adaptiveSmallContextCounter{adaptiveTokenCounter{bytesPerToken: 1}}
+	_, err := NewService(&testRetriever{}, generator, counter, ContextTokenLimit).AskWithHistoryMode(context.Background(), question, nil, "general")
+	if !errors.Is(err, ErrTokenBudget) || generator.calls != 0 {
+		t.Fatalf("over-budget general question reached the model: calls=%d err=%v", generator.calls, err)
+	}
+}
+
 type nonAdaptiveTokenCounter struct{ counts int }
 
 func (c *nonAdaptiveTokenCounter) CountInputTokens(_ context.Context, system, user string) (int, error) {
@@ -49,6 +122,22 @@ func TestNonAdaptiveProviderRetainsExistingEvidenceBound(t *testing.T) {
 	result, err := NewService(retriever, generator, counter, ContextTokenLimit).Ask(context.Background(), "Summarize my saved planning notes.")
 	if err != nil || generator.calls != 1 || counter.counts != 1 || result.Truncated == 0 || strings.Contains(generator.packed.User, "END_MARKER") {
 		t.Fatalf("non-adaptive provider changed admission: calls=%d counts=%d truncated=%d err=%v", generator.calls, counter.counts, result.Truncated, err)
+	}
+}
+
+func TestAdaptiveShortRequestsDoNotProbeAdditionalBudgets(t *testing.T) {
+	id := strings.Repeat("3", 64)
+	counter := &adaptiveSmallContextCounter{adaptiveTokenCounter{bytesPerToken: 4}}
+	generator := &testGenerator{answer: ModelAnswer{Text: "Mira owns the rollout.", SourceIDs: []string{id}}}
+	_, err := NewService(&testRetriever{evidence: []Evidence{{SourceID: id, Text: "Mira owns the rollout."}}}, generator, counter, ContextTokenLimit).Ask(context.Background(), "Summarize my planning note.")
+	if err != nil || counter.counts != 1 || generator.calls != 1 {
+		t.Fatalf("short memory request did extra work: counts=%d generations=%d err=%v", counter.counts, generator.calls, err)
+	}
+	counter.counts = 0
+	general := &testGeneralGenerator{answer: "A concise explanation."}
+	_, err = NewService(&testRetriever{}, general, counter, ContextTokenLimit).AskWithHistoryMode(context.Background(), "Explain DNS.", nil, "general")
+	if err != nil || counter.counts != 1 || general.calls != 1 {
+		t.Fatalf("short general request did extra work: counts=%d generations=%d err=%v", counter.counts, general.calls, err)
 	}
 }
 
@@ -99,6 +188,29 @@ func TestAdaptiveMemoryCancellationNeverGenerates(t *testing.T) {
 	_, err := NewService(retriever, generator, counter, ContextTokenLimit).Ask(ctx, "Summarize my saved planning notes.")
 	if !errors.Is(err, context.Canceled) || generator.calls != 0 {
 		t.Fatalf("cancelled expansion generated an answer: calls=%d err=%v", generator.calls, err)
+	}
+}
+
+func TestAdaptivePackingPropagatesCancellationWhenPackingFails(t *testing.T) {
+	for _, general := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		counter := &adaptiveSmallContextCounter{adaptiveTokenCounter{bytesPerToken: 4}}
+		var err error
+		if general {
+			_, _, err = prepareGeneralInput(ctx, counter, 2560, 0, func(int) (generalContext, error) {
+				cancel()
+				return generalContext{}, ErrContext
+			})
+		} else {
+			_, _, err = prepareMemoryInput(ctx, counter, 2560, MaxEvidenceItems, func(int, int) (memoryContext, error) {
+				cancel()
+				return memoryContext{}, ErrContext
+			})
+		}
+		cancel()
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("general=%t masked cancellation: %v", general, err)
+		}
 	}
 }
 

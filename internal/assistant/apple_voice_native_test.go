@@ -57,6 +57,42 @@ func TestAppleNativeSyntheticLongEvidenceUsesAvailableContext(t *testing.T) {
 	}
 }
 
+func TestAppleNativeSyntheticLongGeneralQuestionUsesTokenBudget(t *testing.T) {
+	if os.Getenv("BLUR_TEST_APPLE_HELPER") == "" {
+		t.Skip("requires the canonical helper beside the test binary")
+	}
+	generator, err := NewAppleGenerator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	diagnostic := &appleVoiceNativeDiagnostic{LocalCompletion: generator.client}
+	generator.client = diagnostic
+	question := "Explain the following requirement in one sentence: " + strings.Repeat("bounded storage; ", 180)
+	result, err := NewService(&testRetriever{}, generator, generator, 4096).AskWithHistoryMode(t.Context(), question, nil, "general")
+	if err != nil || !result.General || result.Answer.Text == "" || diagnostic.request.User != strings.TrimSpace(question) || result.InputTokens+generalAnswerTokens+PromptTemplateReserve > 4096 {
+		t.Fatalf("native model rejected a token-sized general question: question_bytes=%d input_tokens=%d err=%v", len(question), result.InputTokens, err)
+	}
+}
+
+func TestAppleNativeSyntheticLongMemoryQuestionUsesTokenBudget(t *testing.T) {
+	if os.Getenv("BLUR_TEST_APPLE_HELPER") == "" {
+		t.Skip("requires the canonical helper beside the test binary")
+	}
+	generator, err := NewAppleGenerator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	diagnostic := &appleVoiceNativeDiagnostic{LocalCompletion: generator.client}
+	generator.client = diagnostic
+	id := strings.Repeat("b", 64)
+	question := "Who owns the rollout in my saved planning notes? Context: " + strings.Repeat("launch ", 400)
+	evidence := []Evidence{{SourceID: id, AppID: "com.example.synthetic", Text: "The rollout owner is Mira."}}
+	result, err := NewService(&testRetriever{evidence: evidence}, generator, generator, 4096).Ask(t.Context(), question)
+	if err != nil || result.Answer.InsufficientEvidence || len(result.Sources) != 1 || result.Sources[0].SourceID != id || !strings.Contains(strings.ToLower(result.Answer.Text), "mira") || result.InputTokens+MaxAnswerTokens+PromptTemplateReserve > 4096 {
+		t.Fatalf("native model rejected a token-sized memory question: question_bytes=%d input_tokens=%d err=%v", len(question), result.InputTokens, err)
+	}
+}
+
 func TestAppleNativeSyntheticFillerTranscript(t *testing.T) {
 	if os.Getenv("BLUR_TEST_APPLE_HELPER") == "" {
 		t.Skip("requires the canonical helper beside the test binary")
