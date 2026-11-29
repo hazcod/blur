@@ -189,6 +189,11 @@ func TestPublishedMultipartCaptureSyncsWithPublicationAndDeletion(t *testing.T) 
 	ctx := context.Background()
 	folder, key := t.TempDir(), testKey(t, "capture sidecar roundtrip")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
+	for _, d := range []*device{a, b} {
+		if err := d.state.Update(func(s *State) { s.CaptureSyncEnabled = true }); err != nil {
+			t.Fatal(err)
+		}
+	}
 	at := time.Date(2026, 11, 22, 13, 0, 0, 0, time.UTC)
 	builder, err := capture.NewCaptureBuilder("com.example.terminal", "local", fmt.Sprintf("%064x", 37), at)
 	if err != nil {
@@ -303,6 +308,9 @@ func (s *failCaptureExportAck) AcknowledgeReplicaCaptureExport(ctx context.Conte
 func TestCaptureSidecarReplayRetainsExactPublishedBytesUntilReceiptCommits(t *testing.T) {
 	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "capture sidecar replay")
 	a := newDevice(t, folder, key)
+	if err := a.state.Update(func(s *State) { s.CaptureSyncEnabled = true }); err != nil {
+		t.Fatal(err)
+	}
 	at := time.Date(2026, 11, 22, 14, 0, 0, 0, time.UTC)
 	builder, err := capture.NewCaptureBuilder("com.example.terminal", "local", fmt.Sprintf("%064x", 39), at)
 	if err != nil {

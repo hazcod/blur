@@ -388,9 +388,23 @@ func TestBackgroundNoteSuggestionsPersistAfterReceiptAndReopen(t *testing.T) {
 		t.Fatal("pending source duplicated inference", err)
 	}
 	extractor.unblock()
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("new receipt saved during inference did not start")
+	}
 	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
-	if _, err := c.AddNote(text); err != nil || extractor.calls.Load() != 1 {
-		t.Fatal("completed source duplicated inference", err)
+	if _, err := c.AddNote(text); err != nil {
+		t.Fatal("repeat save failed", err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("new receipt saved after completion did not start")
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	if calls := extractor.calls.Load(); calls != 3 {
+		t.Fatalf("processed %d receipts, want 3", calls)
 	}
 	c.Close()
 	c.localAI.Close()

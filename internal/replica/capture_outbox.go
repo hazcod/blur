@@ -164,6 +164,9 @@ func decodeCapturePending(key, sealed []byte, device string, sequence uint64) (p
 }
 
 func (w *Writer) flushCaptures(ctx context.Context, st State, target Target, current func() bool) (bool, error) {
+	if !st.CaptureSyncEnabled {
+		return false, nil
+	}
 	exporter, ok := w.Store.(CaptureExporter)
 	if !ok {
 		return false, nil
@@ -283,6 +286,9 @@ func (w *Writer) stageCapturePending(ctx context.Context, st State, key []byte, 
 }
 
 func (w *Writer) replayCapturePending(ctx context.Context, st State, target Target, current func() bool) (bool, error) {
+	if !st.CaptureSyncEnabled {
+		return false, nil
+	}
 	if st.CapturePending == nil || st.CapturePending.Sequence != st.CaptureLastSeq+1 {
 		return false, ErrFormat
 	}

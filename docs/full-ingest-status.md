@@ -116,6 +116,12 @@ issues; vet, supported cross-build/test compilation and the no-cgo audit passed.
 The app has not been launched or restarted by this task; live verification
 remains pending authorization.
 
-Full app captures currently stay on this Mac. The existing cross-Mac replica
-format does not yet carry them; this is stated in Sync settings and the
-[sync design](sync-design.md).
+The current replica format can carry full app captures in encrypted sidecars.
+Sending them requires a separate per-Mac choice, off by default for existing and
+new Sync configurations. A previous version could send these captures despite
+settings text saying they remained local; disabling sends does not remove files
+already in the sync folder. Captures sent by another Mac can still be imported.
+Ordinary synced observations can themselves contain an entire short page or
+window, whether or not full-capture sending is enabled. Enabling full-capture
+sending includes earlier saved captures as well as new ones.
+See the [sync design](sync-design.md).

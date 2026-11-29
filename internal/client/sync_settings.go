@@ -185,6 +185,23 @@ func (s *replicaService) setEnabled(enabled bool) error {
 	return nil
 }
 
+// Sending complete app captures is separate consent: earlier versions said
+// those captures stayed local, so an existing Sync setting cannot imply it.
+func (s *replicaService) setCaptureSyncEnabled(enabled bool) error {
+	if s == nil || s.state == nil {
+		return replica.ErrDisabled
+	}
+	s.control.Lock()
+	defer s.control.Unlock()
+	if err := s.state.Update(func(st *replica.State) { st.CaptureSyncEnabled = enabled }); err != nil {
+		return err
+	}
+	if s.runner != nil && s.state.Get().Enabled && !snapshotMode() {
+		s.runner.Poke()
+	}
+	return nil
+}
+
 // setFolder stores the chosen folder. A different folder has a different salt
 // and a fresh history, so the key and export progress reset.
 func (s *replicaService) setFolder(path string, bookmark []byte) error {
@@ -204,6 +221,9 @@ func (s *replicaService) setFolder(path string, bookmark []byte) error {
 		st.FolderPath, st.Bookmark = path, bookmark
 		if changed {
 			st.DeviceID = deviceID
+			st.CaptureSyncEnabled = false
+			st.CaptureLastSeq, st.CaptureCursor, st.CapturePending = 0, "", nil
+			st.CaptureImported = nil
 			st.Pending = nil
 			st.ObservationCursor = nil
 			st.KeySet = false
@@ -356,7 +376,8 @@ func (d *desktop) syncSettingsView() ui.View {
 	rows := []ui.View{
 		wrapLabel("Sync across Macs").Style(styleSectionTitle),
 		wrapLabel("Blur writes sealed, encrypted change files to a folder that iCloud Drive or another sync service carries, and imports the files your other Macs write. Activity and time recaps stay on each Mac.").Style(styleMeta),
-		wrapLabel("Full app captures are not included in sync yet. They remain encrypted on this Mac.").Style(styleMeta),
+		wrapLabel("Sync sends notes and captured text, which can include an entire short page or window. If you include full app captures, Blur also sends previously saved and future full-document captures from this Mac. Captures sent by another Mac can be imported.").Style(styleMeta),
+		wrapLabel("A previous version could send full app captures without displaying this choice. Turning it off stops future sends; files already in the folder remain.").Style(styleMeta),
 		wrapLabel(syncStatusLine(st)).Style(modern.MutedText),
 	}
 	toggle := primaryButton("Turn on")
@@ -371,6 +392,11 @@ func (d *desktop) syncSettingsView() ui.View {
 		toggle.Enabled(!d.sync.busy).OnClick(func() { d.syncToggle(!st.Enabled) }),
 		flatButton(folderLabel).Enabled(!d.sync.busy).OnClick(d.syncChooseFolder),
 	).Spacing(8))
+	captureAction, captureStatus := "Include full app captures", "Full app captures: Not sent from this Mac"
+	if st.CaptureSyncEnabled {
+		captureAction, captureStatus = "Stop sending full app captures", "Full app captures: Included when Sync is on"
+	}
+	rows = append(rows, wrapLabel(captureStatus).Style(styleMeta), secondaryButton(captureAction).Enabled(!d.sync.busy && st.FolderPath != "").OnClick(func() { d.syncCaptureToggle(!st.CaptureSyncEnabled) }))
 	if st.FolderPath != "" {
 		rows = append(rows, wrapLabel(st.FolderPath).Style(styleMeta))
 	}
@@ -408,6 +434,16 @@ func (d *desktop) syncToggle(enable bool) {
 	service := d.client.replica
 	if err := service.setEnabled(enable); err != nil {
 		slog.Warn("sync toggle failed", "result", "failed")
+		d.sync.message = syncActionMessage(err)
+	} else {
+		d.sync.message = ""
+	}
+	d.app.RequestUpdate()
+}
+
+func (d *desktop) syncCaptureToggle(enable bool) {
+	if err := d.client.replica.setCaptureSyncEnabled(enable); err != nil {
+		slog.Warn("capture sync toggle failed", "result", "failed")
 		d.sync.message = syncActionMessage(err)
 	} else {
 		d.sync.message = ""

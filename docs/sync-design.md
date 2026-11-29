@@ -2,6 +2,10 @@
 
 Date: 2026-11-11. Status: approved in chat ("keep it simple"). Scope: phase one.
 
+This document began as a phase-one design. The current implementation includes
+additional recovery and multipart-capture support described below; older
+watermark and sandbox details later in the design are historical.
+
 ## Intent
 
 Let one person's Blur memory follow them across their own Macs by continuously
@@ -27,11 +31,17 @@ feed. Blur therefore writes its own log.
 
 ### Current capture coverage
 
-Sync currently exports legacy observation records and deletion records. The
-new multipart document captures (editions and their text parts) are not included
-in the replica format. Their encrypted text is available to local Search, Ask,
-Library processing and recaps on the capturing Mac, but does not transfer to
-another Mac through Sync. Enabling Sync does not change this limitation.
+Sync exports legacy observation records and deletion records. Multipart app
+and page captures can also be exported in encrypted capture-sidecar segments.
+Sending these full captures requires a separate per-Mac choice and defaults off,
+including for existing Sync configurations; choosing another folder resets
+that choice. A previous version could export these captures despite settings
+text saying they stayed local. Turning the choice off prevents future exports,
+but files already sent remain in the sync folder. Captures explicitly sent by
+other Macs can still be imported. Both capture and observation text are sealed
+with the folder key; ordinary observations may already contain an entire short
+page or window. Enabling full-capture sending includes previously saved as well
+as future captures.
 
 ## Layout
 

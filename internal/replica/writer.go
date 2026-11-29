@@ -128,7 +128,7 @@ func (w *Writer) Flush(parent context.Context) (more bool, err error) {
 	if st.Pending != nil {
 		return w.replayPending(ctx, st, target, current)
 	}
-	if st.CapturePending != nil {
+	if st.CaptureSyncEnabled && st.CapturePending != nil {
 		return w.replayCapturePending(ctx, st, target, current)
 	}
 	// Recover public v1 segments left by an older writer after its state commit
@@ -211,6 +211,9 @@ func (w *Writer) Flush(parent context.Context) (more bool, err error) {
 		if err != nil || more {
 			return more && err == nil, err
 		}
+		if !st.CaptureSyncEnabled {
+			return false, nil
+		}
 		return w.flushCaptures(ctx, w.State.Get(), target, current)
 	}
 	p.segment, err = SealSegment(target.Key, device, seq, p.records, nil)
@@ -226,7 +229,8 @@ func (w *Writer) Flush(parent context.Context) (more bool, err error) {
 	}
 	st = w.State.Get()
 	_, err = w.replayPending(ctx, st, target, current)
-	return more && err == nil, err
+	// A final observation page does not mean full-capture work is drained.
+	return (more || st.CaptureSyncEnabled) && err == nil, err
 }
 
 func clearExportItems(items []durable.ExportedObservation) {

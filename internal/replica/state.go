@@ -19,27 +19,28 @@ const maxStateBytes = 1 << 20
 // inside the app data directory and holds no secrets; the derived key is kept
 // in the OS secret store.
 type State struct {
-	Version           int               `json:"version"`
-	DeviceID          string            `json:"device_id"`
-	Enabled           bool              `json:"enabled"`
-	FolderPath        string            `json:"folder_path,omitempty"`
-	Bookmark          []byte            `json:"bookmark,omitempty"`
-	KeySet            bool              `json:"key_set,omitempty"`
-	ObsWatermark      int64             `json:"obs_watermark,omitempty"`  // diagnostic/legacy maximum exported capture time; not an export cursor
-	TombWatermark     int64             `json:"tomb_watermark,omitempty"` // diagnostic/legacy maximum exported tombstone time; not an export cursor
-	TombSequence      uint64            `json:"tomb_sequence,omitempty"`  // committed local cutoff change cursor
-	LastSeq           uint64            `json:"last_seq,omitempty"`
-	LastBackupAt      time.Time         `json:"last_backup_at,omitempty"`
-	OtherDevices      int               `json:"other_devices,omitempty"`
-	Imported          map[string]uint64 `json:"imported,omitempty"`
-	ConfigVersion     uint64            `json:"config_version,omitempty"`
-	Pending           *PendingState     `json:"pending_export,omitempty"`
-	OutboxInvalid     bool              `json:"outbox_invalid,omitempty"`
-	ObservationCursor []byte            `json:"observation_cursor,omitempty"`
-	CaptureLastSeq    uint64            `json:"capture_last_seq,omitempty"`
-	CaptureCursor     string            `json:"capture_cursor,omitempty"`
-	CaptureImported   map[string]uint64 `json:"capture_imported,omitempty"`
-	CapturePending    *PendingState     `json:"capture_pending_export,omitempty"`
+	Version            int               `json:"version"`
+	DeviceID           string            `json:"device_id"`
+	Enabled            bool              `json:"enabled"`
+	CaptureSyncEnabled bool              `json:"capture_sync_enabled,omitempty"`
+	FolderPath         string            `json:"folder_path,omitempty"`
+	Bookmark           []byte            `json:"bookmark,omitempty"`
+	KeySet             bool              `json:"key_set,omitempty"`
+	ObsWatermark       int64             `json:"obs_watermark,omitempty"`  // diagnostic/legacy maximum exported capture time; not an export cursor
+	TombWatermark      int64             `json:"tomb_watermark,omitempty"` // diagnostic/legacy maximum exported tombstone time; not an export cursor
+	TombSequence       uint64            `json:"tomb_sequence,omitempty"`  // committed local cutoff change cursor
+	LastSeq            uint64            `json:"last_seq,omitempty"`
+	LastBackupAt       time.Time         `json:"last_backup_at,omitempty"`
+	OtherDevices       int               `json:"other_devices,omitempty"`
+	Imported           map[string]uint64 `json:"imported,omitempty"`
+	ConfigVersion      uint64            `json:"config_version,omitempty"`
+	Pending            *PendingState     `json:"pending_export,omitempty"`
+	OutboxInvalid      bool              `json:"outbox_invalid,omitempty"`
+	ObservationCursor  []byte            `json:"observation_cursor,omitempty"`
+	CaptureLastSeq     uint64            `json:"capture_last_seq,omitempty"`
+	CaptureCursor      string            `json:"capture_cursor,omitempty"`
+	CaptureImported    map[string]uint64 `json:"capture_imported,omitempty"`
+	CapturePending     *PendingState     `json:"capture_pending_export,omitempty"`
 }
 
 // PendingState binds one private sealed outbox to its immutable public identity.
@@ -144,7 +145,7 @@ func (f *StateFile) Update(fn func(*State)) error {
 }
 
 func sameConfiguration(a, b State) bool {
-	return a.DeviceID == b.DeviceID && a.Enabled == b.Enabled && a.FolderPath == b.FolderPath && a.KeySet == b.KeySet && bytes.Equal(a.Bookmark, b.Bookmark) && a.ConfigVersion == b.ConfigVersion
+	return a.DeviceID == b.DeviceID && a.Enabled == b.Enabled && a.CaptureSyncEnabled == b.CaptureSyncEnabled && a.FolderPath == b.FolderPath && a.KeySet == b.KeySet && bytes.Equal(a.Bookmark, b.Bookmark) && a.ConfigVersion == b.ConfigVersion
 }
 
 func (f *StateFile) beginOperation(parent context.Context, exporting bool) (context.Context, State, func(), error) {
