@@ -123,8 +123,21 @@ func TestNoteRevisionInferenceRetiresObsoleteClaimsBeforeCapacityBlocksLaterSour
 			t.Fatal("obsolete claims still consume the capacity", name)
 		}
 		if name == "Atlas" {
+			facts := slices.Clone(raw.Entity.Facts)
+			if err := s.view(ctx, func(r bolt.Reader) error {
+				for i := 0; i < raw.FactPageCount; i++ {
+					page, err := s.readInferredFactPage(r, id, i)
+					if err != nil {
+						return err
+					}
+					facts = append(facts, page.Facts...)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 			found := false
-			for _, fact := range raw.Entity.Facts {
+			for _, fact := range facts {
 				if fact.ID == confirmed.ID {
 					found = true
 					if fact.State != knowledge.Confirmed || fact.Text != confirmed.Text || !slices.Equal(fact.Sources, confirmed.Sources) {
@@ -155,5 +168,268 @@ func TestNoteRevisionInferenceRetiresObsoleteClaimsBeforeCapacityBlocksLaterSour
 		if _, found, err := s.GetInferredKnowledge(ctx, enrich.EntityID(knowledge.Project, name, "sh.blur.notes", "local")); err != nil || found {
 			t.Fatal("erasure left subject", name, found, err)
 		}
+	}
+}
+
+func TestNoteRetirementKeepsSharedAndSupersededSupport(t *testing.T) {
+	for _, mode := range []string{"shared", "supersedes"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xc1), CreateNew)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+			old, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			enrichNote := func(source, text string) {
+				t.Helper()
+				chunk := enrich.Chunk{SourceID: source, ModelKey: enrich.ModelKey("shared-note"), End: len(text), Next: len(text), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Project, Name: "Atlas", Fact: text, SourceID: source}}}
+				if err := s.ApplyEnrichment(ctx, chunk); err != nil {
+					t.Fatal(err)
+				}
+			}
+			enrichNote(old.SourceID, "Atlas old evidence.")
+			current, err := s.UpdateNoteDocument(ctx, old.ID, old.Revision, "Atlas current evidence.", at.Add(time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+			enrichNote(current.SourceID, "Atlas current evidence.")
+			id := enrich.EntityID(knowledge.Project, "Atlas", "sh.blur.notes", "local")
+			oldFact := enrich.FactID(old.SourceID, "Atlas old evidence.")
+			currentFact := enrich.FactID(current.SourceID, "Atlas current evidence.")
+			if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+				record, found, err := s.readInferredRecord(tx.writer, id)
+				if err != nil || !found {
+					return fmt.Errorf("missing entity: %v", err)
+				}
+				for i := 0; i < record.FactPageCount; i++ {
+					page, err := s.readInferredFactPage(tx.writer, id, i)
+					if err != nil {
+						return err
+					}
+					for j := range page.Facts {
+						if mode == "shared" && page.Facts[j].ID == oldFact {
+							page.Facts[j].Sources = append(page.Facts[j].Sources, knowledge.Source{ID: current.SourceID})
+						}
+						if mode == "supersedes" && page.Facts[j].ID == currentFact {
+							page.Facts[j].Supersedes = []string{old.SourceID}
+						}
+					}
+					if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, i), mustJSON(page)); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := s.retireSupersededNoteEntityClaims(ctx, id, true); err != nil {
+				t.Fatal(err)
+			}
+			progress, found, err := s.GetEnrichmentProgress(ctx, old.SourceID)
+			if err != nil || !found || !slices.Contains(progress.Entities, id) {
+				t.Fatalf("removed protected source receipt: %+v found=%t err=%v", progress, found, err)
+			}
+			if err := s.view(ctx, func(r bolt.Reader) error {
+				record, _, err := s.readInferredRecord(r, id)
+				if err != nil {
+					return err
+				}
+				var facts []knowledge.Fact
+				for i := 0; i < record.FactPageCount; i++ {
+					page, err := s.readInferredFactPage(r, id, i)
+					if err != nil {
+						return err
+					}
+					facts = append(facts, page.Facts...)
+				}
+				if mode == "shared" && !slices.ContainsFunc(facts, func(f knowledge.Fact) bool { return f.ID == oldFact && len(f.Sources) == 2 }) {
+					return fmt.Errorf("shared fact was removed: %+v", facts)
+				}
+				if mode == "supersedes" && !slices.ContainsFunc(facts, func(f knowledge.Fact) bool { return f.ID == currentFact && slices.Contains(f.Supersedes, old.SourceID) }) {
+					return fmt.Errorf("supersession edge was removed: %+v", facts)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestNoteRetirementAdvancesPastCurrentSourcePrefixAcrossReopen(t *testing.T) {
+	ctx := context.Background()
+	path, key := durableTestPath(t), durableTestKey(t, 0xc2)
+	s, err := OpenDurable(path, key, CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	old, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := enrich.Chunk{SourceID: old.SourceID, ModelKey: enrich.ModelKey("retirement-prefix"), End: len(old.Text), Next: len(old.Text), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Project, Name: "Atlas", Fact: old.Text, SourceID: old.SourceID}}}
+	if err := s.ApplyEnrichment(ctx, chunk); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.UpdateNoteDocument(ctx, old.ID, old.Revision, "Atlas revised evidence.", at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := enrich.EntityID(knowledge.Project, "Atlas", "sh.blur.notes", "local")
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		record, found, err := s.readInferredRecord(tx.writer, id)
+		if err != nil || !found {
+			return fmt.Errorf("missing record: %v", err)
+		}
+		record.Sources = nil
+		for i := 1; i <= knowledge.MaxFacts; i++ {
+			record.Sources = append(record.Sources, fmt.Sprintf("%064x", i))
+		}
+		record.SourceCount = knowledge.MaxFacts + 1
+		record.SourcePageCount = 1
+		if err := tx.putIndexValueLocked(inferredSourcePageNS, inferredPageID(id, 0), mustJSON(inferredSourcePage{EntityID: id, Index: 0, Sources: []string{old.SourceID}})); err != nil {
+			return err
+		}
+		return tx.putInferredRecord(record, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _, _, err := s.retireSupersededNoteEntityClaims(ctx, id, true); err != nil || changed {
+		t.Fatalf("first bounded step: changed=%t err=%v", changed, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenDurable(path, key, OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		record, found, err := s.readInferredRecord(tx.writer, id)
+		if err != nil || !found || record.RetireSourceOffset != knowledge.MaxFacts {
+			return fmt.Errorf("continuation did not survive reopen: %+v %v", record, err)
+		}
+		// Start a fresh production sweep; the coordinator must keep stepping
+		// without relying on a future enrichment chunk to resume it.
+		record.RetireSourceOffset = 0
+		return tx.putInferredRecord(record, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	currentChunk := enrich.Chunk{SourceID: current.SourceID, Proposals: []derive.Proposal{{Kind: knowledge.Project, Name: "Atlas"}}}
+	if changed, err := s.retireSupersededNoteClaims(ctx, currentChunk, true); err != nil || !changed {
+		t.Fatalf("coordinator did not advance past prefix: changed=%t err=%v", changed, err)
+	}
+	progress, found, err := s.GetEnrichmentProgress(ctx, old.SourceID)
+	if err != nil || !found || slices.Contains(progress.Entities, id) {
+		t.Fatalf("obsolete receipt was not retired: %+v found=%t err=%v", progress, found, err)
+	}
+}
+
+func TestNoteRetirementKeepsAttributionForOverflowSources(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xc3), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	old, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := enrich.Chunk{SourceID: old.SourceID, ModelKey: enrich.ModelKey("retirement-attribution"), End: len(old.Text), Next: len(old.Text), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Project, Name: "Atlas", Fact: old.Text, SourceID: old.SourceID}}}
+	if err := s.ApplyEnrichment(ctx, chunk); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.UpdateNoteDocument(ctx, old.ID, old.Revision, "Atlas current evidence.", at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := enrich.EntityID(knowledge.Project, "Atlas", "sh.blur.notes", "local")
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		record, found, err := s.readInferredRecord(tx.writer, id)
+		if err != nil || !found {
+			return fmt.Errorf("missing record: %v", err)
+		}
+		record.SourcePageCount, record.SourceCount = 2, 2
+		if err := tx.putIndexValueLocked(inferredSourcePageNS, inferredPageID(id, 0), mustJSON(inferredSourcePage{EntityID: id, Index: 0, Sources: []string{current.SourceID}})); err != nil {
+			return err
+		}
+		if err := tx.putIndexValueLocked(inferredSourcePageNS, inferredPageID(id, 1), mustJSON(inferredSourcePage{EntityID: id, Index: 1, Sources: []string{}})); err != nil {
+			return err
+		}
+		return tx.putInferredRecord(record, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _, _, err := s.retireSupersededNoteEntityClaims(ctx, id, true); err != nil || !changed {
+		t.Fatalf("retirement failed: changed=%t err=%v", changed, err)
+	}
+	if err := s.view(ctx, func(r bolt.Reader) error {
+		record, found, err := s.readInferredRecord(r, id)
+		if err != nil || !found {
+			return fmt.Errorf("missing record: %v", err)
+		}
+		if record.SourceCount != 1 || record.Entity.Inference == nil || record.Entity.Inference.AppID != "sh.blur.notes" || record.Entity.Inference.Domain != "local" {
+			return fmt.Errorf("overflow attribution lost: %+v", record)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNoteRetirementPreservesLegacyDuplicateSourceLinks(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xc5), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	old, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := enrich.Chunk{SourceID: old.SourceID, ModelKey: enrich.ModelKey("retirement-duplicate"), End: len(old.Text), Next: len(old.Text), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Project, Name: "Atlas", Fact: old.Text, SourceID: old.SourceID}}}
+	if err := s.ApplyEnrichment(ctx, chunk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateNoteDocument(ctx, old.ID, old.Revision, "Atlas current evidence.", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	id := enrich.EntityID(knowledge.Project, "Atlas", "sh.blur.notes", "local")
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		record, found, err := s.readInferredRecord(tx.writer, id)
+		if err != nil || !found {
+			return fmt.Errorf("missing record: %v", err)
+		}
+		record.SourcePageCount = 1
+		if err := tx.putIndexValueLocked(inferredSourcePageNS, inferredPageID(id, 0), mustJSON(inferredSourcePage{EntityID: id, Index: 0, Sources: []string{old.SourceID}})); err != nil {
+			return err
+		}
+		return tx.putInferredRecord(record, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _, _, err := s.retireSupersededNoteEntityClaims(ctx, id, true); err != nil || changed {
+		t.Fatalf("unsafe duplicate-source retirement: changed=%t err=%v", changed, err)
+	}
+	if err := s.view(ctx, func(r bolt.Reader) error {
+		_, found, err := s.readInferredRecord(r, id)
+		if err != nil || !found {
+			return fmt.Errorf("duplicate-source subject damaged: found=%t err=%v", found, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

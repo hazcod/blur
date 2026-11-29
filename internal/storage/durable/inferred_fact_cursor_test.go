@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -1071,5 +1072,66 @@ func TestNamePartsDoNotGuessFromTruncatedCandidateSet(t *testing.T) {
 	entities, limited, err := s.FindInferredKnowledgeByNamePartsInScope(ctx, []string{"Mira"}, 16, nil, nil, nil, ids[:120])
 	if err != nil || len(entities) != 0 || !limited {
 		t.Fatalf("truncated name search guessed from an incomplete set: count=%d limited=%t err=%v", len(entities), limited, err)
+	}
+}
+
+func TestAppendInferredFactStartsNewPageWhenLastPageIsByteFull(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xc4), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id := enrich.EntityID(knowledge.Project, "Atlas", "editor.app", "work.example")
+	var sources []knowledge.Source
+	for i := 1; i <= 64; i++ {
+		sources = append(sources, knowledge.Source{ID: fmt.Sprintf("%064x", i)})
+	}
+	fact := func(i int) knowledge.Fact {
+		return knowledge.Fact{ID: fmt.Sprintf("fact-%d", i), Text: strings.Repeat("x", knowledge.MaxTextBytes), State: knowledge.Proposed, Sources: slices.Clone(sources)}
+	}
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		page := inferredFactPage{EntityID: id, Index: 0}
+		for i := 0; i < 5; i++ {
+			page.Facts = append(page.Facts, fact(i))
+		}
+		if len(mustJSON(page)) > inferredFactPageBytes {
+			return fmt.Errorf("fixture exceeds page budget")
+		}
+		if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, 0), mustJSON(page)); err != nil {
+			return err
+		}
+		record := inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: "Atlas", State: knowledge.Proposed}, FactPagesVersion: 1, FactCount: 5, FactPageCount: 1}
+		return tx.putInferredRecord(record, false)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		record, found, err := s.readInferredRecord(tx.writer, id)
+		if err != nil || !found {
+			return fmt.Errorf("missing record: %v", err)
+		}
+		if err := tx.appendInferredFact(&record, fact(5)); err != nil {
+			return err
+		}
+		return tx.putInferredRecord(record, true)
+	}); err != nil {
+		t.Fatalf("append rejected a valid fact when a new page was available: %v", err)
+	}
+	if err := s.view(ctx, func(r bolt.Reader) error {
+		record, _, err := s.readInferredRecord(r, id)
+		if err != nil {
+			return err
+		}
+		page, err := s.readInferredFactPage(r, id, 1)
+		if err != nil {
+			return err
+		}
+		if record.FactCount != 6 || record.FactPageCount != 2 || len(page.Facts) != 1 || page.Facts[0].ID != "fact-5" {
+			return fmt.Errorf("incorrect append: %+v %+v", record, page)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

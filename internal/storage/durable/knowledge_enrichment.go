@@ -36,19 +36,20 @@ const (
 )
 
 type inferredRecord struct {
-	Entity           knowledge.Entity `json:"entity"`
-	Sources          []string         `json:"sources,omitempty"`
-	Muted            []string         `json:"muted,omitempty"`
-	FactCount        int              `json:"fact_count,omitempty"`
-	FactPageCount    int              `json:"fact_page_count,omitempty"`
-	FactPagesVersion uint32           `json:"fact_pages_version,omitempty"`
-	SourceCount      int              `json:"source_count,omitempty"`
-	SourcePageCount  int              `json:"source_page_count,omitempty"`
-	FactCursorEpoch  string           `json:"fact_cursor_epoch,omitempty"`
-	factWindowPage   int
-	factWindowOffset int
-	factWindowMore   bool
-	factWindowReads  int
+	Entity             knowledge.Entity `json:"entity"`
+	Sources            []string         `json:"sources,omitempty"`
+	Muted              []string         `json:"muted,omitempty"`
+	FactCount          int              `json:"fact_count,omitempty"`
+	FactPageCount      int              `json:"fact_page_count,omitempty"`
+	FactPagesVersion   uint32           `json:"fact_pages_version,omitempty"`
+	SourceCount        int              `json:"source_count,omitempty"`
+	SourcePageCount    int              `json:"source_page_count,omitempty"`
+	FactCursorEpoch    string           `json:"fact_cursor_epoch,omitempty"`
+	RetireSourceOffset int              `json:"retire_source_offset,omitempty"`
+	factWindowPage     int
+	factWindowOffset   int
+	factWindowMore     bool
+	factWindowReads    int
 }
 
 const inferredFactPageSize = 8
@@ -162,9 +163,9 @@ func (s *Store) readInferredRecord(reader bolt.Reader, id string) (inferredRecor
 	if record.SourceCount == 0 {
 		record.SourceCount = len(record.Sources)
 	}
-	// Dismissal can leave an empty physical page. Page count tracks stable
-	// cursor positions; it is therefore allowed to exceed the live fact count.
-	if record.FactCursorEpoch != "" && !validFactCursorEpoch(record.FactCursorEpoch) || record.FactPagesVersion > 1 || record.FactCount < len(record.Entity.Facts) || record.FactCount < 0 || record.FactPageCount < 0 || record.SourceCount < len(record.Sources) || record.SourceCount < 0 || record.SourcePageCount < 0 || record.SourcePageCount > record.SourceCount {
+	// Removal can leave empty physical pages. Page counts track stable physical
+	// positions and may exceed the number of live facts or source links.
+	if record.FactCursorEpoch != "" && !validFactCursorEpoch(record.FactCursorEpoch) || record.FactPagesVersion > 1 || record.FactCount < len(record.Entity.Facts) || record.FactCount < 0 || record.FactPageCount < 0 || record.RetireSourceOffset < 0 || record.SourceCount < len(record.Sources) || record.SourceCount < 0 || record.SourcePageCount < 0 {
 		return inferredRecord{}, false, ErrCorrupt
 	}
 	return record, true, nil
@@ -489,10 +490,23 @@ func (tx *Tx) appendInferredFact(record *inferredRecord, fact knowledge.Fact) er
 	}
 	page.Facts = append(page.Facts, fact)
 	encoded := mustJSON(page)
-	defer clear(encoded)
 	if len(encoded) > inferredFactPageBytes {
-		return enrich.ErrCapacity
+		clear(encoded)
+		if len(page.Facts) == 1 {
+			return enrich.ErrCapacity
+		}
+		// A page can fill by bytes before it fills by count. Keep the old
+		// page intact and append to a new page rather than losing the fact.
+		pageIndex = record.FactPageCount
+		page = inferredFactPage{EntityID: record.Entity.ID, Index: pageIndex, Facts: []knowledge.Fact{fact}}
+		encoded = mustJSON(page)
+		if len(encoded) > inferredFactPageBytes {
+			clear(encoded)
+			return enrich.ErrCapacity
+		}
+		record.FactPageCount++
 	}
+	defer clear(encoded)
 	if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(record.Entity.ID, pageIndex), encoded); err != nil {
 		return err
 	}
@@ -838,6 +852,12 @@ func (s *Store) ApplyEnrichment(ctx context.Context, chunk enrich.Chunk) error {
 			err = apply()
 		}
 	}
+	if err == nil {
+		// Publishing already committed. Opportunistic maintenance must never
+		// turn that success into an error that invites a duplicate retry.
+		_, _ = s.retireSupersededNoteClaims(ctx, chunk, false)
+		return nil
+	}
 	if !errors.Is(err, enrich.ErrCapacity) {
 		return err
 	}
@@ -845,7 +865,7 @@ func (s *Store) ApplyEnrichment(ctx context.Context, chunk enrich.Chunk) error {
 	// before a capacity failure. Retire only obsolete inferred note claims,
 	// in separate bounded transactions, then retry the original atomic commit.
 	// Interrupted maintenance leaves valid reverse receipts and no new claims.
-	retired, repairErr := s.retireSupersededNoteClaims(ctx, chunk)
+	retired, repairErr := s.retireSupersededNoteClaims(ctx, chunk, true)
 	if repairErr != nil {
 		return repairErr
 	}
@@ -1562,7 +1582,7 @@ func (tx *Tx) pruneInferredClaims(progress enrich.Progress, preserveConfirmed bo
 					return nil, err
 				}
 			}
-			if len(record.Sources) == 0 {
+			if record.SourceCount == 0 {
 				record.Entity.Inference = nil
 			}
 			if err := tx.putInferredRecord(record, true); err != nil {

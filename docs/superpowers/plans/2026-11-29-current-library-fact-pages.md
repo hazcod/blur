@@ -9,7 +9,7 @@ Current-fact reads now scan beyond obsolete note facts within a fixed page budge
 - Account for aggregate work across batched name and entity lookups, not just each individual scan.
 - Preserve activity source and relationship completeness, with actionable continuation wherever a bounded read omits data.
 - Expose usable fact continuation through MCP. Desktop fact-page reads now use the memory mutation epoch before starting and publishing, so queued pages cannot restore erased evidence.
-- Design bounded, restart-safe retirement of obsolete claims and verify erasure and provenance across reopen. The older retirement regression still fails. Subject deletion is separately journaled in bounded steps, including overflow receipts and recovery.
+- Complete bounded, restart-safe retirement for arbitrarily large subjects and verify erasure and provenance across reopen. The common paged case now has bounded cleanup; subject deletion is separately journaled in bounded steps, including overflow receipts and recovery.
 
 Separately, the authenticated inferred-source overflow-page reader accepts previously written unsorted IDs after normalization, still rejects duplicates and malformed IDs, and the writer persists sorted IDs. This compatibility fix does not repair fact traversal or retirement.
 
@@ -37,9 +37,8 @@ source directory still needs a bounded, resumable membership lookup. Later
 corrections remain a source of authority uncertainty when pages are unread.
 Legacy layouts with more than 32 overflow pages can still hit inline metadata
 capacity and require a restart-safe staged migration. Sparse continuations may
-need several explicit loads before reaching a fact. The retirement regression
-remains failing, and ordinary topic Ask can still fail on exact-index budget
-exhaustion. Direct entity summaries abstain when they cannot establish correction
+need several explicit loads before reaching a fact. Ordinary topic Ask can
+still fail on exact-index budget exhaustion. Direct entity summaries abstain when they cannot establish correction
 authority; their budget fallback admits only verified current, scoped support.
 
 Exact-name and name-part lookups now report limited coverage when an admitted
@@ -49,3 +48,17 @@ that coverage signal; an empty answer no longer asserts complete recall. The
 signal can distinguish an obsolete matching subject with unread pages from an
 absent name, when its bounded scan cannot reach a current fact. It is not
 a replacement for finding current facts or honoring later corrections.
+
+For note subjects with at most 32 fact pages and 8 source pages, successful
+inference opportunistically retires at most one obsolete, unconfirmed source
+per subject in bounded transactions. The source scan records a restart-safe offset and the
+coordinator can sweep its bounded directory without another note update.
+Confirmed, shared and superseding claims are preserved, and source receipts
+change atomically with their claims. Larger subjects, and subjects whose only obsolete claims are shared, still
+require a staged, edge-aware retirement sweep. Legacy duplicate source links
+are left intact until their counts can be repaired safely. Empty physical source pages
+remain allocated, so old page growth can eventually prevent cleanup even after
+most links are removed. Empty fact pages likewise consume the initial scan
+budget and can still hide newer facts. Opportunistic cleanup is best effort after the new inference has committed;
+it is not a durable background job. Byte-full fact pages can now spill to a
+new page, and empty source pages remain valid after cleanup.
