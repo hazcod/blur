@@ -453,6 +453,111 @@ func TestVoiceTitleRecallFindsAnnotationDeepInTranscript(t *testing.T) {
 	t.Fatalf("title-matched annotation hidden behind transcript: %+v err=%v", answer, err)
 }
 
+func TestVoiceTitleRecallFindsDatedAnnotationAmongOtherDays(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-dated-annotation.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
+	transcript := make([]string, 65)
+	for i := range transcript {
+		transcript[i] = fmt.Sprintf("Recorded discussion item %d.", i)
+	}
+	m, _ := appendArchiveVoice(t, store, "dated-deep", "Quasar planning", at, transcript)
+	for i := 0; i < 30; i++ {
+		id := fmt.Sprintf("older-%d", i)
+		note := meetings.Record{Key: m.ID + "/note/" + id, Kind: meetings.UserNote, SessionID: m.ID, Note: meetings.ManualNoteInput{ID: id, RecordedAt: at.Add(time.Duration(i) * time.Minute), Text: fmt.Sprintf("Earlier planning annotation %d.", i)}}
+		if _, err := store.Append(ctx, note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var target string
+	for i := 0; i < 100 && target == ""; i++ {
+		id := fmt.Sprintf("target-%d", i)
+		note := meetings.Record{Key: m.ID + "/note/" + id, Kind: meetings.UserNote, SessionID: m.ID, Note: meetings.ManualNoteInput{ID: id, RecordedAt: at.Add(24 * time.Hour), Text: "The rollout owner is Mira."}}
+		receipt, err := store.Append(ctx, note)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := store.MeetingManualNotes(ctx, m.ID, meetings.ManualNoteCursor{}, 20)
+		if err != nil || !page.More {
+			t.Fatalf("fixture has no paged manual index: %+v %v", page, err)
+		}
+		inFirstPage := false
+		for _, row := range page.Records {
+			inFirstPage = inFirstPage || row.SourceID == receipt.SourceID
+		}
+		if !inFirstPage {
+			target = receipt.SourceID
+		} else if err := store.DeleteObservationRecord(ctx, receipt.SourceID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if target == "" {
+		t.Fatal("could not place dated note outside first page")
+	}
+	c := NewClient(store)
+	defer c.Close()
+	c.askNow = func() time.Time { return at.Add(3 * 24 * time.Hour) }
+	answer, err := c.AskMemory(ctx, "Summarize my voice note about Quasar on November 20 2026.")
+	for _, source := range answer.Sources {
+		if source.SourceID == target {
+			return
+		}
+	}
+	t.Fatalf("dated annotation hidden behind notes from other days: %+v err=%v", answer, err)
+}
+
+type pendingManualDateRepository struct {
+	meetings.Repository
+	meetings.ManualNoteReader
+}
+
+func (*pendingManualDateRepository) MeetingManualNotesInScope(_ context.Context, _ string, _, _ time.Time, cursor meetings.ManualNoteTimeCursor, _ int) (meetings.ManualNoteTimePage, error) {
+	if cursor.Query != "" {
+		return meetings.ManualNoteTimePage{}, meetings.ErrManualNoteCursorChanged
+	}
+	return meetings.ManualNoteTimePage{IndexingPending: true, More: true, Next: meetings.ManualNoteTimeCursor{Bucket: 1, Query: "pending"}}, nil
+}
+
+func TestVoiceDatedAnnotationFallsBackWhileDateIndexBuilds(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-date-pending.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
+	transcript := make([]string, 65)
+	for i := range transcript {
+		transcript[i] = fmt.Sprintf("Earlier discussion %d.", i)
+	}
+	m, _ := appendArchiveVoice(t, store, "pending-date", "Quasar planning", at, transcript)
+	note := meetings.Record{Key: m.ID + "/note/decision", Kind: meetings.UserNote, SessionID: m.ID, Note: meetings.ManualNoteInput{ID: "decision", RecordedAt: at.Add(24 * time.Hour), Text: "The rollout owner is Mira."}}
+	receipt, err := store.Append(ctx, note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(store)
+	defer c.Close()
+	c.meetings.repo = &pendingManualDateRepository{Repository: store, ManualNoteReader: store}
+	c.askNow = func() time.Time { return at.Add(3 * 24 * time.Hour) }
+	answer, err := c.AskMemory(ctx, "Summarize my voice note about Quasar on November 20 2026.")
+	if err != nil || !answer.CoverageLimited {
+		t.Fatalf("pending date index did not disclose limited coverage: %+v err=%v", answer, err)
+	}
+	for _, source := range answer.Sources {
+		if source.SourceID == receipt.SourceID {
+			return
+		}
+	}
+	t.Fatalf("old manual index was not used during backfill: %+v", answer)
+}
+
 func TestVoiceRecallLongUnicodeTitleKeepsValidSourceLabel(t *testing.T) {
 	for _, text := range []string{"Rollout owner is Mira.", "Quasar rollout owner is Mira."} {
 		t.Run(text, func(t *testing.T) {

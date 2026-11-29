@@ -150,7 +150,13 @@ func TestMeetingManualSchemaElevenBackfillsAndResumes(t *testing.T) {
 		if err := tx.deletePosting(meetingManualPostings, m.ID, receipt.SourceID); err != nil {
 			return err
 		}
+		if err := tx.deleteMeetingManualDatePostings(m.ID, receipt.SourceID); err != nil {
+			return err
+		}
 		if err := tx.deletePosting(meetingManualPostings, m.ID, erased.SourceID); err != nil {
+			return err
+		}
+		if err := tx.deleteMeetingManualDatePostings(m.ID, erased.SourceID); err != nil {
 			return err
 		}
 		return tx.deleteIndexValueLocked(meetingManualMetaNS, meetingManualCursorID)

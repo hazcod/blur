@@ -14,8 +14,8 @@ const (
 	kindMeetingManual         byte = 0x0f
 	meetingManualNS                = "voice-manual-v1"
 	meetingManualMetaNS            = "voice-manual-meta-v1"
-	meetingManualCursorID          = "backfill"
-	meetingManualBackfillRows      = 48
+	meetingManualCursorID          = "backfill-date-v2"
+	meetingManualBackfillRows      = 24
 )
 
 var meetingManualPostings = namePostingKind{kindMeetingManual, meetingManualNS}
@@ -158,6 +158,13 @@ func (s *Store) IndexPendingMeetingManualNotes(ctx context.Context, maxBatches i
 							return ErrCorrupt
 						}
 						if err := tx.putPosting(meetingManualPostings, id, row.SourceID); err != nil {
+							return err
+						}
+						at, _, err := meetings.RecordTimes(h.Meeting, row.Record)
+						if err != nil {
+							return ErrCorrupt
+						}
+						if err := tx.putMeetingManualDatePostings(id, row.SourceID, at); err != nil {
 							return err
 						}
 					default:

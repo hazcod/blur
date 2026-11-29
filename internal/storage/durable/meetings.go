@@ -474,6 +474,9 @@ func (s *Store) Append(ctx context.Context, r meetings.Record) (meetings.Receipt
 			if err := tx.putPosting(meetingManualPostings, r.SessionID, row.SourceID); err != nil {
 				return err
 			}
+			if err := tx.putMeetingManualDatePostings(r.SessionID, row.SourceID, at); err != nil {
+				return err
+			}
 		}
 		receipt.SourceID = row.SourceID
 		return nil

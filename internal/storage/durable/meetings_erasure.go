@@ -31,6 +31,9 @@ func (tx *Tx) removeMeetingSourceLocked(sourceID string) error {
 		if err := tx.deletePosting(meetingManualPostings, row.Record.SessionID, sourceID); err != nil {
 			return err
 		}
+		if err := tx.deleteMeetingManualDatePostings(row.Record.SessionID, sourceID); err != nil {
+			return err
+		}
 	}
 	h, live, err := tx.store.meetingHeaderReader(tx.writer, row.Record.SessionID)
 	if err != nil {

@@ -130,6 +130,25 @@ type ManualNoteReader interface {
 	MeetingManualNotes(context.Context, string, ManualNoteCursor, int) (ManualNotePage, error)
 }
 
+// ManualNoteTimeCursor pages a query-bound, time-selective annotation scan.
+type ManualNoteTimeCursor struct {
+	Bucket   int
+	After    string
+	Query    string
+	Revision uint64
+}
+
+type ManualNoteTimePage struct {
+	Records         []StoredRecord
+	Next            ManualNoteTimeCursor
+	More            bool
+	IndexingPending bool
+}
+
+type ManualNoteTimeReader interface {
+	MeetingManualNotesInScope(context.Context, string, time.Time, time.Time, ManualNoteTimeCursor, int) (ManualNoteTimePage, error)
+}
+
 // AgendaTail is a bounded live view, independent of forward history pages.
 // Cursor is the last allocated ordinal, including erased slots, and is used
 // only for subsequent append polling. Older means earlier ordinal slots remain

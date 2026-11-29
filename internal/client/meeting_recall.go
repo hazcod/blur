@@ -578,36 +578,80 @@ func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan,
 			break
 		}
 	}
-	if manualReader, ok := c.meetings.repo.(meetings.ManualNoteReader); ok {
+	manualReader, hasManual := c.meetings.repo.(meetings.ManualNoteReader)
+	timeReader, hasTime := c.meetings.repo.(meetings.ManualNoteTimeReader)
+	if hasManual || hasTime {
 		for i, match := range matches {
 			if i == maxRecordPages {
 				limited = true
 				break
 			}
-			page, err := manualReader.MeetingManualNotes(ctx, match.meeting.ID, meetings.ManualNoteCursor{}, 20)
-			if errors.Is(err, meetings.ErrManualNoteCursorChanged) {
-				return nil, false, ErrMemoryChanging
-			}
-			if err != nil {
-				return nil, false, err
-			}
-			if len(page.Records) > 20 {
-				return nil, false, ErrInvalidRequest
-			}
-			limited = limited || page.More || page.IndexingPending
-			for _, row := range page.Records {
-				if row.Record.Kind != meetings.UserNote {
-					return nil, false, ErrInvalidRequest
+			accept := func(rows []meetings.StoredRecord) error {
+				if len(rows) > 20 {
+					return ErrInvalidRequest
 				}
-				item, err := c.meetingSummaryEvidence(ctx, match.meeting, row)
+				for _, row := range rows {
+					if row.Record.Kind != meetings.UserNote {
+						return ErrInvalidRequest
+					}
+					item, err := c.meetingSummaryEvidence(ctx, match.meeting, row)
+					if err != nil {
+						return err
+					}
+					if item.CapturedAt.Before(start) || !item.CapturedAt.Before(end) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, match.meeting.Title) {
+						continue
+					}
+					item.AppName = meetingEvidenceAppName(row.Record.Kind, match.meeting.Title)
+					admit(item, match.meeting.ID, true)
+				}
+				return nil
+			}
+			fallback := !hasTime || start.IsZero()
+			if !fallback {
+				var cursor meetings.ManualNoteTimeCursor
+				for reads := 0; reads < maxRecordPages; reads++ {
+					page, err := timeReader.MeetingManualNotesInScope(ctx, match.meeting.ID, start, end, cursor, 20)
+					if errors.Is(err, meetings.ErrManualNoteCursorChanged) {
+						return nil, false, ErrMemoryChanging
+					}
+					if err != nil {
+						return nil, false, err
+					}
+					if page.More && (page.Next.Query == "" || page.Next == cursor) {
+						return nil, false, ErrInvalidRequest
+					}
+					if err := accept(page.Records); err != nil {
+						return nil, false, err
+					}
+					fallback = fallback || page.IndexingPending
+					limited = limited || page.IndexingPending
+					if page.IndexingPending {
+						// Backfill changes the index cursor continuously. Use the
+						// existing annotation index instead of chasing a moving
+						// multi-page scan and discarding already-found evidence.
+						break
+					}
+					if !page.More {
+						break
+					}
+					cursor = page.Next
+					if reads == maxRecordPages-1 {
+						limited = true
+					}
+				}
+			}
+			if fallback && hasManual {
+				page, err := manualReader.MeetingManualNotes(ctx, match.meeting.ID, meetings.ManualNoteCursor{}, 20)
+				if errors.Is(err, meetings.ErrManualNoteCursorChanged) {
+					return nil, false, ErrMemoryChanging
+				}
 				if err != nil {
 					return nil, false, err
 				}
-				if item.CapturedAt.Before(start) || !item.CapturedAt.Before(end) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, match.meeting.Title) {
-					continue
+				limited = limited || page.More || page.IndexingPending
+				if err := accept(page.Records); err != nil {
+					return nil, false, err
 				}
-				item.AppName = meetingEvidenceAppName(row.Record.Kind, match.meeting.Title)
-				admit(item, match.meeting.ID, true)
 			}
 		}
 	}
