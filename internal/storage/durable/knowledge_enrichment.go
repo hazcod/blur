@@ -48,6 +48,7 @@ type inferredRecord struct {
 	factWindowPage   int
 	factWindowOffset int
 	factWindowMore   bool
+	factWindowReads  int
 }
 
 const inferredFactPageSize = 8
@@ -239,8 +240,8 @@ func (s *Store) currentInferredRecord(reader bolt.Reader, record *inferredRecord
 		}
 		current[id] = live
 	}
-	facts := make([]knowledge.Fact, 0, len(record.Entity.Facts))
-	for _, fact := range record.Entity.Facts {
+	facts := make([]knowledge.Fact, 0, knowledge.MaxFacts)
+	appendCurrent := func(fact knowledge.Fact) {
 		sources := make([]knowledge.Source, 0, len(fact.Sources))
 		for _, source := range fact.Sources {
 			if source.UserAuthored || current[source.ID] {
@@ -251,6 +252,41 @@ func (s *Store) currentInferredRecord(reader bolt.Reader, record *inferredRecord
 			fact.Sources = sources
 			facts = append(facts, fact)
 		}
+	}
+	for _, fact := range record.Entity.Facts {
+		appendCurrent(fact)
+	}
+	// An obsolete note revision must not consume a slot in the current view.
+	// Use the same per-entity physical read budget as the initial window and
+	// retain the actual cursor whenever further pages remain unexamined.
+	pageOffset := 0
+	if record.FactPagesVersion == 0 {
+		pageOffset = 1
+	}
+	for record.factWindowMore && len(facts) < knowledge.MaxFacts && record.factWindowReads < maxFactPageReads {
+		pageIndex := record.factWindowPage - pageOffset
+		if pageIndex < 0 || pageIndex >= record.FactPageCount {
+			return ErrCorrupt
+		}
+		page, err := s.readInferredFactPage(reader, record.Entity.ID, pageIndex)
+		if err != nil {
+			return err
+		}
+		record.factWindowReads++
+		position := record.factWindowOffset
+		if position > len(page.Facts) {
+			return ErrCorrupt
+		}
+		for position < len(page.Facts) && len(facts) < knowledge.MaxFacts {
+			appendCurrent(page.Facts[position])
+			position++
+		}
+		record.factWindowPage, record.factWindowOffset = pageIndex+pageOffset, position
+		if position == len(page.Facts) {
+			record.factWindowPage++
+			record.factWindowOffset = 0
+		}
+		record.factWindowMore = record.factWindowPage < record.FactPageCount+pageOffset
 	}
 	record.Entity.Facts = facts
 	sources := make([]string, 0, min(len(allSources), knowledge.MaxFacts))
@@ -288,10 +324,9 @@ func (s *Store) loadInferredFactWindow(reader bolt.Reader, record *inferredRecor
 		}
 	}
 	for pageIndex := 0; pageIndex < record.FactPageCount && len(record.Entity.Facts) < knowledge.MaxFacts; pageIndex++ {
-		// Old inline records can have arbitrarily many sparse overflow pages.
-		// Keep their newly added overflow scan inside the per-entity read budget
-		// and expose the remaining physical position, even if it is empty.
-		if pageOffset == 1 && pageIndex == maxFactPageReads {
+		// Sparse pages can otherwise exceed both the transaction and the
+		// aggregate per-subject budgets, even when they contain few facts.
+		if record.factWindowReads == maxFactPageReads {
 			record.factWindowPage = pageIndex + pageOffset
 			record.factWindowMore = true
 			return nil
@@ -300,6 +335,7 @@ func (s *Store) loadInferredFactWindow(reader bolt.Reader, record *inferredRecor
 		if err != nil {
 			return err
 		}
+		record.factWindowReads++
 		for index, fact := range page.Facts {
 			record.Entity.Facts = append(record.Entity.Facts, fact)
 			if len(record.Entity.Facts) == knowledge.MaxFacts {
@@ -995,40 +1031,63 @@ func (s *Store) ListInferredKnowledge(ctx context.Context, request enrich.PageRe
 	}
 	page := knowledge.Page{Entities: []knowledge.Entity{}}
 	err := s.view(ctx, func(reader bolt.Reader) error {
-		entries, more, err := reader.Scan([]byte{groupOrder, kindInferredEntity}, after, request.Limit, 256<<10)
+		budget := &inferredReadBudget{reader: reader, maxOps: bolt.MaxTransactionOps}
+		entries, more, err := budget.Scan([]byte{groupOrder, kindInferredEntity}, after, request.Limit, 256<<10)
 		if err != nil {
 			return mapStorePhysicalError(err)
 		}
 		defer clearBoltEntries(entries)
 		page.HasMore = more
 		used := 0
+		boundary := func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if page.Next == "" {
+				return enrich.ErrCapacity
+			}
+			page.HasMore = true
+			return nil
+		}
 		for _, entry := range entries {
 			order, err := s.decodeInferredOrder(kindInferredEntity, entry.Key, entry.Value)
 			if err != nil {
 				return err
 			}
-			if used+order.Bytes > knowledge.MaxPageBytes {
-				page.HasMore = true
-				break
-			}
-			record, found, err := s.readInferredRecord(reader, order.ID)
+			record, found, err := s.readInferredRecord(budget, order.ID)
 			if err != nil {
+				if budget.exhausted {
+					return boundary()
+				}
 				return err
 			}
 			if !found {
 				return ErrCorrupt
 			}
-			page.Next = order.ID
-			if err := s.loadInferredFactWindow(reader, &record); err != nil {
+			if err := s.loadInferredFactWindow(budget, &record); err != nil {
+				if budget.exhausted {
+					return boundary()
+				}
 				return err
 			}
-			if err := s.currentInferredRecord(reader, &record); err != nil {
+			if err := s.currentInferredRecord(budget, &record); err != nil {
+				if budget.exhausted {
+					return boundary()
+				}
 				return err
 			}
 			if len(record.Entity.Facts) > 0 {
-				page.Entities = append(page.Entities, decorateInferredEntity(record))
+				entity := decorateInferredEntity(record)
+				encoded := mustJSON(entity)
+				size := len(encoded) + 1 // Array separator; reserve envelope space below.
+				clear(encoded)
+				if size > knowledge.MaxPageBytes-1024-used {
+					return boundary()
+				}
+				page.Entities = append(page.Entities, entity)
+				used += size
 			}
-			used += order.Bytes
+			page.Next = order.ID
 		}
 		return nil
 	})
@@ -1099,40 +1158,54 @@ func (s *Store) FindInferredKnowledge(ctx context.Context, name string) ([]knowl
 	// Reserve the bounded posting scan in addition to the original entity and
 	// source checks. Adding an index must not shrink supported read fanout.
 	err := s.viewWithReadLimit(ctx, nameLookupReadLimit, func(reader bolt.Reader) error {
-		lookup, err := s.newNameLookup(reader)
-		if err != nil {
+		budget := &inferredReadBudget{reader: reader, maxOps: nameLookupReadLimit}
+		capacity := func(err error) error {
+			if cancel := ctx.Err(); cancel != nil {
+				return cancel
+			}
+			if budget.exhausted {
+				return enrich.ErrCapacity
+			}
 			return err
+		}
+		lookup, err := s.newNameLookup(budget)
+		if err != nil {
+			return capacity(err)
 		}
 		ids, more, err := lookup.exact(name)
 		if err != nil {
-			return err
+			return capacity(err)
 		}
 		if more {
 			return enrich.ErrCapacity
 		}
 		used := 0
 		for _, id := range ids {
-			record, found, err := s.readInferredRecord(reader, id)
+			record, found, err := s.readInferredRecord(budget, id)
 			if err != nil {
-				return err
+				return capacity(err)
 			}
 			if !found {
 				return ErrCorrupt
 			}
-			if err := s.loadInferredFactWindow(reader, &record); err != nil {
-				return err
+			if err := s.loadInferredFactWindow(budget, &record); err != nil {
+				return capacity(err)
 			}
-			if err := s.currentInferredRecord(reader, &record); err != nil {
-				return err
+			if err := s.currentInferredRecord(budget, &record); err != nil {
+				return capacity(err)
 			}
 			if len(record.Entity.Facts) == 0 {
 				continue
 			}
-			used += len(mustJSON(record))
-			if used > knowledge.MaxPageBytes {
+			entity := decorateInferredEntity(record)
+			encoded := mustJSON(entity)
+			size := len(encoded) + 1
+			clear(encoded)
+			if size > knowledge.MaxPageBytes-1024-used {
 				return enrich.ErrCapacity
 			}
-			entities = append(entities, decorateInferredEntity(record))
+			used += size
+			entities = append(entities, entity)
 		}
 		return nil
 	})
@@ -1171,8 +1244,13 @@ func (s *Store) FindInferredKnowledgeByNamesInScope(ctx context.Context, names [
 	seen := make(map[string]bool, limit)
 	used, hasMore := 0, false
 	err := s.viewWithReadLimit(ctx, nameLookupReadLimit, func(reader bolt.Reader) error {
-		lookup, err := s.newNameLookup(reader)
+		budget := &inferredReadBudget{reader: reader, maxOps: nameLookupReadLimit}
+		lookup, err := s.newNameLookup(budget)
 		if err != nil {
+			if budget.exhausted {
+				hasMore = true
+				return nil
+			}
 			return err
 		}
 		// consider admits one candidate; done reports that the limit is reached.
@@ -1184,8 +1262,12 @@ func (s *Store) FindInferredKnowledgeByNamesInScope(ctx context.Context, names [
 				return false, nil
 			}
 			seen[id] = true
-			record, found, err := s.readInferredRecord(reader, id)
+			record, found, err := s.readInferredRecord(budget, id)
 			if err != nil {
+				if budget.exhausted {
+					hasMore = true
+					return true, nil
+				}
 				return false, err
 			}
 			if !found {
@@ -1198,10 +1280,18 @@ func (s *Store) FindInferredKnowledgeByNamesInScope(ctx context.Context, names [
 			if len(appIDs) > 0 && !slices.Contains(appIDs, app) || len(domains) > 0 && !slices.Contains(domains, domain) {
 				return false, nil
 			}
-			if err := s.loadInferredFactWindow(reader, &record); err != nil {
+			if err := s.loadInferredFactWindow(budget, &record); err != nil {
+				if budget.exhausted {
+					hasMore = true
+					return true, nil
+				}
 				return false, err
 			}
-			if err := s.currentInferredRecord(reader, &record); err != nil {
+			if err := s.currentInferredRecord(budget, &record); err != nil {
+				if budget.exhausted {
+					hasMore = true
+					return true, nil
+				}
 				return false, err
 			}
 			// Later pages may contain current evidence or a correction even
@@ -1214,16 +1304,25 @@ func (s *Store) FindInferredKnowledgeByNamesInScope(ctx context.Context, names [
 				hasMore = true
 				return true, nil
 			}
-			used += len(mustJSON(record))
-			if used > knowledge.MaxPageBytes {
-				return false, enrich.ErrCapacity
+			entity := decorateInferredEntity(record)
+			encoded := mustJSON(entity)
+			size := len(encoded) + 1
+			clear(encoded)
+			if size > knowledge.MaxPageBytes-1024-used {
+				hasMore = true
+				return true, nil
 			}
-			entities = append(entities, decorateInferredEntity(record))
+			used += size
+			entities = append(entities, entity)
 			return false, nil
 		}
 		for _, name := range queries {
 			ids, more, err := lookup.exact(name)
 			if err != nil {
+				if budget.exhausted {
+					hasMore = true
+					return nil
+				}
 				return err
 			}
 			hasMore = hasMore || more

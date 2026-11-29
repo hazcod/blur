@@ -291,3 +291,175 @@ func TestDirectEntityCorrectionReportsSampledContextsAndPendingIndex(t *testing.
 		})
 	}
 }
+
+type directAlwaysBudgetStore struct{ *durable.Store }
+
+func (s directAlwaysBudgetStore) SearchExact(context.Context, search.ExactQuery) (search.ExactPage, error) {
+	return search.ExactPage{}, search.ErrIndexBudget
+}
+
+type directSecondScopeBudgetStore struct{ *durable.Store }
+
+func (s directSecondScopeBudgetStore) SearchExact(ctx context.Context, query search.ExactQuery) (search.ExactPage, error) {
+	if query.Domain == "blocked.example" {
+		return search.ExactPage{}, search.ErrIndexBudget
+	}
+	return s.Store.SearchExact(ctx, query)
+}
+
+type directSecondScopeEmptyStore struct{ *durable.Store }
+
+func (s directSecondScopeEmptyStore) SearchExact(ctx context.Context, query search.ExactQuery) (search.ExactPage, error) {
+	if query.Domain == "blocked.example" {
+		return search.ExactPage{}, nil
+	}
+	return s.Store.SearchExact(ctx, query)
+}
+
+type directMultiSourceStore struct {
+	*durable.Store
+	entity knowledge.Entity
+}
+
+func (s directMultiSourceStore) FindInferredKnowledgeByNamesInScope(context.Context, []string, int, []string, []string) ([]knowledge.Entity, bool, error) {
+	return []knowledge.Entity{s.entity}, false, nil
+}
+
+func TestDirectEntityBudgetFallbackPreservesCorrectionAuthority(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	_, entity := directEntityCorrectionSource(t, store, "Mira", "editor.app", "work.example", directOriginalOwnership, now)
+	if err := store.CorrectInferredFact(ctx, entity.ID, entity.Facts[0].ID, directCorrectedOwnership); err != nil {
+		t.Fatal(err)
+	}
+	client := NewClient(directAlwaysBudgetStore{store})
+	defer client.Close()
+	result, err := client.AskMemory(ctx, "What do you remember about Mira?")
+	if err != nil || !result.CoverageLimited || !strings.Contains(result.Answer.Text, directCorrectedOwnership) {
+		t.Fatalf("correction was not preserved: %+v err=%v", result, err)
+	}
+	for _, source := range result.Sources {
+		if strings.Contains(source.Text, directOriginalOwnership) {
+			t.Fatalf("suppressed original appeared in budget fallback: %+v", source)
+		}
+	}
+}
+
+func TestDirectEntityBudgetFallbackHonorsAppScope(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	_, _ = directEntityCorrectionSource(t, store, "Mira", "private.app", "private.example", "Mira owns the private contract.", now)
+	manual := knowledge.Entity{ID: "mira-manual", Kind: knowledge.Person, Name: "Mira", State: knowledge.Confirmed, Facts: []knowledge.Fact{{ID: "manual", Text: "Mira has a private authored detail.", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}}}
+	if err := store.PutKnowledgeEntity(ctx, manual); err != nil {
+		t.Fatal(err)
+	}
+	client := NewClient(directAlwaysBudgetStore{store})
+	defer client.Close()
+	plan := assistant.Plan{Kind: assistant.KindEntity, Entity: "Mira", Question: "Who is Mira?", AppIDs: []string{"public.app"}}
+	result, handled, err := client.directEntitySummary(ctx, plan)
+	if err != nil || !handled || !result.CoverageLimited {
+		t.Fatalf("scope fallback failed: %+v handled=%t err=%v", result, handled, err)
+	}
+	for _, source := range result.Sources {
+		if strings.Contains(source.Text, "private") {
+			t.Fatalf("out-of-scope Library evidence leaked: %+v", source)
+		}
+	}
+}
+
+func TestDirectEntityBudgetFallbackWithUnreadCorrectionDoesNotAssertStaleFacts(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	var lastID, lastText string
+	for i := 0; i <= knowledge.MaxFacts; i++ {
+		text := fmt.Sprintf("Mira owns the project detail %03d.", i)
+		source, err := capture.SanitizeObservation("editor.app", "blocked.example", text, 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutObservationAt(ctx, source, now); err != nil {
+			t.Fatal(err)
+		}
+		chunk := enrich.Chunk{SourceID: source.ContentID(), ModelKey: enrich.ModelKey("overflow-correction"), End: len(text), Next: len(text), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Person, Name: "Mira", Fact: text, SourceID: source.ContentID()}}}
+		if err := store.ApplyEnrichment(ctx, chunk); err != nil {
+			t.Fatal(err)
+		}
+		lastID, lastText = source.ContentID(), text
+	}
+	id := enrich.EntityID(knowledge.Person, "Mira", "editor.app", "blocked.example")
+	if err := store.CorrectInferredFact(ctx, id, enrich.FactID(lastID, lastText), "Mira no longer owns the project."); err != nil {
+		t.Fatal(err)
+	}
+	prior, err := capture.SanitizeObservation("editor.app", "work.example", "Mira owns the earlier project.", 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutObservationAt(ctx, prior, now); err != nil {
+		t.Fatal(err)
+	}
+	multi := NewClient(directSecondScopeBudgetStore{store})
+	defer multi.Close()
+	plan := assistant.Plan{Kind: assistant.KindEntity, Entity: "Mira", Question: "What do you remember about Mira?", AppIDs: []string{"editor.app"}, Domains: []string{"work.example", "blocked.example"}}
+	matched, err := store.SearchExact(ctx, search.ExactQuery{Terms: []string{"mira"}, AppID: "editor.app", Domain: "work.example", TopK: 3, MaxRows: 48, MaxBytes: search.MaxIndexBytes})
+	if err != nil || len(matched.Hits) != 1 {
+		t.Fatalf("first scope did not yield a hit: %+v %v", matched, err)
+	}
+	got, handled, err := multi.directEntitySummary(ctx, plan)
+	if err != nil || !handled || !got.CoverageLimited || !got.Answer.InsufficientEvidence || len(got.Sources) != 0 {
+		t.Fatalf("prior scope hit escaped incomplete correction authority: %+v handled=%t err=%v", got, handled, err)
+	}
+	successful := NewClient(directSecondScopeEmptyStore{store})
+	defer successful.Close()
+	got, handled, err = successful.directEntitySummary(ctx, plan)
+	if err != nil || !handled || !got.CoverageLimited || !got.Answer.InsufficientEvidence || len(got.Sources) != 0 {
+		t.Fatalf("successful search escaped incomplete correction authority: %+v handled=%t err=%v", got, handled, err)
+	}
+	client := NewClient(directAlwaysBudgetStore{store})
+	defer client.Close()
+	result, err := client.AskMemory(ctx, "What do you remember about Mira?")
+	if err != nil || !result.CoverageLimited || !result.Answer.InsufficientEvidence || len(result.Sources) != 0 {
+		t.Fatalf("unread correction allowed an unsupported assertion: %+v err=%v", result, err)
+	}
+}
+
+func TestDirectEntityBudgetFallbackHonorsDateScope(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	old := "Mira approved the old parser."
+	current := "Mira requested the new parser retest."
+	putDatedLibraryFact(t, store, now.AddDate(0, 0, -7), old)
+	putDatedLibraryFact(t, store, now.Add(-time.Minute), current)
+	client := NewClient(directAlwaysBudgetStore{store})
+	defer client.Close()
+	plan := assistant.Plan{Kind: assistant.KindEntity, Entity: "Mira", Question: "Who is Mira?", Scope: assistant.Scope{Start: now.Add(-time.Hour), End: now, Explicit: true}}
+	result, handled, err := client.directEntitySummary(ctx, plan)
+	if err != nil || !handled || !result.CoverageLimited {
+		t.Fatalf("dated fallback failed: %+v handled=%t err=%v", result, handled, err)
+	}
+	var text strings.Builder
+	for _, source := range result.Sources {
+		text.WriteString(source.Text)
+	}
+	if strings.Contains(text.String(), old) || !strings.Contains(text.String(), current) {
+		t.Fatalf("dated fallback used wrong evidence: %q", text.String())
+	}
+}
+
+func TestDirectInferredFallbackDatesSurvivingSupport(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	old := putDatedLibraryFact(t, store, now.AddDate(0, 0, -7), "Mira supported the old plan.")
+	current := putDatedLibraryFact(t, store, now.Add(-time.Minute), "Mira supported the current plan.")
+	entities, err := store.FindInferredKnowledge(ctx, "Mira")
+	if err != nil || len(entities) != 1 {
+		t.Fatal(entities, err)
+	}
+	entities[0].Facts = []knowledge.Fact{{ID: "combined", Text: "Mira supported a plan.", State: knowledge.Confirmed, Sources: []knowledge.Source{{ID: current.ContentID()}, {ID: old.ContentID()}}}}
+	client := NewClient(directMultiSourceStore{Store: store, entity: entities[0]})
+	defer client.Close()
+	plan := assistant.Plan{Kind: assistant.KindEntity, Entity: "Mira", Scope: assistant.Scope{Start: now.Add(-time.Hour), End: now, Explicit: true}}
+	got, incomplete, err := client.directInferredFallback(ctx, plan, map[string]bool{current.ContentID(): true})
+	if err != nil || incomplete || len(got) != 0 {
+		t.Fatalf("dated claim survived on out-of-range support: %+v limited=%t err=%v", got, incomplete, err)
+	}
+}

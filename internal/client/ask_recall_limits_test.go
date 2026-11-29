@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/knowledge"
 	"github.com/hazcod/blur/internal/knowledge/derive"
 	"github.com/hazcod/blur/internal/knowledge/enrich"
+	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/search"
 )
 
@@ -155,5 +156,56 @@ func TestLiteralAskReportsExcludedExactMatches(t *testing.T) {
 				t.Fatalf("excluded exact matches misreported: matches=%d sources=%d limited=%v want=%v", matchCount, len(got.Sources), got.CoverageLimited, want)
 			}
 		})
+	}
+}
+
+func TestAskFindsCurrentNoteAfterManyRevisions(t *testing.T) {
+	c, store, at := todayTaskClient(t)
+	ctx := context.Background()
+	var doc notes.Document
+	for revision := 1; revision <= knowledge.MaxFacts+1; revision++ {
+		text := fmt.Sprintf("Atlas revision %03d uses Go.", revision)
+		var err error
+		if revision == 1 {
+			doc, err = store.CreateNoteDocument(ctx, text, at)
+		} else {
+			doc, err = store.UpdateNoteDocument(ctx, doc.ID, doc.Revision, text, at.Add(time.Duration(revision)*time.Minute))
+		}
+		if err != nil {
+			t.Fatalf("revision %d: %v", revision, err)
+		}
+		chunk := enrich.Chunk{SourceID: doc.SourceID, ModelKey: enrich.ModelKey("revision-recall"), End: len(text), Next: len(text), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Project, Name: "Atlas", Fact: text, SourceID: doc.SourceID}}}
+		if err := store.ApplyEnrichment(ctx, chunk); err != nil {
+			t.Fatalf("revision %d enrichment: %v", revision, err)
+		}
+	}
+	c.askNow = func() time.Time { return at.Add(130 * time.Minute) }
+	plan, planErr := assistant.PlanQuestion("What do you remember about Atlas?", c.askNow(), nil)
+	if planErr != nil {
+		t.Fatal(planErr)
+	}
+	retrieval, retrievalErr := c.RetrievePlan(ctx, plan)
+	if retrievalErr != nil {
+		t.Fatalf("retrieval for plan %+v: %v", plan, retrievalErr)
+	}
+	if len(retrieval.Evidence) == 0 {
+		t.Fatalf("no evidence for plan %+v", plan)
+	}
+	result, err := c.AskMemory(ctx, "What do you remember about Atlas?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := "Atlas revision 129 uses Go."
+	found := false
+	for _, source := range result.Sources {
+		if strings.Contains(source.Text, current) {
+			found = true
+		}
+		if strings.Contains(source.Text, "Atlas revision 001 uses Go.") {
+			t.Fatal("obsolete note fact appeared as current evidence")
+		}
+	}
+	if !found {
+		t.Fatalf("current note was not returned as evidence: answer=%q sources=%d limited=%t", result.Answer.Text, len(result.Sources), result.CoverageLimited)
 	}
 }

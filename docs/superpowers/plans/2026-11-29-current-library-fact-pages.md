@@ -2,7 +2,7 @@
 
 **Goal:** Preserve access to current inferred facts across obsolete note revisions with truthful, bounded continuation.
 
-A proposed traversal was withdrawn after review. The current Library fact-window and retirement bug remains open; the following requirements must be met together before shipping a replacement.
+Current-fact reads now scan beyond obsolete note facts within a fixed page budget. The broader fact-window and retirement work remains open; the following requirements still need to be met together.
 
 - Preserve correction and supersession authority even when a correcting fact lies beyond an initial bounded window.
 - Use mutation-safe continuation (or explicitly revision-fenced cursors); deleting or compacting a page must not silently skip facts.
@@ -20,23 +20,32 @@ atomically without overwriting overflow pages; larger layouts remain in place.
 Legacy initial overflow and all continuation reads have page-scan bounds; a
 continuation may therefore contain no facts while still advancing.
 
-This does **not** solve current-fact recall. In particular, a legacy subject with
-no current fact in its bounded initial window is still hidden even when a later
-page contains one. Publishing an empty shell is unsafe because it can re-expose
-superseded or dismissed subjects. Continuation pages now filter unlinked and superseded note sources within a
-bounded source-check budget. A continuation whose source is not linked inline explicitly reports capacity
-when its subject has more than 128 source-overflow pages; the source directory
-still needs a bounded, resumable membership lookup. Correction/supersession authority must still remain complete when
-later pages are not scanned. Version-1 sparse initial reads remain unbounded.
-Legacy layouts with more than 32 overflow pages can still hit the inline metadata
+Initial reads now examine at most 17 physical pages for both legacy and
+version-1 layouts, using remaining page budget to replace filtered obsolete
+facts with current facts. A current 129th note revision is reachable, but a
+subject whose first current fact is still farther away can remain hidden and
+requires truthful continuation. Aggregate List and batched name reads have
+transaction-wide operation and byte budgets; they return a completed prefix and
+continuation or a coverage limit rather than exhausting Bolt. Output byte limits
+are applied to the decorated entities. These budgets are conservative: a single
+exceptionally large subject can still report capacity.
+
+Continuation pages filter unlinked and superseded note sources within a bounded
+source-check budget. A continuation whose source is not linked inline explicitly
+reports capacity when its subject has more than 128 source-overflow pages; the
+source directory still needs a bounded, resumable membership lookup. Later
+corrections remain a source of authority uncertainty when pages are unread.
+Legacy layouts with more than 32 overflow pages can still hit inline metadata
 capacity and require a restart-safe staged migration. Sparse continuations may
-need several explicit loads before reaching a fact. Do not describe this repair
-as completing the note-revision or Ask coverage work.
+need several explicit loads before reaching a fact. The retirement regression
+remains failing, and ordinary topic Ask can still fail on exact-index budget
+exhaustion. Direct entity summaries abstain when they cannot establish correction
+authority; their budget fallback admits only verified current, scoped support.
 
 Exact-name and name-part lookups now report limited coverage when an admitted
 subject has unread fact pages, including when note-currentness filtering removes
 its entire initial window. Ordinary Ask and outstanding-work answers propagate
 that coverage signal; an empty answer no longer asserts complete recall. The
 signal can distinguish an obsolete matching subject with unread pages from an
-absent name, even though it does not return that subject or its facts. It is not
+absent name, when its bounded scan cannot reach a current fact. It is not
 a replacement for finding current facts or honoring later corrections.

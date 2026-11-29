@@ -448,7 +448,9 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 	var entities []knowledge.Entity
 	hasMore := false
 	err := s.viewWithReadLimit(ctx, partReadLimit, func(reader bolt.Reader) error {
-		lookup := &nameLookup{s: s, reader: reader, budget: partScanBudget}
+		// Keep room to hydrate a prefix when candidate metadata is large.
+		budget := &inferredReadBudget{reader: reader, maxOps: partReadLimit, maxBytes: bolt.MaxTransactionBytes - (2 << 20)}
+		lookup := &nameLookup{s: s, reader: budget, budget: partScanBudget}
 		type meta struct {
 			found       bool
 			count       int
@@ -459,6 +461,7 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 		qualified := map[string]bool{}
 		var ordered []string
 		records := map[string]inferredRecord{}
+	collect:
 		for _, tokens := range queries {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -468,9 +471,18 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 			}
 			ids, more, err := lookup.partialCandidates(tokens)
 			if err != nil {
+				if budget.exhausted {
+					hasMore = true
+					break collect
+				}
 				return err
 			}
 			hasMore = hasMore || more
+			if more {
+				// A truncated candidate set cannot prove that a name part is
+				// unambiguous after scope and exclusion filters.
+				continue
+			}
 			var kept []partCandidate
 			for _, id := range ids {
 				if slices.Contains(exclude, id) || qualified[id] {
@@ -480,11 +492,15 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 				if !ok {
 					if lookup.budget < 1 {
 						hasMore = true
-						break
+						break collect
 					}
 					lookup.budget--
-					record, found, err := s.readInferredRecord(reader, id)
+					record, found, err := s.readInferredRecord(budget, id)
 					if err != nil {
+						if budget.exhausted {
+							hasMore = true
+							break collect
+						}
 						return err
 					}
 					if !found {
@@ -525,7 +541,9 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 				ordered = append(ordered, c.id)
 			}
 		}
-		loadBudget := partLoadBudget
+		budget.exhausted = false
+		budget.maxBytes = bolt.MaxTransactionBytes
+		loadBudget, used := partLoadBudget, 0
 		for _, id := range ordered {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -537,10 +555,18 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 				return nil
 			}
 			loadBudget -= cost
-			if err := s.loadInferredFactWindow(reader, &record); err != nil {
+			if err := s.loadInferredFactWindow(budget, &record); err != nil {
+				if budget.exhausted {
+					hasMore = true
+					return nil
+				}
 				return err
 			}
-			if err := s.currentInferredRecord(reader, &record); err != nil {
+			if err := s.currentInferredRecord(budget, &record); err != nil {
+				if budget.exhausted {
+					hasMore = true
+					return nil
+				}
 				return err
 			}
 			hasMore = hasMore || record.factWindowMore
@@ -551,7 +577,16 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 				hasMore = true
 				return nil
 			}
-			entities = append(entities, decorateInferredEntity(record))
+			entity := decorateInferredEntity(record)
+			encoded := mustJSON(entity)
+			size := len(encoded) + 1
+			clear(encoded)
+			if size > knowledge.MaxPageBytes-1024-used {
+				hasMore = true
+				return nil
+			}
+			used += size
+			entities = append(entities, entity)
 		}
 		return nil
 	})

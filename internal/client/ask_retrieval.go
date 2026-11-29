@@ -1433,9 +1433,15 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 	if err != nil {
 		return assistant.DirectAnswer{}, false, err
 	}
+	authorityIncomplete := coverageLimited
 	indexingPending, err := c.ExactIndexPending(ctx)
 	if err != nil {
 		return assistant.DirectAnswer{}, false, err
+	}
+	if authorityIncomplete {
+		// A later unread correction can supersede an otherwise successful
+		// search hit, so do not assert any current facts until it is checked.
+		return assistant.DirectAnswer{Answer: assistant.Answer{Text: "I couldn’t check all saved mentions of " + plan.Entity + ", so relevant information may still be missing.", InsufficientEvidence: true}, CoverageLimited: true, IndexingPending: indexingPending}, true, nil
 	}
 	coverageLimited = coverageLimited || len(corrections) > 3
 	var evidence []assistant.Evidence
@@ -1458,6 +1464,7 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 	}
 	page := search.ExactPage{}
 	seen := make(map[string]bool)
+	searchLimited := false
 	for _, filter := range filters {
 		remaining := MaxSearchBytes - page.Bytes
 		if len(page.Hits)+len(evidence) >= 3 || remaining <= 0 {
@@ -1469,6 +1476,36 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 			CapturedStart: start, CapturedEnd: end, TopK: 3 - len(page.Hits) - len(evidence), MaxRows: 48, MaxBytes: remaining, MinTermMatches: len(terms),
 		})
 		if err != nil {
+			if errors.Is(err, search.ErrIndexBudget) {
+				if cancel := ctx.Err(); cancel != nil {
+					return assistant.DirectAnswer{}, false, cancel
+				}
+				// Keep only independently verified Library evidence when the
+				// exact index cannot prove a ranked prefix.
+				searchLimited, coverageLimited = true, true
+				fallback, incomplete, fallbackErr := c.directInferredFallback(ctx, plan, superseded)
+				if fallbackErr != nil {
+					return assistant.DirectAnswer{}, false, fallbackErr
+				}
+				if incomplete {
+					evidence = nil
+					page.Hits, page.Bytes = nil, 0
+					break
+				}
+				for _, item := range fallback {
+					if len(evidence)+len(page.Hits) >= 3 {
+						break
+					}
+					if slices.ContainsFunc(evidence, func(existing assistant.Evidence) bool { return existing.SourceID == item.SourceID }) {
+						continue
+					}
+					item.MatchStart, item.MatchEnd = search.MatchPassage(item.Text, terms, 768)
+					if item.MatchEnd > item.MatchStart {
+						evidence = append(evidence, item)
+					}
+				}
+				break
+			}
 			return assistant.DirectAnswer{}, false, err
 		}
 		page.IndexingPending = page.IndexingPending || matched.IndexingPending
@@ -1498,7 +1535,7 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 			page.Bytes += hit.Bytes
 		}
 	}
-	if len(page.Hits) == 0 && len(evidence) == 0 && !authorityFiltered {
+	if len(page.Hits) == 0 && len(evidence) == 0 && !authorityFiltered && !searchLimited {
 		return assistant.DirectAnswer{}, false, nil
 	}
 	hydrated, err := c.hydrateSearchPage(ctx, boundSearchHydration(page))
@@ -1523,6 +1560,9 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 	coverageLimited = coverageLimited || page.HasMore || page.CoverageLimited
 	indexingPending = indexingPending || page.IndexingPending
 	if len(evidence) == 0 {
+		if searchLimited {
+			return assistant.DirectAnswer{Answer: assistant.Answer{Text: "I couldn’t check all saved mentions of " + plan.Entity + ", so relevant information may still be missing.", InsufficientEvidence: true}, CoverageLimited: true, IndexingPending: indexingPending}, true, nil
+		}
 		if authorityFiltered {
 			return assistant.DirectAnswer{Answer: assistant.Answer{Text: "I couldn’t verify a current saved mention of " + plan.Entity + ".", InsufficientEvidence: true}, CoverageLimited: coverageLimited, IndexingPending: indexingPending}, true, nil
 		}
@@ -1532,6 +1572,8 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 	if len(evidence) == 1 {
 		if evidence[0].Origin == assistant.OriginUserCorrection {
 			answer.WriteString("Your saved correction says: ")
+		} else if evidence[0].Origin == assistant.OriginInferred {
+			answer.WriteString("Your Library inferred: ")
 		} else {
 			answer.WriteString("Your saved source says: ")
 		}
@@ -1546,6 +1588,8 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 			answer.WriteString("[" + strconv.Itoa(index+1) + "] ")
 			if item.Origin == assistant.OriginUserCorrection {
 				answer.WriteString("Your correction: ")
+			} else if item.Origin == assistant.OriginInferred {
+				answer.WriteString("Library inference: ")
 			}
 		}
 		answer.WriteString("“" + item.Text[item.MatchStart:item.MatchEnd] + "”")
@@ -1555,6 +1599,67 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 		ids[i] = item.SourceID
 	}
 	return assistant.DirectAnswer{Answer: assistant.Answer{Text: answer.String(), SourceIDs: ids}, Sources: evidence, CoverageLimited: coverageLimited, IndexingPending: indexingPending}, true, nil
+}
+
+// directInferredFallback admits only scoped, current Library facts whose
+// source receipts still permit them. It never hydrates activity captures.
+func (c *Client) directInferredFallback(ctx context.Context, plan assistant.Plan, superseded map[string]bool) ([]assistant.Evidence, bool, error) {
+	repository, ok := c.inferredRepository()
+	if !ok {
+		return nil, false, nil
+	}
+	var diagnosis assistant.Diagnosis
+	entities, err := findInferredKnowledgeFolded(ctx, repository, plan, &diagnosis)
+	if err != nil || diagnosis.LibraryRecallLimited {
+		return nil, diagnosis.LibraryRecallLimited, err
+	}
+	// A fact can have many supporting sources. Bound receipt checks and omit
+	// any source whose continued authority cannot be verified in this call.
+	const maxFallbackReceiptChecks = 128
+	allowed := make(map[string]bool)
+	for i := range entities {
+		entity := &entities[i]
+		facts := make([]knowledge.Fact, 0, len(entity.Facts))
+		for _, fact := range entity.Facts {
+			if fact.State == knowledge.Dismissed || slices.ContainsFunc(fact.Sources, func(source knowledge.Source) bool { return source.UserAuthored }) {
+				continue // Explicit corrections are handled separately above.
+			}
+			var sources []knowledge.Source
+			for _, source := range fact.Sources {
+				if source.ID == "" || superseded[source.ID] {
+					continue
+				}
+				live, checked := allowed[source.ID]
+				if !checked {
+					if len(allowed) == maxFallbackReceiptChecks {
+						continue
+					}
+					progress, found, err := repository.GetEnrichmentProgress(ctx, source.ID)
+					if err != nil {
+						return nil, false, err
+					}
+					live = found && !progress.Suppressed
+					allowed[source.ID] = live
+				}
+				if live {
+					sources = append(sources, source)
+				}
+			}
+			if len(sources) > 0 {
+				fact.Sources = sources
+				facts = append(facts, fact)
+			}
+		}
+		entity.Facts, entity.OpenLoops, entity.ActivitySourceIDs = facts, nil, nil
+	}
+	// Apply date scope after removing suppressed support. A suppressed in-range
+	// source cannot make an out-of-range source prove the claim.
+	entities, err = c.datedLibraryEntities(ctx, plan, entities)
+	if err != nil {
+		return nil, false, err
+	}
+	evidence, err := c.inferredEntitiesEvidence(ctx, plan, entities, false)
+	return evidence, false, err
 }
 
 // Keep correction authority distinct from the original capture. Supersession

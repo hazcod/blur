@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/knowledge"
 	"github.com/hazcod/blur/internal/knowledge/derive"
 	"github.com/hazcod/blur/internal/knowledge/enrich"
+	"github.com/hazcod/blur/internal/storage/physical/bolt"
 )
 
 func seedSparseInferredFacts(t *testing.T, s *Store, id string, count, firstPageSize int) {
@@ -107,11 +109,11 @@ func TestInferredFactInitialCursorTracksFilteredSourcePositions(t *testing.T) {
 		t.Fatal(err)
 	}
 	entity, found, err := s.GetInferredKnowledge(ctx, id)
-	if err != nil || !found || len(entity.Facts) != 127 || !entity.FactsHasMore {
+	if err != nil || !found || len(entity.Facts) != 128 || entity.Facts[127].ID != "fact-129" || len(entity.Facts[127].Sources) != 1 || !entity.Facts[127].Sources[0].UserAuthored || !entity.FactsHasMore {
 		t.Fatalf("filtered initial page: found=%t facts=%d more=%t err=%v", found, len(entity.Facts), entity.FactsHasMore, err)
 	}
 	page, err := s.ListInferredFactsPage(ctx, id, knowledge.FactPageRequest{After: entity.FactsNext, Limit: 32})
-	if err != nil || len(page.Facts) != 11 || page.Facts[0].ID != "fact-129" || len(page.Facts[0].Sources) != 1 || !page.Facts[0].Sources[0].UserAuthored || len(page.Facts[1].Sources) != 1 || !page.Facts[1].Sources[0].UserAuthored || page.HasMore {
+	if err != nil || len(page.Facts) != 10 || page.Facts[0].ID != "fact-130" || len(page.Facts[0].Sources) != 1 || !page.Facts[0].Sources[0].UserAuthored || page.HasMore {
 		t.Fatalf("filtered page continuation repeated or skipped facts: %+v err=%v", page, err)
 	}
 }
@@ -634,9 +636,9 @@ func TestNameLookupsReportFilteredWindowWithoutExposingObsoleteSubject(t *testin
 		t.Fatal(err)
 	}
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
-	seedSparseInferredFacts(t, s, id, 129, 8)
+	seedSparseInferredFacts(t, s, id, 137, 8)
 	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
-		for index := 0; index < 16; index++ {
+		for index := 0; index < 17; index++ {
 			page, err := s.readInferredFactPage(tx.writer, id, index)
 			if err != nil {
 				return err
@@ -664,5 +666,410 @@ func TestNameLookupsReportFilteredWindowWithoutExposingObsoleteSubject(t *testin
 	parts, limited, err := s.FindInferredKnowledgeByNamePartsInScope(ctx, []string{"Atlas"}, 8, nil, nil, nil, nil)
 	if err != nil || len(parts) != 0 || !limited {
 		t.Fatalf("name-part lookup exposed stale subject or claimed complete recall: entities=%+v limited=%t err=%v", parts, limited, err)
+	}
+}
+
+func TestCurrentFactWindowContinuesPastSupersededNoteFacts(t *testing.T) {
+	ctx := context.Background()
+	path, key := durableTestPath(t), durableTestKey(t, 0x95)
+	s, err := OpenDurable(path, key, CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	doc, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSource := doc.SourceID
+	if _, err := s.UpdateNoteDocument(ctx, doc.ID, doc.Revision, "Atlas revised evidence.", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
+	seedSparseInferredFacts(t, s, id, 140, 8)
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		for index := 0; index < 16; index++ {
+			page, err := s.readInferredFactPage(tx.writer, id, index)
+			if err != nil {
+				return err
+			}
+			for i := range page.Facts {
+				page.Facts[i].Sources = []knowledge.Source{{ID: oldSource}}
+			}
+			if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, index), mustJSON(page)); err != nil {
+				return err
+			}
+		}
+		record, found, err := s.readInferredRecord(tx.writer, id)
+		if err != nil || !found {
+			return fmt.Errorf("record missing: found=%t err=%v", found, err)
+		}
+		record.Sources, record.SourceCount = []string{oldSource}, 1
+		return tx.putInferredRecord(record, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenDurable(path, key, OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entity, found, err := s.GetInferredKnowledge(ctx, id)
+	if err != nil || !found || len(entity.Facts) != 8 || entity.Facts[0].ID != "fact-128" || !entity.FactsHasMore || entity.FactsNext == "" {
+		t.Fatalf("current facts hidden behind superseded notes: found=%t facts=%d more=%t err=%v", found, len(entity.Facts), entity.FactsHasMore, err)
+	}
+	page, err := s.ListInferredFactsPage(ctx, id, knowledge.FactPageRequest{After: entity.FactsNext, Limit: 32})
+	if err != nil || len(page.Facts) != 4 || page.Facts[0].ID != "fact-136" || page.Facts[3].ID != "fact-139" || page.HasMore {
+		t.Fatalf("late continuation: %+v err=%v", page, err)
+	}
+	entities, limited, err := s.FindInferredKnowledgeByNames(ctx, []string{"Atlas"}, 8)
+	if err != nil || len(entities) != 1 || len(entities[0].Facts) != 8 || !limited {
+		t.Fatalf("current subject missing from lookup: count=%d limited=%t err=%v", len(entities), limited, err)
+	}
+}
+
+func TestInferredKnowledgeListPagesBeforeAggregateFactReadBudget(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x96), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	doc, err := s.CreateNoteDocument(ctx, "Old project evidence.", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSource := doc.SourceID
+	if _, err := s.UpdateNoteDocument(ctx, doc.ID, doc.Revision, "Revised project evidence.", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	const subjects = 60
+	for n := 0; n < subjects; n++ {
+		name := fmt.Sprintf("Project %03d", n)
+		id := enrich.EntityID(knowledge.Project, name, "chat.app", "work.example")
+		if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+			for index := 0; index < 17; index++ {
+				page := inferredFactPage{EntityID: id, Index: index}
+				for i := 0; i < 8; i++ {
+					fact := knowledge.Fact{ID: fmt.Sprintf("fact-%03d-%03d", n, index*8+i), Text: fmt.Sprintf("%s detail %d.", name, index*8+i), State: knowledge.Proposed, Sources: []knowledge.Source{{ID: oldSource}}}
+					if index == 16 {
+						fact.Sources = []knowledge.Source{{UserAuthored: true}}
+					}
+					page.Facts = append(page.Facts, fact)
+				}
+				if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, index), mustJSON(page)); err != nil {
+					return err
+				}
+			}
+			record := inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: name, State: knowledge.Proposed}, Sources: []string{oldSource}, SourceCount: 1, FactPagesVersion: 1, FactCount: 136, FactPageCount: 17}
+			return tx.putInferredRecord(record, false)
+		}); err != nil {
+			t.Fatalf("seed subject %d: %v", n, err)
+		}
+	}
+	seen := map[string]bool{}
+	cursor := ""
+	for pages := 0; ; pages++ {
+		if pages > subjects {
+			t.Fatal("listing did not make progress")
+		}
+		page, err := s.ListInferredKnowledge(ctx, enrich.PageRequest{After: cursor, Limit: 100})
+		if err != nil {
+			t.Fatalf("list page %d: %v", pages, err)
+		}
+		for _, entity := range page.Entities {
+			if seen[entity.ID] || len(entity.Facts) != 8 || !entity.Facts[0].Sources[0].UserAuthored {
+				t.Fatalf("duplicate or stale entity: %+v", entity)
+			}
+			seen[entity.ID] = true
+		}
+		if !page.HasMore {
+			break
+		}
+		if page.Next == "" || page.Next == cursor {
+			t.Fatalf("listing cursor did not advance: %+v", page)
+		}
+		cursor = page.Next
+	}
+	if len(seen) != subjects {
+		t.Fatalf("listed %d of %d current subjects", len(seen), subjects)
+	}
+}
+
+func TestInferredExactNameLookupReportsAggregateReadLimit(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x97), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	var sources []string
+	for i := 0; i < 128; i++ {
+		doc, err := s.CreateNoteDocument(ctx, fmt.Sprintf("Source %03d.", i), at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources = append(sources, doc.SourceID)
+	}
+	sort.Strings(sources)
+	for n := 0; n < 16; n++ {
+		id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", fmt.Sprintf("work%d.example", n))
+		if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+			for index := 0; index < 16; index++ {
+				page := inferredFactPage{EntityID: id, Index: index}
+				for i := 0; i < 8; i++ {
+					page.Facts = append(page.Facts, knowledge.Fact{ID: fmt.Sprintf("fact-%03d-%03d", n, index*8+i), Text: fmt.Sprintf("Atlas %d detail %d.", n, index*8+i), State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}})
+				}
+				if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, index), mustJSON(page)); err != nil {
+					return err
+				}
+			}
+			record := inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: "Atlas", State: knowledge.Proposed}, Sources: sources, SourceCount: len(sources), FactPagesVersion: 1, FactCount: 128, FactPageCount: 16}
+			return tx.putInferredRecord(record, false)
+		}); err != nil {
+			t.Fatalf("seed subject %d: %v", n, err)
+		}
+	}
+	entities, limited, err := s.FindInferredKnowledgeByNames(ctx, []string{"Atlas"}, 16)
+	if err != nil || len(entities) == 0 || len(entities) >= 16 || !limited {
+		t.Fatalf("exact lookup did not return a limited prefix: count=%d limited=%t err=%v", len(entities), limited, err)
+	}
+	if _, err := s.FindInferredKnowledge(ctx, "Atlas"); !errors.Is(err, enrich.ErrCapacity) {
+		t.Fatalf("non-pageable lookup did not report its capacity boundary: %v", err)
+	}
+}
+
+func TestInferredKnowledgeListPagesBeforeResponseByteLimit(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x98), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const subjects = 8
+	for n := 0; n < subjects; n++ {
+		name := fmt.Sprintf("Atlas %d", n)
+		id := enrich.EntityID(knowledge.Project, name, "chat.app", "work.example")
+		if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+			for index := 0; index < 16; index++ {
+				page := inferredFactPage{EntityID: id, Index: index}
+				for i := 0; i < 8; i++ {
+					page.Facts = append(page.Facts, knowledge.Fact{ID: fmt.Sprintf("f-%03d-%03d", n, index*8+i), Text: strings.Repeat("x", 3900), State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}})
+				}
+				if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, index), mustJSON(page)); err != nil {
+					return err
+				}
+			}
+			record := inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: name, State: knowledge.Proposed}, FactPagesVersion: 1, FactCount: 128, FactPageCount: 16}
+			return tx.putInferredRecord(record, false)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seen := map[string]bool{}
+	cursor := ""
+	for pages := 0; ; pages++ {
+		if pages > subjects {
+			t.Fatal("listing did not make progress")
+		}
+		page, err := s.ListInferredKnowledge(ctx, enrich.PageRequest{After: cursor, Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded := mustJSON(page)
+		if len(encoded) > knowledge.MaxPageBytes {
+			t.Fatalf("response exceeded byte limit: %d", len(encoded))
+		}
+		for _, entity := range page.Entities {
+			if seen[entity.ID] {
+				t.Fatalf("duplicate entity %s", entity.ID)
+			}
+			seen[entity.ID] = true
+		}
+		if !page.HasMore {
+			break
+		}
+		if page.Next == "" || page.Next == cursor {
+			t.Fatalf("listing cursor did not advance: %+v", page)
+		}
+		cursor = page.Next
+	}
+	if len(seen) != subjects {
+		t.Fatalf("listed %d of %d subjects", len(seen), subjects)
+	}
+}
+
+func TestInferredExactNameLookupReturnsPrefixAtResponseByteLimit(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x99), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const subjects = 8
+	for n := 0; n < subjects; n++ {
+		id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", fmt.Sprintf("work%d.example", n))
+		if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+			for index := 0; index < 16; index++ {
+				page := inferredFactPage{EntityID: id, Index: index}
+				for i := 0; i < 8; i++ {
+					page.Facts = append(page.Facts, knowledge.Fact{ID: fmt.Sprintf("f-%03d-%03d", n, index*8+i), Text: strings.Repeat("x", 3900), State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}})
+				}
+				if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, index), mustJSON(page)); err != nil {
+					return err
+				}
+			}
+			record := inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: "Atlas", State: knowledge.Proposed}, FactPagesVersion: 1, FactCount: 128, FactPageCount: 16}
+			return tx.putInferredRecord(record, false)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entities, limited, err := s.FindInferredKnowledgeByNames(ctx, []string{"Atlas"}, 16)
+	if err != nil || len(entities) == 0 || len(entities) >= subjects || !limited {
+		t.Fatalf("exact lookup lost its bounded prefix: count=%d limited=%t err=%v", len(entities), limited, err)
+	}
+	if size := len(mustJSON(entities)); size > knowledge.MaxPageBytes {
+		t.Fatalf("exact lookup exceeded response byte limit: %d", size)
+	}
+	parts, limited, err := s.FindInferredKnowledgeByNamePartsInScope(ctx, []string{"Atlas"}, 16, nil, nil, nil, nil)
+	if err != nil || len(parts) == 0 || len(parts) >= subjects || !limited {
+		t.Fatalf("name-part lookup lost its bounded prefix: count=%d limited=%t err=%v", len(parts), limited, err)
+	}
+	if size := len(mustJSON(parts)); size > knowledge.MaxPageBytes {
+		t.Fatalf("name-part lookup exceeded response byte limit: %d", size)
+	}
+}
+
+func TestInferredNamePartLookupReportsAggregateReadByteLimit(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x9a), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	doc, err := s.CreateNoteDocument(ctx, "Old project evidence.", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSource := doc.SourceID
+	if _, err := s.UpdateNoteDocument(ctx, doc.ID, doc.Revision, "Revised project evidence.", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var queries []string
+	for group := 0; group < 4; group++ {
+		prefix := fmt.Sprintf("Atlas%02d", group)
+		queries = append(queries, prefix)
+		for n := 0; n < 8; n++ {
+			name := fmt.Sprintf("%s item%02d", prefix, n)
+			id := enrich.EntityID(knowledge.Project, name, "chat.app", "work.example")
+			if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+				for index := 0; index < 17; index++ {
+					page := inferredFactPage{EntityID: id, Index: index}
+					for i := 0; i < 8; i++ {
+						page.Facts = append(page.Facts, knowledge.Fact{ID: fmt.Sprintf("f-%02d-%03d", n, index*8+i), Text: strings.Repeat("x", 3900), State: knowledge.Proposed, Sources: []knowledge.Source{{ID: oldSource}}})
+					}
+					if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, index), mustJSON(page)); err != nil {
+						return err
+					}
+				}
+				record := inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: name, State: knowledge.Proposed}, Sources: []string{oldSource}, SourceCount: 1, FactPagesVersion: 1, FactCount: 136, FactPageCount: 17}
+				return tx.putInferredRecord(record, false)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	entities, limited, err := s.FindInferredKnowledgeByNamePartsInScope(ctx, queries, 16, nil, nil, nil, nil)
+	if err != nil || len(entities) != 0 || !limited {
+		t.Fatalf("name-part lookup lost bounded coverage: count=%d limited=%t err=%v", len(entities), limited, err)
+	}
+}
+
+func TestInferredNamePartsPreservesPrefixWhenCandidateMetadataIsLarge(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x9b), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var queries []string
+	for group := 0; group < 16; group++ {
+		prefix := fmt.Sprintf("Atlas%02d", group)
+		queries = append(queries, prefix)
+		for n := 0; n < 8; n++ {
+			name := fmt.Sprintf("%s item%02d", prefix, n)
+			id := enrich.EntityID(knowledge.Project, name, "chat.app", "work.example")
+			if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+				if err := tx.putInferredRecord(inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: name, State: knowledge.Proposed}, FactPagesVersion: 1}, false); err != nil {
+					return err
+				}
+				record := inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: name, State: knowledge.Proposed}}
+				for i := 0; i < 128; i++ {
+					record.Entity.Facts = append(record.Entity.Facts, knowledge.Fact{ID: fmt.Sprintf("fact-%03d", i), Text: strings.Repeat("x", 630), State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}})
+				}
+				record.FactCount = len(record.Entity.Facts)
+				encoded := mustJSON(record)
+				if len(encoded) < 85000 || len(encoded) > enrich.MaxEntityBytes {
+					return fmt.Errorf("unexpected legacy metadata size %d", len(encoded))
+				}
+				if err := tx.putIndexValueLocked(inferredEntityNS, id, encoded); err != nil {
+					return err
+				}
+				return tx.putInferredOrder(kindInferredEntity, id, len(encoded))
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	entities, limited, err := s.FindInferredKnowledgeByNamePartsInScope(ctx, queries, 16, nil, nil, nil, nil)
+	if err != nil || len(entities) == 0 || !limited {
+		t.Fatalf("large candidate scan discarded its valid prefix: count=%d limited=%t err=%v", len(entities), limited, err)
+	}
+}
+
+func TestNamePartsDoNotGuessFromTruncatedCandidateSet(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x9c), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for n := 0; n < 129; n++ {
+		name := fmt.Sprintf("Mira Person%03d", n)
+		id := enrich.EntityID(knowledge.Person, name, "chat.app", "work.example")
+		if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+			fact := knowledge.Fact{ID: "fact", Text: name + " works on Atlas.", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
+			page := inferredFactPage{EntityID: id, Index: 0, Facts: []knowledge.Fact{fact}}
+			if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, 0), mustJSON(page)); err != nil {
+				return err
+			}
+			return tx.putInferredRecord(inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Person, Name: name, State: knowledge.Proposed}, FactPagesVersion: 1, FactCount: 1, FactPageCount: 1}, false)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []string
+	if err := s.viewWithReadLimit(ctx, partReadLimit, func(reader bolt.Reader) error {
+		lookup := &nameLookup{s: s, reader: reader, budget: partScanBudget}
+		var more bool
+		var err error
+		ids, more, err = lookup.partialCandidates([]string{"mira"})
+		if err == nil && (!more || len(ids) != 128) {
+			return fmt.Errorf("fixture did not truncate: count=%d more=%t", len(ids), more)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	entities, limited, err := s.FindInferredKnowledgeByNamePartsInScope(ctx, []string{"Mira"}, 16, nil, nil, nil, ids[:120])
+	if err != nil || len(entities) != 0 || !limited {
+		t.Fatalf("truncated name search guessed from an incomplete set: count=%d limited=%t err=%v", len(entities), limited, err)
 	}
 }
