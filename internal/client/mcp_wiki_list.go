@@ -30,6 +30,7 @@ type mcpWikiListEntry struct {
 	Aliases       []string       `json:"aliases"`
 	Summary       string         `json:"summary,omitempty"`
 	FactCount     int            `json:"fact_count"`
+	FactsHasMore  bool           `json:"facts_has_more,omitempty"`
 	OpenLoopCount int            `json:"open_loop_count"`
 }
 
@@ -70,7 +71,7 @@ func (c *Client) listMCPWiki(ctx context.Context, epoch uint64, params mcpWikiLi
 		if entity.State == knowledge.Dismissed || params.Type != "" && string(entity.Kind) != params.Type {
 			continue
 		}
-		entry := mcpWikiListEntry{ID: entity.ID, Kind: entity.Kind, Name: truncateUTF8Bytes(entity.Name, maxMCPWikiListName), Aliases: []string{}}
+		entry := mcpWikiListEntry{ID: entity.ID, Kind: entity.Kind, Name: truncateUTF8Bytes(entity.Name, maxMCPWikiListName), Aliases: []string{}, FactsHasMore: entity.FactsHasMore}
 		for _, alias := range entity.Aliases[:min(maxMCPWikiListAliases, len(entity.Aliases))] {
 			entry.Aliases = append(entry.Aliases, truncateUTF8Bytes(alias, maxMCPWikiListAliasText))
 		}

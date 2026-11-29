@@ -553,7 +553,7 @@ func TestInferredFactContinuationBoundsSourceChecksWithoutSkippingFacts(t *testi
 	}
 }
 
-func TestInferredFactContinuationSourceDirectoryCapacityPreservesPrefix(t *testing.T) {
+func TestInferredFactContinuationLargeSourceDirectoryPreservesPrefix(t *testing.T) {
 	ctx := context.Background()
 	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x92), CreateNew)
 	if err != nil {
@@ -596,8 +596,13 @@ func TestInferredFactContinuationSourceDirectoryCapacityPreservesPrefix(t *testi
 	if err != nil || len(first.Facts) != 2 || first.Facts[0].ID != "fact-000" || first.Facts[1].ID != "fact-001" || !first.HasMore || first.Next == "" {
 		t.Fatalf("readable prefix: %+v err=%v", first, err)
 	}
-	if _, err := s.ListInferredFactsPage(ctx, id, knowledge.FactPageRequest{After: first.Next, Limit: 4}); !errors.Is(err, enrich.ErrCapacity) {
-		t.Fatalf("expected explicit capacity at unresolved source: %v", err)
+	second, err := s.ListInferredFactsPage(ctx, id, knowledge.FactPageRequest{After: first.Next, Limit: 4})
+	if err != nil || len(second.Facts) != 1 || second.Facts[0].ID != "fact-002" || !second.HasMore || second.Next == "" {
+		t.Fatalf("overflow-backed fact: %+v err=%v", second, err)
+	}
+	last, err := s.ListInferredFactsPage(ctx, id, knowledge.FactPageRequest{After: second.Next, Limit: 4})
+	if err != nil || len(last.Facts) != 1 || last.Facts[0].ID != "fact-003" || last.HasMore {
+		t.Fatalf("remaining fact: %+v err=%v", last, err)
 	}
 }
 

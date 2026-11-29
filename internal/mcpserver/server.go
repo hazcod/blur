@@ -112,13 +112,13 @@ const workingMemoryOutputSchema = `{"type":"object","additionalProperties":false
 
 const wikiInputSchema = `{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1,"maxLength":512,"description":"Person, project, topic, workflow or place; aliases and saved facts are searched."},"limit":{"type":"integer","minimum":1,"maximum":8,"default":5}},"required":["query"]}`
 
-const wikiOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"entities":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":128},"kind":{"type":"string","enum":["person","project","topic","place","workflow"]},"name":{"type":"string","maxLength":4096},"aliases":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":4096}},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"details_truncated":{"type":"boolean"},"facts":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","maxLength":1200},"text_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"sources_truncated":{"type":"boolean"},"sources":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"user_authored":{"type":"boolean"}}}}},"required":["text","state"]}},"open_loops":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","maxLength":1200},"text_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"sources_truncated":{"type":"boolean"},"sources":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"user_authored":{"type":"boolean"}}}}},"required":["text","state"]}}},"required":["id","kind","name","state"]}},"truncated":{"type":"boolean"}},"required":["entities","truncated"]}`
+const wikiOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"entities":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":128},"kind":{"type":"string","enum":["person","project","topic","place","workflow"]},"name":{"type":"string","maxLength":4096},"aliases":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":4096}},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"details_truncated":{"type":"boolean"},"facts":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","maxLength":1200},"text_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"sources_truncated":{"type":"boolean"},"sources":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"user_authored":{"type":"boolean"}}}}},"required":["text","state"]}},"open_loops":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","maxLength":1200},"text_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"sources_truncated":{"type":"boolean"},"sources":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"user_authored":{"type":"boolean"}}}}},"required":["text","state"]}},"facts_next":{"type":"string","maxLength":4096},"facts_has_more":{"type":"boolean"}},"required":["id","kind","name","state"]}},"truncated":{"type":"boolean"}},"required":["entities","truncated"]}`
 
 const taskInputSchema = `{"type":"object","additionalProperties":false,"properties":{"state":{"type":"string","enum":["open","completed","cancelled","all"],"default":"open"},"limit":{"type":"integer","minimum":1,"maximum":8,"default":5},"after":{"type":"string","pattern":"^[0-9a-f]{32}$","description":"Cursor returned by the previous page."}}}`
 
-const wikiPageInputSchema = `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":128,"description":"Subject ID returned by search_wiki."},"offset":{"type":"integer","minimum":0,"maximum":256,"default":0},"limit":{"type":"integer","minimum":1,"maximum":4,"default":4}},"required":["id"]}`
+const wikiPageInputSchema = `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":128,"description":"Subject ID returned by search_wiki."},"offset":{"type":"integer","minimum":0,"maximum":256,"default":0},"limit":{"type":"integer","minimum":1,"maximum":4,"default":4},"facts_after":{"type":"string","maxLength":4096,"description":"Opaque fact continuation from facts_next; use after finishing next_offset pages."}},"required":["id"]}`
 
-const wikiPageOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"found":{"type":"boolean"},"entity":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":128},"kind":{"type":"string","enum":["person","project","topic","place","workflow"]},"name":{"type":"string","maxLength":4096},"aliases":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":256}},"aliases_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"related_ids":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":128}},"relations_omitted":{"type":"boolean"}},"required":["id","kind","name","state"]},"details":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"type":{"type":"string","enum":["fact","open_loop"]},"id":{"type":"string","maxLength":128},"text":{"type":"string","maxLength":1200},"text_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"sources":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","pattern":"^[0-9a-f]{64}$"},"user_authored":{"type":"boolean"}}}},"sources_truncated":{"type":"boolean"}},"required":["type","id","text","state","sources"]}},"offset":{"type":"integer","minimum":0},"next_offset":{"type":"integer","minimum":1,"maximum":256},"has_more":{"type":"boolean"}},"required":["found","details","offset","has_more"]}`
+const wikiPageOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"found":{"type":"boolean"},"entity":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":128},"kind":{"type":"string","enum":["person","project","topic","place","workflow"]},"name":{"type":"string","maxLength":4096},"aliases":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":256}},"aliases_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"related_ids":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":128}},"relations_omitted":{"type":"boolean"}},"required":["id","kind","name","state"]},"details":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"type":{"type":"string","enum":["fact","open_loop"]},"id":{"type":"string","maxLength":128},"text":{"type":"string","maxLength":1200},"text_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"sources":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","pattern":"^[0-9a-f]{64}$"},"user_authored":{"type":"boolean"}}}},"sources_truncated":{"type":"boolean"}},"required":["type","id","text","state","sources"]}},"offset":{"type":"integer","minimum":0},"next_offset":{"type":"integer","minimum":1,"maximum":256},"has_more":{"type":"boolean"},"facts_next":{"type":"string","maxLength":4096},"facts_has_more":{"type":"boolean"}},"required":["found","details","offset","has_more"]}`
 
 const taskOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"items":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","pattern":"^[0-9a-f]{32}$"},"revision":{"type":"integer","minimum":1},"title":{"type":"string","maxLength":512},"state":{"type":"string","enum":["open","completed","cancelled"]},"created_at":{"type":"string","format":"date-time"},"updated_at":{"type":"string","format":"date-time"},"source_ids":{"type":"array","maxItems":8,"items":{"type":"string","pattern":"^[0-9a-f]{64}$"}},"user_authored":{"type":"boolean"},"delivery_state":{"type":"string","enum":["needs_sync","scheduling","scheduled","delivered","elapsed","blocked","failed"]},"reminder":{"type":"object","additionalProperties":false,"properties":{"due_at":{"type":"string","format":"date-time"},"repeat":{"type":"string","enum":["","daily","weekly"]},"hour":{"type":"integer","minimum":0,"maximum":23},"minute":{"type":"integer","minimum":0,"maximum":59},"weekday":{"type":"integer","minimum":0,"maximum":6}},"required":["due_at"]},"history":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"state":{"type":"string","enum":["open","completed","cancelled"]},"at":{"type":"string","format":"date-time"},"revision":{"type":"integer","minimum":1}},"required":["state","at","revision"]}},"history_omitted":{"type":"integer","minimum":0},"history_truncated":{"type":"boolean"}},"required":["id","revision","title","state","created_at","updated_at"]}},"next":{"type":"string","pattern":"^[0-9a-f]{32}$"},"has_more":{"type":"boolean"}},"required":["items","has_more"]}`
 
@@ -350,6 +350,8 @@ type wikiEntity struct {
 	Aliases          []string   `json:"aliases,omitempty"`
 	State            string     `json:"state"`
 	Facts            []wikiFact `json:"facts,omitempty"`
+	FactsNext        string     `json:"facts_next,omitempty"`
+	FactsHasMore     bool       `json:"facts_has_more,omitempty"`
 	OpenLoops        []wikiLoop `json:"open_loops,omitempty"`
 	DetailsTruncated bool       `json:"details_truncated,omitempty"`
 }
@@ -360,9 +362,10 @@ type wikiOutput struct {
 }
 
 type wikiPageInput struct {
-	ID     string `json:"id"`
-	Offset *int   `json:"offset,omitempty"`
-	Limit  *int   `json:"limit,omitempty"`
+	ID         string `json:"id"`
+	Offset     *int   `json:"offset,omitempty"`
+	Limit      *int   `json:"limit,omitempty"`
+	FactsAfter string `json:"facts_after,omitempty"`
 }
 
 type wikiPageEntity struct {
@@ -387,12 +390,14 @@ type wikiDetail struct {
 }
 
 type wikiPageOutput struct {
-	Found      bool            `json:"found"`
-	Entity     *wikiPageEntity `json:"entity,omitempty"`
-	Details    []wikiDetail    `json:"details"`
-	Offset     int             `json:"offset"`
-	NextOffset int             `json:"next_offset,omitempty"`
-	HasMore    bool            `json:"has_more"`
+	Found        bool            `json:"found"`
+	Entity       *wikiPageEntity `json:"entity,omitempty"`
+	Details      []wikiDetail    `json:"details"`
+	Offset       int             `json:"offset"`
+	NextOffset   int             `json:"next_offset,omitempty"`
+	HasMore      bool            `json:"has_more"`
+	FactsNext    string          `json:"facts_next,omitempty"`
+	FactsHasMore bool            `json:"facts_has_more,omitempty"`
 }
 
 func getWikiPage(ctx context.Context, reader RPCReader, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -410,7 +415,7 @@ func getWikiPage(ctx context.Context, reader RPCReader, request *mcp.CallToolReq
 	if input.Limit != nil {
 		limit = *input.Limit
 	}
-	params, err := json.Marshal(localapi.GetWikiPageParams{ID: input.ID, Offset: offset, Limit: limit})
+	params, err := json.Marshal(localapi.GetWikiPageParams{ID: input.ID, Offset: offset, Limit: limit, FactsAfter: input.FactsAfter})
 	if err != nil {
 		return toolError("Blur local memory is unavailable."), nil
 	}
@@ -429,28 +434,30 @@ func getWikiPage(ctx context.Context, reader RPCReader, request *mcp.CallToolReq
 		message = fmt.Sprintf("Returned %d Library detail(s).", len(output.Details))
 		if output.HasMore {
 			message += " More details are available; continue at next_offset."
+		} else if output.FactsHasMore {
+			message += " More facts require checking; continue with facts_after set to facts_next."
 		}
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: message}}, StructuredContent: output}, nil
 }
 
 func decodeWikiPageInput(request *mcp.CallToolRequest) (wikiPageInput, error) {
-	if request == nil || request.Params == nil || len(request.Params.Arguments) == 0 || len(request.Params.Arguments) > maxToolArgsBytes {
+	if request == nil || request.Params == nil || len(request.Params.Arguments) == 0 || len(request.Params.Arguments) > 8<<10 {
 		return wikiPageInput{}, ErrUnavailable
 	}
 	var input wikiPageInput
-	if decodeJSON(request.Params.Arguments, &input) != nil || !validOpaqueMemoryID(input.ID) || input.Offset != nil && (*input.Offset < 0 || *input.Offset > 256) || input.Limit != nil && (*input.Limit < 1 || *input.Limit > 4) {
+	if decodeJSON(request.Params.Arguments, &input) != nil || !validOpaqueMemoryID(input.ID) || input.Offset != nil && (*input.Offset < 0 || *input.Offset > 256) || input.Limit != nil && (*input.Limit < 1 || *input.Limit > 4) || len(input.FactsAfter) > 4096 || !utf8.ValidString(input.FactsAfter) || strings.ContainsRune(input.FactsAfter, 0) || input.FactsAfter != "" && input.Offset != nil && *input.Offset != 0 {
 		return wikiPageInput{}, ErrUnavailable
 	}
 	return input, nil
 }
 
 func boundWikiPageOutput(output wikiPageOutput, input wikiPageInput, offset, limit int) bool {
-	if len(output.Details) > limit || len(output.Details) > 4 || output.Offset != offset || output.HasMore && (output.NextOffset != offset+len(output.Details) || output.NextOffset <= offset || output.NextOffset > 256) || !output.HasMore && output.NextOffset != 0 {
+	if len(output.Details) > limit || len(output.Details) > 4 || output.Offset != offset || output.HasMore && (output.NextOffset != offset+len(output.Details) || output.NextOffset <= offset || output.NextOffset > 256) || !output.HasMore && output.NextOffset != 0 || output.FactsHasMore != (output.FactsNext != "") || len(output.FactsNext) > 4096 || !utf8.ValidString(output.FactsNext) || strings.ContainsRune(output.FactsNext, 0) {
 		return false
 	}
 	if !output.Found {
-		return output.Entity == nil && len(output.Details) == 0 && !output.HasMore
+		return output.Entity == nil && len(output.Details) == 0 && !output.HasMore && !output.FactsHasMore
 	}
 	if output.Entity == nil || !validOpaqueMemoryID(output.Entity.ID) || output.Entity.ID != input.ID || !validWikiKind(output.Entity.Kind) || !validOutputText(output.Entity.Name, 4096) || !validWikiState(output.Entity.State) || len(output.Entity.Aliases) > 8 || len(output.Entity.RelatedIDs) > 8 {
 		return false
@@ -502,7 +509,7 @@ func searchWiki(ctx context.Context, reader RPCReader, request *mcp.CallToolRequ
 	}
 	message := fmt.Sprintf("Found %d Library subject(s).", len(output.Entities))
 	if output.Truncated {
-		message += " Some matching entries or details were omitted by the result limit."
+		message += " Some matching entries or details may be omitted or unchecked."
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: message}}, StructuredContent: output}, nil
 }
@@ -526,7 +533,7 @@ func boundWikiOutput(output wikiOutput, limit int) bool {
 		return false
 	}
 	for _, entity := range output.Entities {
-		if !validOpaqueMemoryID(entity.ID) || !validWikiKind(entity.Kind) || !validOutputText(entity.Name, 4096) || !validWikiState(entity.State) || len(entity.Aliases) > 8 || len(entity.Facts) > 6 || len(entity.OpenLoops) > 6 {
+		if !validOpaqueMemoryID(entity.ID) || !validWikiKind(entity.Kind) || !validOutputText(entity.Name, 4096) || !validWikiState(entity.State) || len(entity.Aliases) > 8 || len(entity.Facts) > 6 || len(entity.OpenLoops) > 6 || entity.FactsHasMore != (entity.FactsNext != "") || len(entity.FactsNext) > 4096 || !utf8.ValidString(entity.FactsNext) || strings.ContainsRune(entity.FactsNext, 0) {
 			return false
 		}
 		for _, alias := range entity.Aliases {

@@ -92,9 +92,10 @@ type SearchWikiParams struct {
 
 // GetWikiPageParams reads a bounded page of one Library subject's details.
 type GetWikiPageParams struct {
-	ID     string `json:"id"`
-	Offset int    `json:"offset"`
-	Limit  int    `json:"limit"`
+	ID         string `json:"id"`
+	Offset     int    `json:"offset"`
+	Limit      int    `json:"limit"`
+	FactsAfter string `json:"facts_after,omitempty"`
 }
 
 // ListTasksParams reads one bounded page of explicit task state.

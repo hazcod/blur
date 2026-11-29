@@ -76,6 +76,9 @@ func (tx *Tx) reclaimSparseInferredSourcePage(record inferredRecord) (changed bo
 		if record.ReclaimSourcePage >= record.SourcePageCount {
 			record.ReclaimSourcePage = 0
 		}
+		if err := rotateInferredSourceCursor(&record); err != nil {
+			return false, start, false, err
+		}
 		if err := tx.putInferredRecord(record, true); err != nil {
 			return false, start, false, err
 		}

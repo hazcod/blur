@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -288,7 +289,11 @@ func (d *desktop) librarySubjectGroupCard(entities []knowledge.Entity) ui.View {
 		}
 	}
 	if shownFacts == 0 && shownLoops == 0 {
-		rows = append(rows, wrapLabel("No learned details yet.").Style(modern.MutedText))
+		if slices.ContainsFunc(entities, func(entity knowledge.Entity) bool { return entity.FactsHasMore }) {
+			rows = append(rows, wrapLabel("This subject and its details have not been fully checked yet.").Style(modern.MutedText))
+		} else {
+			rows = append(rows, wrapLabel("No learned details yet.").Style(modern.MutedText))
+		}
 	}
 	seen := map[string]int{}
 	for _, entity := range entities {
@@ -388,6 +393,21 @@ func (d *desktop) inspectedLibraryView() ui.View {
 	return surfaceBox(14, 8, hugButtons(rows)...)
 }
 
+// Empty pages can advance bounded source-directory or fact-page scans. Keep
+// one click useful without allowing unbounded work or an unresponsive view.
+func nextVisibleInferredFactPage(ctx context.Context, after string, load func(context.Context, string) (knowledge.FactPage, error)) (knowledge.FactPage, error) {
+	var page knowledge.FactPage
+	var err error
+	for attempt := 0; attempt < 4; attempt++ {
+		page, err = load(ctx, after)
+		if err != nil || len(page.Facts) > 0 || !page.HasMore || page.Next == "" || page.Next == after {
+			return page, err
+		}
+		after = page.Next
+	}
+	return page, nil
+}
+
 func (d *desktop) loadMoreInferredFacts(id string) {
 	entity := d.libraryInspect
 	if d.client == nil || entity == nil || entity.ID != id || !entity.FactsHasMore || entity.FactsNext == "" || d.libraryInspectLoading {
@@ -404,7 +424,9 @@ func (d *desktop) loadMoreInferredFacts(id string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		page, err := d.client.InferredFactPage(ctx, id, after, knowledge.MaxPageSize)
+		page, err := nextVisibleInferredFactPage(ctx, after, func(ctx context.Context, cursor string) (knowledge.FactPage, error) {
+			return d.client.InferredFactPage(ctx, id, cursor, knowledge.MaxPageSize)
+		})
 		d.app.Post(func() {
 			if request != d.libraryInspectRequest {
 				return

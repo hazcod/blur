@@ -37,7 +37,7 @@ func (d *desktop) libraryBrowserControls() ui.View {
 			d.searchLibrary()
 		}))
 	}
-	count := "Search your complete local Library."
+	count := "Search your local Library."
 	if d.libraryLoading && !x.refreshing {
 		count = "Searching your local Library…"
 	} else if d.libraryLoaded && x.active {
@@ -57,6 +57,9 @@ func (d *desktop) libraryBrowserControls() ui.View {
 	}
 	if x.updatesAvailable {
 		rows = append(rows, wrapLabel("New memories are ready. Refresh Library to load them.").Style(modern.MutedText))
+	}
+	if x.searchIncomplete && x.appliedQuery != "" {
+		rows = append(rows, wrapLabel("Some details have not been checked, so search results may be incomplete. Clear the search and open a subject to load more details.").Style(modern.MutedText))
 	}
 	return ui.VBox(rows...).Spacing(8).CrossAlign(layout.CrossStretch)
 }

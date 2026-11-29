@@ -71,10 +71,13 @@ func (d *desktop) librarySubjectAccount(entity knowledge.Entity, detailed bool) 
 		rows = append(rows, ui.VBox(groupRows...).Spacing(8))
 	}
 	if total == 0 {
-		rows = append(rows, wrapLabel("No learned details about "+entity.Name+" yet.").Style(modern.MutedText))
-		if len(entity.ActivitySourceIDs) == 0 {
+		if entity.FactsHasMore {
+			rows = append(rows, wrapLabel("This subject and its details have not been fully checked yet.").Style(modern.MutedText))
+		} else if len(entity.ActivitySourceIDs) == 0 {
+			rows = append(rows, wrapLabel("No learned details about "+entity.Name+" yet.").Style(modern.MutedText))
 			rows = append(rows, wrapLabel("Only the subject name has been saved.").Style(styleMeta))
 		} else {
+			rows = append(rows, wrapLabel("No learned details about "+entity.Name+" yet.").Style(modern.MutedText))
 			rows = append(rows, wrapLabel("Linked sources are saved, but no details have been extracted yet.").Style(styleMeta))
 			if d.client != nil {
 				rows = append(rows, wrapLabel(libraryStatusCopy(d.client.LibraryStatus(), effectiveProvider(d.client.LocalAISettings()))).Style(styleMeta))

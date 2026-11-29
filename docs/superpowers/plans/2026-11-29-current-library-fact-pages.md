@@ -23,18 +23,25 @@ continuation may therefore contain no facts while still advancing.
 Initial reads now examine at most 17 physical pages for both legacy and
 version-1 layouts, using remaining page budget to replace filtered obsolete
 facts with current facts. A current 129th note revision is reachable, but a
-subject whose first current fact is still farther away can remain hidden and
-requires truthful continuation. Aggregate List and batched name reads have
+subject whose first current fact is still farther away needs continuation;
+name-based lookup can still omit it while reporting limited coverage. Aggregate List and batched name reads have
 transaction-wide operation and byte budgets; they return a completed prefix and
 continuation or a coverage limit rather than exhausting Bolt. Output byte limits
 are applied to the decorated entities. These budgets are conservative: a single
 exceptionally large subject can still report capacity.
 
 Continuation pages filter unlinked and superseded note sources within a bounded
-source-check budget. A continuation whose source is not linked inline explicitly
-reports capacity when its subject has more than 128 source-overflow pages; the
-source directory still needs a bounded, resumable membership lookup. Later
-corrections remain a source of authority uncertainty when pages are unread.
+source-check budget. Large source directories use authenticated, source-epoch
+fenced continuation scans, checking positive links again before emitting facts;
+up to 128 source pages are read per request. Correctness of cross-request
+negative membership depends on all writers rotating the source epoch (older
+storage writers must not be run against this store). Dense directories first
+return an explicitly unchecked subject with no unverified facts; the desktop
+and MCP expose continuation and signal incomplete content searches and counts.
+A name may therefore represent an unchecked candidate until a current fact is
+found. Desktop advances at most four empty pages per action, with more available
+through another action. Later corrections remain a source of authority
+uncertainty when pages are unread.
 Legacy layouts with more than 32 overflow pages can still hit inline metadata
 capacity and require a restart-safe staged migration. Sparse continuations may
 need several explicit loads before reaching a fact. Ordinary topic Ask can

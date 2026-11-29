@@ -85,6 +85,11 @@ func (tx *Tx) retireNoteSourceBatch(record inferredRecord, factPages []inferredF
 			return err
 		}
 	} else {
+		if removedLinks > 0 {
+			if err := rotateInferredSourceCursor(&record); err != nil {
+				return err
+			}
+		}
 		if removedFacts > 0 {
 			if err := rotateInferredFactCursor(&record); err != nil {
 				return err

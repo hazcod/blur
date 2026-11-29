@@ -2560,6 +2560,9 @@ func (d *desktop) libraryView() ui.View {
 		message := "Your library is empty. Enable automatic Library below, or add something you want to remember."
 		if d.libraryBrowser.appliedQuery != "" || d.libraryBrowser.kind != "" {
 			message = "No entries match this search and filter. Try another name or memory, or choose All."
+			if d.libraryBrowser.searchIncomplete && d.libraryBrowser.appliedQuery != "" {
+				message = "No matches found in the details checked so far."
+			}
 		}
 		rows = append(rows, wrapLabel(message).Style(modern.MutedText))
 	}

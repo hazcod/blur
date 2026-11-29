@@ -37,7 +37,7 @@ const readSessionOutputSchema = `{"type":"object","additionalProperties":false,"
 
 const listWikiInputSchema = `{"type":"object","additionalProperties":false,"properties":{"type":{"type":"string","enum":["person","project","topic","place","workflow"],"description":"Only list this kind of subject."},"limit":{"type":"integer","minimum":1,"maximum":50,"default":50}}}`
 
-const listWikiOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"entries":{"type":"array","maxItems":50,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":128},"kind":{"type":"string","enum":["person","project","topic","place","workflow"]},"name":{"type":"string","maxLength":256},"aliases":{"type":"array","maxItems":4,"items":{"type":"string","maxLength":128}},"summary":{"type":"string","maxLength":160},"fact_count":{"type":"integer","minimum":0},"open_loop_count":{"type":"integer","minimum":0}},"required":["id","kind","name","aliases","fact_count","open_loop_count"]}},"total":{"type":"integer","minimum":0},"truncated":{"type":"boolean"}},"required":["entries","total","truncated"]}`
+const listWikiOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"entries":{"type":"array","maxItems":50,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":128},"kind":{"type":"string","enum":["person","project","topic","place","workflow"]},"name":{"type":"string","maxLength":256},"aliases":{"type":"array","maxItems":4,"items":{"type":"string","maxLength":128}},"summary":{"type":"string","maxLength":160},"fact_count":{"type":"integer","minimum":0},"open_loop_count":{"type":"integer","minimum":0},"facts_has_more":{"type":"boolean","description":"The fact count includes only details checked so far."}},"required":["id","kind","name","aliases","fact_count","open_loop_count"]}},"total":{"type":"integer","minimum":0},"truncated":{"type":"boolean"}},"required":["entries","total","truncated"]}`
 
 const timeReportInputSchema = `{"type":"object","additionalProperties":false,"properties":{"period":{"type":"string","enum":["today","yesterday","this_week","last_week","last_7_days","last_30_days"],"description":"Named local-calendar period; weeks start Monday. Defaults to today."},"from":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","description":"First local date, inclusive; use with to instead of period."},"to":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","description":"Last local date, inclusive; at most 400 days from from."}}}`
 
@@ -254,6 +254,7 @@ type listWikiEntry struct {
 	Aliases       []string `json:"aliases"`
 	Summary       string   `json:"summary,omitempty"`
 	FactCount     int      `json:"fact_count"`
+	FactsHasMore  bool     `json:"facts_has_more,omitempty"`
 	OpenLoopCount int      `json:"open_loop_count"`
 }
 

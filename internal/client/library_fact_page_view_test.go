@@ -84,3 +84,26 @@ func TestLibraryFactPageCannotPublishAfterSourceErasure(t *testing.T) {
 		t.Fatal("stale page left Library inspection loading")
 	}
 }
+
+func TestNextVisibleInferredFactPageAdvancesEmptyPagesWithinBound(t *testing.T) {
+	ctx := context.Background()
+	calls := 0
+	page, err := nextVisibleInferredFactPage(ctx, "start", func(_ context.Context, after string) (knowledge.FactPage, error) {
+		calls++
+		if calls < 3 {
+			return knowledge.FactPage{HasMore: true, Next: fmt.Sprintf("next-%d", calls)}, nil
+		}
+		return knowledge.FactPage{Facts: []knowledge.Fact{{ID: "found", Text: "Found"}}}, nil
+	})
+	if err != nil || calls != 3 || len(page.Facts) != 1 {
+		t.Fatal("did not reach the visible fact", calls, page, err)
+	}
+	calls = 0
+	page, err = nextVisibleInferredFactPage(ctx, "start", func(_ context.Context, after string) (knowledge.FactPage, error) {
+		calls++
+		return knowledge.FactPage{HasMore: true, Next: fmt.Sprintf("next-%d", calls)}, nil
+	})
+	if err != nil || calls != 4 || page.Next != "next-4" {
+		t.Fatal("empty scan was not bounded", calls, page, err)
+	}
+}

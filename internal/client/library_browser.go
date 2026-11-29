@@ -24,13 +24,15 @@ type libraryBrowserState struct {
 	request             uint64
 	refreshing          bool
 	updatesAvailable    bool
+	searchIncomplete    bool
 	cancel              context.CancelFunc
 }
 
 type libraryDirectoryPage struct {
 	knowledge.Page
-	number, total int
-	groups        [][]knowledge.Entity
+	number, total    int
+	groups           [][]knowledge.Entity
+	searchIncomplete bool
 }
 
 func librarySubjectKey(entity knowledge.Entity) string {
@@ -253,6 +255,9 @@ func (c *Client) libraryDirectoryPage(ctx context.Context, query string, kind kn
 			return libraryDirectoryPage{}, errKnowledgePage
 		}
 		for _, entity := range page.Entities {
+			if query != "" && (kind == "" || entity.Kind == kind) && entity.FactsHasMore {
+				result.searchIncomplete = true
+			}
 			if !matchesLibraryEntity(entity, query, kind) {
 				continue
 			}
@@ -370,10 +375,11 @@ func (d *desktop) loadLibraryBrowserPage(number int, refreshing bool) {
 					d.status = status
 					return
 				}
-				if !sameKnowledgePage(d.library, result.Page) || !sameLibraryGroups(d.libraryGroups, result.groups) || d.libraryBrowser.total != result.total || d.libraryBrowser.page != result.number {
+				if !sameKnowledgePage(d.library, result.Page) || !sameLibraryGroups(d.libraryGroups, result.groups) || d.libraryBrowser.total != result.total || d.libraryBrowser.page != result.number || d.libraryBrowser.searchIncomplete != result.searchIncomplete {
 					d.library = result.Page
 					d.libraryGroups = result.groups
 					d.libraryBrowser.total, d.libraryBrowser.page = result.total, result.number
+					d.libraryBrowser.searchIncomplete = result.searchIncomplete
 					updated = true
 				}
 				d.libraryBrowser.updatesAvailable = false

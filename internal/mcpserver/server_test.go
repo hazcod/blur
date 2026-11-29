@@ -598,3 +598,37 @@ func waitForRPC(t *testing.T, transport localapi.LocalTransport, endpoint locala
 	}
 	t.Fatal("local RPC listener did not become available")
 }
+
+func TestMCPWikiPassesFactContinuationAndCoverage(t *testing.T) {
+	id := "auto-" + strings.Repeat("a", 64)
+	cursor := "facts3:" + strings.Repeat("a", 2500)
+	reader := &staticRPCReader{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = New(reader).Run(ctx, serverTransport) }()
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test-client"}, nil).Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	reader.result, _ = json.Marshal(map[string]any{"entities": []any{map[string]any{"id": id, "kind": "project", "name": "Atlas", "state": "proposed", "facts_next": cursor, "facts_has_more": true}}, "truncated": true})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "search_wiki", Arguments: map[string]any{"query": "Atlas"}})
+	if err != nil || result.IsError || result.StructuredContent == nil {
+		t.Fatalf("search failed: %+v %v", result, err)
+	}
+	reader.result, _ = json.Marshal(map[string]any{"found": true, "entity": map[string]any{"id": id, "kind": "project", "name": "Atlas", "state": "proposed"}, "details": []any{}, "offset": 0, "has_more": false, "facts_next": cursor, "facts_has_more": true})
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "get_wiki_page", Arguments: map[string]any{"id": id, "facts_after": cursor}})
+	if err != nil || result.IsError || result.StructuredContent == nil {
+		t.Fatalf("continuation failed: %+v %v", result, err)
+	}
+	var params localapi.GetWikiPageParams
+	if json.Unmarshal(reader.params, &params) != nil || params.FactsAfter != cursor {
+		t.Fatalf("cursor not forwarded: %s", reader.params)
+	}
+	reader.result, _ = json.Marshal(map[string]any{"entries": []any{map[string]any{"id": id, "kind": "project", "name": "Atlas", "aliases": []any{}, "fact_count": 0, "facts_has_more": true, "open_loop_count": 0}}, "total": 1, "truncated": false})
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "list_wiki", Arguments: map[string]any{}})
+	if err != nil || result.IsError || result.StructuredContent == nil {
+		t.Fatalf("list failed: %+v %v", result, err)
+	}
+}

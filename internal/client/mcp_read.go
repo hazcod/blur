@@ -224,9 +224,10 @@ type mcpWikiResponse struct {
 }
 
 type mcpWikiPageParams struct {
-	ID     string `json:"id"`
-	Offset int    `json:"offset"`
-	Limit  int    `json:"limit"`
+	ID         string `json:"id"`
+	Offset     int    `json:"offset"`
+	Limit      int    `json:"limit"`
+	FactsAfter string `json:"facts_after,omitempty"`
 }
 
 type mcpWikiDetail struct {
@@ -251,12 +252,14 @@ type mcpWikiPageEntity struct {
 }
 
 type mcpWikiPageResponse struct {
-	Found      bool               `json:"found"`
-	Entity     *mcpWikiPageEntity `json:"entity,omitempty"`
-	Details    []mcpWikiDetail    `json:"details"`
-	Offset     int                `json:"offset"`
-	NextOffset int                `json:"next_offset,omitempty"`
-	HasMore    bool               `json:"has_more"`
+	Found        bool               `json:"found"`
+	Entity       *mcpWikiPageEntity `json:"entity,omitempty"`
+	Details      []mcpWikiDetail    `json:"details"`
+	Offset       int                `json:"offset"`
+	NextOffset   int                `json:"next_offset,omitempty"`
+	HasMore      bool               `json:"has_more"`
+	FactsNext    string             `json:"facts_next,omitempty"`
+	FactsHasMore bool               `json:"facts_has_more,omitempty"`
 }
 
 type mcpTaskParams struct {
@@ -870,7 +873,7 @@ func (c *Client) searchMCPWiki(ctx context.Context, epoch uint64, params mcpWiki
 	if err != nil {
 		return nil, err
 	}
-	response := mcpWikiResponse{Entities: make([]mcpWikiEntity, 0, min(params.Limit, len(page.Entities))), Truncated: page.total > params.Limit || page.HasMore}
+	response := mcpWikiResponse{Entities: make([]mcpWikiEntity, 0, min(params.Limit, len(page.Entities))), Truncated: page.total > params.Limit || page.HasMore || page.searchIncomplete}
 	for _, entity := range page.Entities[:min(params.Limit, len(page.Entities))] {
 		if entity.Validate() != nil {
 			return nil, ErrInvalidRequest
@@ -934,7 +937,7 @@ func boundMCPWikiEntity(entity knowledge.Entity) mcpWikiEntity {
 }
 
 func decodeMCPWikiPageParams(raw []byte) (mcpWikiPageParams, error) {
-	if len(raw) == 0 || len(raw) > 2<<10 || !json.Valid(raw) {
+	if len(raw) == 0 || len(raw) > 8<<10 || !json.Valid(raw) {
 		return mcpWikiPageParams{}, ErrInvalidRequest
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -944,7 +947,7 @@ func decodeMCPWikiPageParams(raw []byte) (mcpWikiPageParams, error) {
 		return mcpWikiPageParams{}, ErrInvalidRequest
 	}
 	var trailing any
-	if !errors.Is(decoder.Decode(&trailing), io.EOF) || !validMCPWikiID(params.ID) || params.Offset < 0 || params.Offset > maxMCPWikiOffset || params.Limit < 0 || params.Limit > maxMCPWikiDetails {
+	if !errors.Is(decoder.Decode(&trailing), io.EOF) || !validMCPWikiID(params.ID) || params.Offset < 0 || params.Offset > maxMCPWikiOffset || params.Limit < 0 || params.Limit > maxMCPWikiDetails || len(params.FactsAfter) > 4096 || !utf8.ValidString(params.FactsAfter) || strings.ContainsRune(params.FactsAfter, 0) || params.FactsAfter != "" && (params.Offset != 0 || !enrich.IsEntityID(params.ID)) {
 		return mcpWikiPageParams{}, ErrInvalidRequest
 	}
 	if params.Limit == 0 {
@@ -976,6 +979,15 @@ func (c *Client) getMCPWikiPage(ctx context.Context, epoch uint64, params mcpWik
 		if entity.Validate() != nil {
 			return nil, ErrInvalidRequest
 		}
+		if params.FactsAfter != "" {
+			page, err := c.InferredFactPage(ctx, params.ID, params.FactsAfter, params.Limit)
+			if err != nil {
+				return nil, err
+			}
+			entity.Facts, entity.OpenLoops = page.Facts, nil
+			entity.FactsNext, entity.FactsHasMore = page.Next, page.HasMore
+		}
+		response.FactsNext, response.FactsHasMore = entity.FactsNext, entity.FactsHasMore
 		entity = c.libraryAttribution(ctx, entity)
 		if entity.Validate() != nil {
 			return nil, ErrInvalidRequest
