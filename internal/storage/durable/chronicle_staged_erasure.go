@@ -1,0 +1,175 @@
+package durable
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"sort"
+	"time"
+
+	"github.com/hazcod/blur/internal/chronicle"
+	"github.com/hazcod/blur/internal/storage"
+	"github.com/hazcod/blur/internal/storage/physical/bolt"
+)
+
+func chronicleErasureSourceID(hour string) string {
+	sum := sha256.Sum256([]byte("chronicle-erasure-v1\x00" + hour))
+	return hex.EncodeToString(sum[:])
+}
+
+// The shared erasure gate prevents both stale reads and writes while question
+// copies and reverse links are removed in individually bounded transactions.
+func (s *Store) deleteChronicleStaged(ctx context.Context, hour string, afterStep func() error) error {
+	return s.runChronicleStagedErasure(ctx, hour, afterStep, false)
+}
+
+func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afterStep func() error, resumeOnly bool) error {
+	if ctx == nil || !validChronicleHourID(hour) {
+		return &storage.StoreError{Code: storage.Invalid}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s == nil || s.state == nil {
+		return &storage.StoreError{Code: storage.Closed}
+	}
+	state := s.state
+	state.deletionPending.Store(true)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.deletionPending.Store(true)
+	if state.closed || state.db == nil {
+		return &storage.StoreError{Code: storage.Closed}
+	}
+	j, found, err := s.readSourceErasureLocked(ctx)
+	if err != nil {
+		return err
+	}
+	durable := found
+	defer func() {
+		if !durable {
+			state.deletionPending.Store(false)
+		}
+	}()
+	if found {
+		if j.Phase != 17 || j.RecapHour != hour {
+			return ErrDeletionPending
+		}
+	} else {
+		if resumeOnly {
+			return nil
+		}
+		var exists bool
+		var readErr error
+		err = state.db.View(ctx, func(r bolt.Reader) error {
+			var raw []byte
+			raw, exists, readErr = s.readIndexValueReader(r, chronicleNS, hour, chronicle.MaxSummaryBytes+(16<<10))
+			clear(raw)
+			return readErr
+		})
+		if readErr != nil {
+			return readErr
+		}
+		if err != nil {
+			return mapStorePhysicalError(err)
+		}
+		if !exists {
+			return nil
+		}
+		loc, zone := s.rollupLocation()
+		j = sourceErasure{SourceID: chronicleErasureSourceID(hour), Phase: 17, RecapHour: hour, RecapZone: zone}
+		// Prove the final catalog and rollup transaction fits before committing
+		// an intent. Simulate journal creation and removal as well, so the
+		// preflight has a stricter budget than the eventual final transaction.
+		preflightComplete := false
+		preflightErr := s.updateLocked(ctx, func(tx *Tx) error {
+			summary, found, err := tx.readChronicleForErasure(hour)
+			if err != nil || !found {
+				if err != nil {
+					return err
+				}
+				return ErrCorrupt
+			}
+			finalJournal := j
+			finalJournal.RecapLinks = true
+			finalJournal.RecapIndex = len(summary.DependencyIDs())
+			if err := tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(finalJournal)); err != nil {
+				return err
+			}
+			if err := tx.finishChronicleErasureAt(summary, loc, zone); err != nil {
+				return err
+			}
+			if err := tx.deleteKnowledgeRecord(erasureNamespace, erasureJournalID); err != nil {
+				return err
+			}
+			tx.mu.Lock()
+			err = tx.flushManifestLocked()
+			tx.mu.Unlock()
+			if err != nil {
+				return err
+			}
+			preflightComplete = true
+			return context.Canceled // roll back every preflight write
+		})
+		if !preflightComplete {
+			return preflightErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.updateLocked(ctx, func(tx *Tx) error {
+			return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(j))
+		}); err != nil {
+			return err
+		}
+		durable = true
+	}
+	_, err = s.runSourceErasureLocked(ctx, &j, afterStep)
+	return err
+}
+
+func (tx *Tx) eraseChronicleStep(j *sourceErasure) (bool, error) {
+	summary, found, err := tx.readChronicleForErasure(j.RecapHour)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, ErrCorrupt
+	}
+	if !j.RecapLinks {
+		dates, err := tx.chronicleFollowUpDates(summary)
+		if err != nil {
+			return false, err
+		}
+		i := sort.Search(len(dates), func(i int) bool { return dates[i] > j.RecapAfter })
+		if i < len(dates) {
+			if err := tx.removeChronicleFollowUpDate(summary, dates[i]); err != nil {
+				return false, err
+			}
+			j.RecapAfter = dates[i]
+			return false, nil
+		}
+		j.RecapAfter = ""
+		j.RecapLinks = true
+		return false, nil
+	}
+	dependencies := summary.DependencyIDs()
+	if j.RecapIndex > len(dependencies) {
+		return false, ErrCorrupt
+	}
+	if j.RecapIndex < len(dependencies) {
+		if err := tx.removeChronicleSource(dependencies[j.RecapIndex], summary.HourID); err != nil {
+			return false, err
+		}
+		j.RecapIndex++
+		return false, nil
+	}
+	loc, err := time.LoadLocation(j.RecapZone)
+	if err != nil {
+		return false, ErrCorrupt
+	}
+	if err := tx.finishChronicleErasureAt(summary, loc, j.RecapZone); err != nil {
+		return false, err
+	}
+	return true, nil
+}

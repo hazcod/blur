@@ -95,7 +95,7 @@ func (s *Store) cleanupReminderReader(reader bolt.Reader, target, nativeID strin
 }
 
 func (s *Store) cleanupReminderSourceReader(reader bolt.Reader, target, sourceID string, journal sourceErasure, pending bool) (bool, error) {
-	if pending && (sourceID == journal.SourceID || sourceID == journal.RequestedID) {
+	if pending && journal.Phase != 17 && (sourceID == journal.SourceID || sourceID == journal.RequestedID) {
 		return true, nil
 	}
 	at, live, err := s.sourceAdmissionReader(reader, sourceID)
@@ -107,7 +107,7 @@ func (s *Store) cleanupReminderSourceReader(reader bolt.Reader, target, sourceID
 		return false, err
 	}
 	if part {
-		if pending && (mapping.EditionID == journal.SourceID || mapping.EditionID == journal.RequestedID) {
+		if pending && journal.Phase != 17 && (mapping.EditionID == journal.SourceID || mapping.EditionID == journal.RequestedID) {
 			return true, nil
 		}
 		if pending && journal.CaptureScope {

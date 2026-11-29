@@ -85,46 +85,49 @@ func (tx *Tx) removeChronicleFollowUp(summary chronicle.Summary) error {
 	if err != nil {
 		return err
 	}
-	id := chronicleFollowUpID(summary.HourID, summary.FollowUp.SourceID, summary.FollowUp.Text)
 	for _, date := range dates {
-		snapshot, found, err := tx.readChronicleFollowUpSnapshot(date)
-		if err != nil {
-			return err
-		}
-		if !found {
-			continue
-		}
-		before := len(snapshot.Questions)
-		questions := snapshot.Questions[:0]
-		for _, q := range snapshot.Questions {
-			if q.ID != id {
-				questions = append(questions, q)
-			}
-		}
-		if len(questions) == before {
-			continue
-		}
-		clear(snapshot.Questions[len(questions):])
-		snapshot.Questions = questions
-		// This is a removal-only projection change: no new text, source, task or
-		// answer is admitted. Keep the source directory metadata, which may also
-		// cover omitted evidence. Revalidating/hydrating every unrelated source or
-		// rewriting its reverse links would multiply this bounded cleanup by up to
-		// 512 sources per date. Raw authored answer records are never removed here.
-		if snapshot.Validate() != nil {
-			return ErrCorrupt
-		}
-		encoded, err := json.Marshal(snapshot)
-		if err != nil {
-			return ErrCorrupt
-		}
-		err = tx.PutIndexRecord(todayNamespace, date, encoded)
-		clear(encoded)
-		if err != nil {
+		if err := tx.removeChronicleFollowUpDate(summary, date); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// A staged deletion holds the exclusive source-erasure gate, so the date
+// directory cannot change between a snapshot removal and its persisted cursor.
+func (tx *Tx) removeChronicleFollowUpDate(summary chronicle.Summary, date string) error {
+	if summary.FollowUp == nil {
+		return nil
+	}
+	id := chronicleFollowUpID(summary.HourID, summary.FollowUp.SourceID, summary.FollowUp.Text)
+	snapshot, found, err := tx.readChronicleFollowUpSnapshot(date)
+	if err != nil || !found {
+		return err
+	}
+	before := len(snapshot.Questions)
+	questions := snapshot.Questions[:0]
+	for _, q := range snapshot.Questions {
+		if q.ID != id {
+			questions = append(questions, q)
+		}
+	}
+	if len(questions) == before {
+		return nil
+	}
+	clear(snapshot.Questions[len(questions):])
+	snapshot.Questions = questions
+	// Only the generated question is removed; authored answer records and
+	// unrelated Today evidence stay intact.
+	if snapshot.Validate() != nil {
+		return ErrCorrupt
+	}
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		return ErrCorrupt
+	}
+	err = tx.PutIndexRecord(todayNamespace, date, encoded)
+	clear(encoded)
+	return err
 }
 
 // Admission reuses small authenticated receipts during its read-only phase:

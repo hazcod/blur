@@ -19,6 +19,16 @@ func (j sourceErasure) capturePlanID() string {
 }
 
 func (j sourceErasure) valid() bool {
+	if j.Phase == 17 {
+		clean := j
+		clean.SourceID, clean.Phase, clean.RecapHour, clean.RecapAfter, clean.RecapLinks, clean.RecapIndex, clean.RecapZone = "", 0, "", "", false, 0, ""
+		_, zoneErr := time.LoadLocation(j.RecapZone)
+		return clean == (sourceErasure{}) && j.RecapZone != "" && zoneErr == nil && validChronicleHourID(j.RecapHour) && j.SourceID == chronicleErasureSourceID(j.RecapHour) &&
+			(j.RecapAfter == "" || !j.RecapLinks && validTodayDate(j.RecapAfter)) && j.RecapIndex >= 0 && (j.RecapLinks || j.RecapIndex == 0)
+	}
+	if j.RecapZone != "" || j.RecapHour != "" || j.RecapAfter != "" || j.RecapLinks || j.RecapIndex != 0 {
+		return false
+	}
 	if j.LibraryID != "" || j.Phase == 16 || j.LibraryStage != 0 || j.LibraryPage != 0 || j.LibraryRow != 0 {
 		return j.validInferredEntryErasure()
 	}

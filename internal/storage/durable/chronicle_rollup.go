@@ -334,6 +334,10 @@ func (tx *Tx) writeRollup(rollup chronicle.Rollup, old *chronicle.Rollup) error 
 // changed, creating a dirty placeholder when the day has no rollup yet.
 func (tx *Tx) markChronicleDayDirty(hourStart time.Time) error {
 	loc, zone := tx.store.rollupLocation()
+	return tx.markChronicleDayDirtyAt(hourStart, loc, zone)
+}
+
+func (tx *Tx) markChronicleDayDirtyAt(hourStart time.Time, loc *time.Location, zone string) error {
 	seen := map[string]bool{}
 	for _, at := range []time.Time{hourStart, hourStart.Add(time.Hour - time.Nanosecond)} {
 		day := chronicle.DayRollupID(chronicle.DayKeyAt(at, loc))
@@ -433,6 +437,10 @@ func (s *Store) MarkChronicleRollupDirty(ctx context.Context, id, zone string) e
 // stays dirty and regenerates from the hour recaps that remain.
 func (tx *Tx) invalidateRollupsCoveringHour(hourStart time.Time) error {
 	loc, _ := tx.store.rollupLocation()
+	return tx.invalidateRollupsCoveringHourAt(hourStart, loc)
+}
+
+func (tx *Tx) invalidateRollupsCoveringHourAt(hourStart time.Time, loc *time.Location) error {
 	var ids []string
 	add := func(date string) {
 		day := chronicle.DayRollupID(date)

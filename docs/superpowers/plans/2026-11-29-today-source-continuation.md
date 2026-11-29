@@ -27,6 +27,10 @@
 - User answers, unrelated sources and task decisions survive cleanup and replacement.
 - Revision retirement, repeated note saves, failed receipts and restart cannot expose stale work or starve later work.
 
+## Current progress
+
+Individual recap deletion now has a schema-15, gated recovery journal that removes one Today question copy or source link per transaction. Its rollback-only final-transaction preflight uses a persisted IANA zone and includes the manifest flush. This is only part of task 2: bulk recap erasure, source-driven erasure, startup migration, and recap replacement/refresh still need their own safe continuation and visibility protocols. The original 64-date Today and pending-note-work limits remain.
+
 ## Tasks
 
 1. **Pin the boundary and authority.** In `internal/storage/durable/today_test.go` and `chronicle_followup_cleanup_test.go`, add real encrypted 130-date regressions for storage, reopen, source erasure, recap replacement/deletion and preserved answers. Include a replacement that keeps its question ID but changes its dependencies. First reproduce the current 65th-date rejection. Add interruption, concurrent reads/writes and stale prepared-snapshot cases using the existing erasure fixtures; do not ship a new link format until recap operations are safe.

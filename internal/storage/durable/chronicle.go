@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"time"
@@ -360,20 +361,32 @@ func (s *Store) DeleteChronicle(ctx context.Context, id string) error {
 	if ctx == nil || !validChronicleHourID(id) {
 		return &storage.StoreError{Code: storage.Invalid}
 	}
-	return s.Update(ctx, func(tx *Tx) error { return tx.deleteChronicle(id) })
+	err := s.Update(ctx, func(tx *Tx) error { return tx.deleteChronicle(id) })
+	if errors.Is(err, ErrTransactionBudget) || errors.Is(err, ErrDeletionPending) {
+		return s.deleteChronicleStaged(ctx, id, nil)
+	}
+	return err
+}
+
+func (tx *Tx) readChronicleForErasure(id string) (chronicle.Summary, bool, error) {
+	b, found, err := tx.readIndexValue(chronicleNS, id, chronicle.MaxSummaryBytes+(16<<10))
+	if err != nil || !found {
+		return chronicle.Summary{}, found, err
+	}
+	var summary chronicle.Summary
+	if json.Unmarshal(b, &summary) != nil || !validChronicle(summary) || summary.HourID != id {
+		clear(b)
+		return chronicle.Summary{}, false, ErrCorrupt
+	}
+	clear(b)
+	return summary, true, nil
 }
 
 func (tx *Tx) deleteChronicle(id string) error {
-	b, found, err := tx.readIndexValue(chronicleNS, id, chronicle.MaxSummaryBytes+(16<<10))
+	summary, found, err := tx.readChronicleForErasure(id)
 	if err != nil || !found {
 		return err
 	}
-	var summary chronicle.Summary
-	if json.Unmarshal(b, &summary) != nil || !validChronicle(summary) {
-		clear(b)
-		return ErrCorrupt
-	}
-	clear(b)
 	if err := tx.removeChronicleFollowUp(summary); err != nil {
 		return err
 	}
@@ -382,6 +395,17 @@ func (tx *Tx) deleteChronicle(id string) error {
 			return err
 		}
 	}
+	return tx.finishChronicleErasure(summary)
+}
+
+// The caller must remove all question copies and reverse links first.
+func (tx *Tx) finishChronicleErasure(summary chronicle.Summary) error {
+	loc, zone := tx.store.rollupLocation()
+	return tx.finishChronicleErasureAt(summary, loc, zone)
+}
+
+func (tx *Tx) finishChronicleErasureAt(summary chronicle.Summary, loc *time.Location, zone string) error {
+	id := summary.HourID
 	day := summary.Start.UTC().Format("2006-01-02")
 	ids, found, err := tx.readChronicleDay(day)
 	if err != nil || !found {
@@ -410,10 +434,10 @@ func (tx *Tx) deleteChronicle(id string) error {
 	if err := tx.deleteKnowledgeRecord(chronicleNS, id); err != nil {
 		return err
 	}
-	if err := tx.invalidateRollupsCoveringHour(summary.Start); err != nil {
+	if err := tx.invalidateRollupsCoveringHourAt(summary.Start, loc); err != nil {
 		return err
 	}
-	return tx.markChronicleDayDirty(summary.Start)
+	return tx.markChronicleDayDirtyAt(summary.Start, loc, zone)
 }
 
 func (tx *Tx) addChronicleDay(day string) error {

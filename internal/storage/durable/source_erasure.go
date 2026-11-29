@@ -15,6 +15,11 @@ const erasureNamespace = "source-erase-v1"
 const erasureJournalID = "pending"
 
 type sourceErasure struct {
+	RecapZone   string `json:"recap_zone,omitempty"`
+	RecapHour   string `json:"recap_hour,omitempty"`
+	RecapAfter  string `json:"recap_after,omitempty"`
+	RecapLinks  bool   `json:"recap_links,omitempty"`
+	RecapIndex  int    `json:"recap_index,omitempty"`
 	SourceID    string `json:"source_id"`
 	RequestedID string `json:"requested_id,omitempty"`
 	Phase       int    `json:"phase"`
@@ -150,7 +155,7 @@ func (s *Store) deleteSourceStagedPreparedIf(ctx context.Context, sourceID strin
 	}()
 	requestedID := sourceID
 	if found {
-		if journal.LibraryID != "" || journal.SourceID != sourceID && journal.RequestedID != sourceID {
+		if journal.Phase == 17 || journal.LibraryID != "" || journal.SourceID != sourceID && journal.RequestedID != sourceID {
 			return false, ErrDeletionPending
 		}
 	} else {
@@ -309,6 +314,9 @@ func (s *Store) recoverSourceDeletion(ctx context.Context, afterRead func()) err
 	if afterRead != nil {
 		afterRead()
 	}
+	if journal.Phase == 17 {
+		return s.runChronicleStagedErasure(ctx, journal.RecapHour, nil, true)
+	}
 	if journal.LibraryID != "" {
 		return s.resumeInferredKnowledgeErasure(ctx, journal.LibraryID)
 	}
@@ -432,6 +440,8 @@ func (tx *Tx) eraseSourceStep(journal *sourceErasure) (bool, error) {
 		return tx.noteDocumentPlanErasureStep(journal)
 	case 16:
 		return tx.eraseInferredEntryStep(journal)
+	case 17:
+		return tx.eraseChronicleStep(journal)
 	default:
 		return false, ErrCorrupt
 	}
