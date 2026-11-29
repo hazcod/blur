@@ -231,6 +231,7 @@ func TestChronicleCaptureFeedRetainsLateIndexedHourWhileEarlierGenerationRuns(t 
 	at := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour).Add(time.Minute)
 	summary, sources := makeCaptureFeedSource(t, at)
 	hour := chronicle.Hour{Start: at.Truncate(time.Hour), End: at.Truncate(time.Hour).Add(time.Hour)}
+	hour.Generation = &chronicle.GenerationReceipt{HourID: "hour:" + hour.Start.Format("20060102T15Z")}
 	for _, s := range sources {
 		e, err := chronicle.NewSourceEvidence(s, at, 9)
 		if err != nil {
@@ -294,6 +295,41 @@ func TestChronicleCaptureFeedRetainsLateIndexedHourWhileEarlierGenerationRuns(t 
 			t.Fatal("late indexed parts never replaced earlier recap")
 		case <-repo.notify:
 		}
+	}
+}
+
+func TestChronicleCaptureFeedDoesNotRetryUnfencedHour(t *testing.T) {
+	start := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
+	hour := chronicle.Hour{Start: start, End: start.Add(time.Hour), Evidence: []chronicle.Evidence{workerEvidence(start)}}
+	repo := &feedRepo{rows: map[string]chronicle.Summary{}, notify: make(chan struct{}, 4)}
+	model := &captureFeedBlockingModel{entered: make(chan struct{}), release: make(chan struct{})}
+	w := chronicle.NewWorker(repo, feedPolicy{}, model, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+	defer w.Close()
+	defer close(model.release)
+	if err := w.Schedule(context.Background(), hour); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-model.entered:
+	case <-time.After(time.Second):
+		t.Fatal("first generation did not start")
+	}
+	r := &captureFeedFixture{hour: hour}
+	f := newChronicleFeed()
+	defer f.Close()
+	f.SetWorker(w)
+	job := chronicleCaptureJob{at: start.Add(time.Minute), reader: r}
+	f.mu.Lock()
+	f.captures = append(f.captures, job)
+	generation := f.generation
+	f.mu.Unlock()
+	f.recoverCaptureHour(context.Background(), job, generation)
+	f.mu.Lock()
+	remaining := len(f.captures)
+	limited := !f.limitedStart.IsZero()
+	f.mu.Unlock()
+	if remaining != 0 || !limited {
+		t.Fatal("unfenced busy hour was retained for retry")
 	}
 }
 

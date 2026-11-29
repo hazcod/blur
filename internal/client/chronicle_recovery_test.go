@@ -156,6 +156,118 @@ type erasingCaptureFeedReader struct {
 	erase func(context.Context, time.Time) error
 }
 
+type gatedRetryCaptureReader struct {
+	*durable.Store
+	reads   atomic.Int32
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (r *gatedRetryCaptureReader) CaptureHourEvidence(ctx context.Context, start time.Time) (chronicle.Hour, error) {
+	if r.reads.Add(1) == 2 {
+		close(r.entered)
+		select {
+		case <-r.release:
+		case <-ctx.Done():
+			return chronicle.Hour{}, ctx.Err()
+		}
+	}
+	return r.Store.CaptureHourEvidence(ctx, start)
+}
+
+func TestLateCaptureBusyRetryCannotAdoptDeletionEpoch(t *testing.T) {
+	for _, mode := range []string{"single", "all", "unrelated"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			start := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
+			a, _ := capture.SanitizeObservation("editor.app", "", "Synthetic first evidence.", 1024)
+			b, _ := capture.SanitizeObservation("editor.app", "", "Synthetic later evidence.", 1024)
+			if err := s.PutObservationAt(ctx, a, start.Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			initial, err := s.CaptureHourEvidence(ctx, start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.PutObservationAt(ctx, b, start.Add(2*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			id := "hour:" + start.Format("20060102T15Z")
+			if err := s.PutChronicle(ctx, chronicle.Summary{HourID: id, Start: start, End: start.Add(time.Hour), Text: "Original recap.", SourceIDs: []string{a.ContentID()}}); err != nil {
+				t.Fatal(err)
+			}
+			model := &captureFeedBlockingModel{entered: make(chan struct{}), release: make(chan struct{})}
+			w := chronicle.NewWorker(s, feedPolicy{}, model, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+			defer w.Close()
+			if err := w.Schedule(ctx, initial); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-model.entered:
+			case <-time.After(5 * time.Second):
+				close(model.release)
+				t.Fatal("first generation did not start")
+			}
+			r := &gatedRetryCaptureReader{Store: s, entered: make(chan struct{}), release: make(chan struct{})}
+			f := newChronicleFeed()
+			defer f.Close()
+			f.SetWorker(w)
+			summary, _ := makeCaptureFeedSource(t, start.Add(2*time.Minute))
+			f.AddCapture(summary, true, r)
+			select {
+			case <-r.entered:
+			case <-time.After(5 * time.Second):
+				close(r.release)
+				close(model.release)
+				t.Fatal("busy retry did not start")
+			}
+			switch mode {
+			case "single":
+				err = s.DeleteChronicle(ctx, id)
+			case "all":
+				err = s.DeleteAllChronicles(ctx)
+			default:
+				err = s.DeleteChronicle(ctx, "hour:"+start.Add(time.Hour).Format("20060102T15Z"))
+			}
+			close(r.release)
+			close(model.release)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(8 * time.Second)
+			for {
+				f.mu.Lock()
+				pending := len(f.captures)
+				f.mu.Unlock()
+				status := w.Status()
+				if pending == 0 && status.Queued == 0 && status.Running == 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("retry did not finish")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			row, found, err := s.GetChronicle(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "unrelated" {
+				if !found || len(row.SourceIDs) != 2 {
+					t.Fatal("unrelated deletion prevented refreshed recap", found, len(row.SourceIDs))
+				}
+			} else if found {
+				t.Fatal("busy retry republished an erased recap")
+			}
+		})
+	}
+}
+
 func (r *erasingCaptureFeedReader) CaptureHourEvidence(ctx context.Context, start time.Time) (chronicle.Hour, error) {
 	hour, err := r.Store.CaptureHourEvidence(ctx, start)
 	if err == nil && len(hour.Evidence) > 0 {

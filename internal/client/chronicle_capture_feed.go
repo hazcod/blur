@@ -20,6 +20,9 @@ type chronicleCaptureJob struct {
 	at      time.Time
 	after   int64
 	reader  chronicleCaptureReader
+	// Busy retries may refresh the evidence, but cannot adopt a new epoch.
+	retrying        bool
+	retryGeneration *chronicle.GenerationReceipt
 }
 
 // AddCapture queues only bounded source-free publication metadata. Both new
@@ -49,7 +52,7 @@ func (f *chronicleFeed) AddCapture(summary capture.CaptureSummary, _ bool, sourc
 		slog.Debug("chronicle capture skipped", "result", "bounded_queue_full")
 		return
 	}
-	f.captures = append(f.captures, chronicleCaptureJob{summary.ContentID(), at, -1, reader})
+	f.captures = append(f.captures, chronicleCaptureJob{edition: summary.ContentID(), at: at, after: -1, reader: reader})
 	f.wakeCapturesLocked()
 }
 
@@ -196,6 +199,9 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 	if ok {
 		hour, err = reader.CaptureHourEvidence(ctx, job.at.Truncate(time.Hour))
 	}
+	if err == nil && job.retrying && !sameChronicleGeneration(job.retryGeneration, hour.Generation) {
+		err = chronicle.ErrGenerationSuperseded
+	}
 	f.mu.Lock()
 	if f.generation != generation || f.ctx.Err() != nil {
 		f.mu.Unlock()
@@ -206,14 +212,26 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 	if err == nil && ok && worker != nil && len(hour.Evidence) > 0 {
 		err = worker.Schedule(ctx, hour)
 	}
+	if (errors.Is(err, chronicle.ErrWorkerDuplicate) || errors.Is(err, chronicle.ErrWorkerBusy)) && hour.Generation == nil {
+		// Schedule can obtain a receipt itself, but that receipt is not
+		// available to bind a later retry to the evidence acquisition.
+		err = chronicle.ErrGenerationSuperseded
+	}
 	f.mu.Lock()
 	if f.generation != generation || f.ctx.Err() != nil {
 		f.mu.Unlock()
 		return
 	}
 	if errors.Is(err, chronicle.ErrWorkerDuplicate) || errors.Is(err, chronicle.ErrWorkerBusy) {
-		// A prior generation of this hour is still running. Retain the same
-		// source-free job; the later full-hour fingerprint must get a turn.
+		// Keep the original fence even if a later retry sees more indexed
+		// sources. A changed fence cannot authorize this old capture job.
+		if !job.retrying {
+			f.captures[0].retrying = true
+			if hour.Generation != nil {
+				receipt := *hour.Generation
+				f.captures[0].retryGeneration = &receipt
+			}
+		}
 		f.mu.Unlock()
 		timer := time.NewTimer(250 * time.Millisecond)
 		defer timer.Stop()
@@ -235,4 +253,11 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 	if err != nil || !ok {
 		slog.Debug("closed chronicle capture skipped", "result", "source_unavailable")
 	}
+}
+
+func sameChronicleGeneration(a, b *chronicle.GenerationReceipt) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
 }
