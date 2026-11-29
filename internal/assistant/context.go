@@ -59,6 +59,7 @@ const (
 // a small byte budget carries a broad picture first. The model is the last
 // step of Ask and only ever sees this small labelled selection.
 type Evidence struct {
+	CorrectionSubjectID   string   `json:"-"` // local revalidation hint; never sent as evidence to a model
 	TechnicalSubjects     []string // exact subjects supported by this selected passage
 	AssociationUnverified bool     // selected by time; not proof of the requested website, video, or meeting identity
 	TimeUnknown           bool     // original capture time was lost; a retention baseline is not a sighting

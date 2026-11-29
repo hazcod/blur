@@ -18,6 +18,17 @@ import (
 // replay of its cached text. Raw sources are rehydrated, derived items are
 // selected again from current storage, and current authored corrections win.
 func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids []string) (assistant.Retrieval, error) {
+	return c.retrieveSources(ctx, plan, ids, nil)
+}
+
+func (c *Client) RetrieveSourcesWithCorrectionSubjects(ctx context.Context, plan assistant.Plan, ids []string, subjects map[string]string) (assistant.Retrieval, error) {
+	if len(subjects) > assistant.MaxEvidenceItems {
+		return assistant.Retrieval{}, ErrInvalidRequest
+	}
+	return c.retrieveSources(ctx, plan, ids, subjects)
+}
+
+func (c *Client) retrieveSources(ctx context.Context, plan assistant.Plan, ids []string, subjects map[string]string) (assistant.Retrieval, error) {
 	if c == nil || c.data == nil || ctx == nil {
 		return assistant.Retrieval{}, ErrNotConfigured
 	}
@@ -80,9 +91,25 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		}
 		anchoredCorrections := make(map[string][]assistant.Evidence)
 		wholeSubjectCorrections := make(map[string]bool)
+		var scopedOriginals []assistant.Evidence
+		var followupAuthority *topicAuthority
+		historical := topicRequestsHistoricalSource(plan.Question)
+		if !plan.WholeDocument && historical && len(subjects) > 0 {
+			originals, guard, limited, err := c.correctionOriginals(ctx, plan, ids, subjects)
+			if err != nil {
+				return assistant.Retrieval{}, err
+			}
+			if plan.Scope.Explicit {
+				scopedOriginals = originals
+			} else {
+				raw = append(raw, originals...)
+			}
+			publication = guard
+			result.Diagnosis.LibraryRecallLimited = limited
+		}
 		// Rehydrated citations are current claims unless the user explicitly
 		// requests the original. Re-check authority before replaying them.
-		if !plan.WholeDocument && !topicRequestsHistoricalSource(plan.Question) {
+		if !plan.WholeDocument && !historical {
 			if repository, ok := c.inferredRepository(); ok {
 				read, stable := c.beginTopicPublication()
 				if !stable {
@@ -90,6 +117,7 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 				}
 				reader, _ := c.data.(enrich.FactSnapshotReader)
 				authority := newTopicAuthority(repository, reader)
+				followupAuthority = authority
 				_, limited, _, err := c.inferredTopicEvidenceWithAuthority(ctx, plan, authority)
 				if err != nil {
 					return assistant.Retrieval{}, err
@@ -102,6 +130,11 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 				if err != nil {
 					return assistant.Retrieval{}, err
 				}
+				hintLimited, err := projectHintedCorrectionSubjects(ctx, authority, ids, subjects)
+				if err != nil {
+					return assistant.Retrieval{}, err
+				}
+				filtered = filtered || hintLimited
 				// A correction gets its own synthetic handle. Link it to a
 				// previously cited capture only through that capture's saved
 				// enrichment receipt, or to a cited Library item for the same
@@ -159,6 +192,7 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 						for _, item := range items {
 							if item.Origin == assistant.OriginUserCorrection {
 								item.SourceID = factID
+								item.CorrectionSubjectID = entityID
 								anchoredCorrections[correctionID] = append(anchoredCorrections[correctionID], item)
 								correctionCount++
 							}
@@ -174,6 +208,11 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 				result.Evidence = append(result.Evidence, item)
 			}
 		}
+		for _, item := range scopedOriginals {
+			if item.AppID != appidentity.BundleID && followupSourceInScope(item, plan) {
+				result.Evidence = append(result.Evidence, item)
+			}
+		}
 		// Current summaries/corrections may use app-owned synthetic handles. A
 		// fresh selection replaces only the anchored items; it never admits the
 		// whole recent window to a request to rewrite an earlier answer.
@@ -181,26 +220,50 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		if err != nil {
 			return assistant.Retrieval{}, err
 		}
+		if followupAuthority != nil {
+			var cited []assistant.Evidence
+			for _, item := range fresh.Evidence {
+				if item.Layer == assistant.LayerSource && slices.Contains(ids, item.SourceID) {
+					cited = append(cited, item)
+				}
+			}
+			checked, limited, err := followupAuthority.filterSources(ctx, cited)
+			if err != nil {
+				return assistant.Retrieval{}, err
+			}
+			allowed := make(map[string]bool, len(checked))
+			for _, item := range checked {
+				allowed[item.SourceID] = true
+			}
+			filtered := fresh.Evidence[:0]
+			for _, item := range fresh.Evidence {
+				if item.Layer != assistant.LayerSource || !slices.Contains(ids, item.SourceID) || allowed[item.SourceID] {
+					filtered = append(filtered, item)
+				}
+			}
+			fresh.Evidence = filtered
+			fresh.Diagnosis.LibraryRecallLimited = fresh.Diagnosis.LibraryRecallLimited || limited
+		}
 		limited := result.Diagnosis.LibraryRecallLimited
 		result.Diagnosis = fresh.Diagnosis
 		result.Diagnosis.LibraryRecallLimited = result.Diagnosis.LibraryRecallLimited || limited
 		var selected []assistant.Evidence
 		for _, item := range fresh.Evidence {
-			if item.Origin == assistant.OriginUserCorrection && plan.Kind != assistant.KindEntity && !wholeSubjectCorrections[item.SourceID] && !slices.Contains(ids, item.SourceID) {
+			if item.Origin == assistant.OriginUserCorrection && (plan.Kind != assistant.KindEntity || len(subjects) > 0) && !wholeSubjectCorrections[item.SourceID] && !slices.Contains(ids, item.SourceID) {
 				if replacement, ok := anchoredCorrections[item.SourceID]; ok {
 					selected = append(selected, replacement...)
 					delete(anchoredCorrections, item.SourceID)
 				}
 				continue
 			}
-			if slices.Contains(ids, item.SourceID) || item.Origin == assistant.OriginUserCorrection && plan.Kind == assistant.KindEntity || item.Origin == assistant.OriginUserCorrection && wholeSubjectCorrections[item.SourceID] {
+			if slices.Contains(ids, item.SourceID) || item.Origin == assistant.OriginUserCorrection && plan.Kind == assistant.KindEntity && len(subjects) == 0 || item.Origin == assistant.OriginUserCorrection && wholeSubjectCorrections[item.SourceID] {
 				selected = append(selected, item)
 			}
 		}
 		// A cited source can name a subject that the follow-up itself does not.
 		// Exact supersession edges still bind its replacement even when a fresh
 		// name search cannot discover that subject from the question alone.
-		if plan.Kind != assistant.KindEntity {
+		if plan.Kind != assistant.KindEntity || len(subjects) > 0 {
 			correctionIDs := make([]string, 0, len(anchoredCorrections))
 			for id := range anchoredCorrections {
 				correctionIDs = append(correctionIDs, id)
@@ -253,6 +316,119 @@ func (c *Client) RetrieveSources(ctx context.Context, plan assistant.Plan, ids [
 		return assistant.Retrieval{}, ErrMemoryChanging
 	}
 	return result, nil
+}
+
+// Subject hints are navigation aids, not authority. Every returned fact must
+// still match its cited handle and an authenticated, revision-fenced snapshot.
+func projectHintedCorrectionSubjects(ctx context.Context, authority *topicAuthority, ids []string, subjects map[string]string) (bool, error) {
+	limited := false
+	for _, id := range ids {
+		entityID := subjects[id]
+		if !enrich.IsEntityID(entityID) {
+			continue
+		}
+		if _, known := authority.subjects[entityID]; known {
+			continue
+		}
+		if authority.subjectLookups == 0 {
+			limited = true
+			break
+		}
+		authority.subjectLookups--
+		entity, found, err := authority.repository.GetInferredKnowledge(ctx, entityID)
+		if err != nil {
+			return false, err
+		}
+		if !found {
+			continue
+		}
+		if entity.ID != entityID {
+			return false, errKnowledgePage
+		}
+		_, _, complete, err := authority.project(ctx, entity)
+		if err != nil {
+			return false, err
+		}
+		limited = limited || !complete
+	}
+	return limited, nil
+}
+
+func (c *Client) correctionOriginals(ctx context.Context, plan assistant.Plan, ids []string, subjects map[string]string) ([]assistant.Evidence, assistant.PublicationGuard, bool, error) {
+	repository, ok := c.inferredRepository()
+	if !ok {
+		return nil, nil, false, nil
+	}
+	read, stable := c.beginTopicPublication()
+	if !stable {
+		return nil, nil, false, ErrMemoryChanging
+	}
+	reader, _ := c.data.(enrich.FactSnapshotReader)
+	authority := newTopicAuthority(repository, reader)
+	limited, err := projectHintedCorrectionSubjects(ctx, authority, ids, subjects)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	var sourceIDs []string
+	seen := make(map[string]bool)
+	scopeChecks := 0
+	for _, id := range ids {
+		entityID := subjects[id]
+		entity, ok := authority.projected[entityID]
+		if !ok {
+			continue
+		}
+		for _, fact := range entity.Facts {
+			if syntheticID("library-correction-fact", entityID, fact.ID) != id || !slices.ContainsFunc(fact.Sources, func(source knowledge.Source) bool { return source.UserAuthored }) {
+				continue
+			}
+			for _, sourceID := range fact.Supersedes {
+				if seen[sourceID] {
+					continue
+				}
+				seen[sourceID] = true
+				if plan.Scope.Explicit {
+					if scopeChecks == assistant.MaxEvidenceItems*8 {
+						limited = true
+						continue
+					}
+					scopeChecks++
+					one, scopedFact := entity, fact
+					scopedFact.Sources = []knowledge.Source{{UserAuthored: true}}
+					scopedFact.Supersedes = []string{sourceID}
+					one.Facts, one.OpenLoops, one.ActivitySourceIDs = []knowledge.Fact{scopedFact}, nil, nil
+					matches, err := c.datedLibraryEntities(ctx, plan, []knowledge.Entity{one})
+					if err != nil {
+						return nil, nil, false, err
+					}
+					if len(matches) == 0 {
+						continue
+					}
+				}
+				if len(sourceIDs) == assistant.MaxEvidenceItems {
+					limited = true
+					continue
+				}
+				sourceIDs = append(sourceIDs, sourceID)
+			}
+		}
+	}
+	originals, err := c.hydrateSources(ctx, sourceIDs, nil, assistant.MaxEvidenceItems)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if plan.Scope.Explicit {
+		start, end, _, _ := c.planWindow(plan)
+		for i := range originals {
+			if originals[i].CapturedAt.IsZero() || originals[i].CapturedAt.Before(start) || !originals[i].CapturedAt.Before(end) {
+				// A different visit established the scope; do not present an
+				// out-of-window capture timestamp as that visit's time.
+				originals[i].CapturedAt, originals[i].TimeUnknown = time.Time{}, true
+			}
+		}
+	}
+	limited = limited || len(originals) < len(sourceIDs)
+	return originals, &memoryAnswerPublication{client: c, read: read}, limited, nil
 }
 
 func followupSourceInScope(item assistant.Evidence, plan assistant.Plan) bool {

@@ -943,7 +943,8 @@ func (c *Client) askMemoryWithModeProgress(ctx context.Context, question string,
 	}
 	voiceAnswer := recordedAnswerNeedsPublication(result)
 	_, hasInferredRepository := c.inferredRepository()
-	topicAuthorityRead := hasInferredRepository && !voiceAnswer && (result.Plan.Kind == assistant.KindLookup || result.Plan.SubjectFollowup) && !result.Plan.WholeDocument && !result.Plan.Conversation && len(result.Plan.TechnicalSubjects) == 0 && !topicRequestsHistoricalSource(result.Plan.Question)
+	groundedHistory := len(history) > 0 && len(history[len(history)-1].SourceIDs) > 0
+	topicAuthorityRead := hasInferredRepository && !voiceAnswer && (result.Plan.Kind == assistant.KindLookup || result.Plan.SubjectFollowup) && !result.Plan.WholeDocument && !result.Plan.Conversation && (len(result.Plan.TechnicalSubjects) == 0 || groundedHistory)
 	if (result.Plan.Kind == assistant.KindTime || voiceAnswer || topicAuthorityRead) && result.Publication == nil {
 		read, stable := wholeAskRead, wholeAskStable
 		if topicAuthorityRead {

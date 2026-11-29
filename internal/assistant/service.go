@@ -367,7 +367,10 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 	var retrieval Retrieval
 	stage = "retrieval"
 	if grounded {
-		if reader, ok := s.retriever.(SourceRetriever); ok {
+		last := history[len(history)-1]
+		if reader, ok := s.retriever.(SourceRetrieverWithCorrectionSubjects); ok && len(last.CorrectionSubjects) > 0 {
+			retrieval, err = reader.RetrieveSourcesWithCorrectionSubjects(ctx, retrievalPlan, last.SourceIDs, last.CorrectionSubjects)
+		} else if reader, ok := s.retriever.(SourceRetriever); ok {
 			retrieval, err = reader.RetrieveSources(ctx, retrievalPlan, history[len(history)-1].SourceIDs)
 		}
 	} else if resolvedRetrieval != nil {

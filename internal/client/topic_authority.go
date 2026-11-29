@@ -19,6 +19,9 @@ func topicRequestsHistoricalSource(question string) bool {
 	trimmed := strings.TrimSpace(strings.ToLower(question))
 	// A second clause can ask for current truth even after a historical opener.
 	body := strings.TrimRight(trimmed, "?.! ")
+	if body == "show original" || body == "show the original" {
+		return true
+	}
 	if strings.ContainsAny(body, "?!;\n\r") {
 		return false
 	}

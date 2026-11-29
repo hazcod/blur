@@ -77,12 +77,13 @@ type Plan struct {
 
 // Turn is one earlier exchange, kept so follow-ups can inherit scope.
 type Turn struct {
-	Question      string
-	Answer        string
-	Plan          Plan
-	General       bool              // explicitly generated without personal-memory evidence
-	SourceIDs     []string          // cited source handles; reload current evidence before using a private answer
-	SourceDigests map[string]string // changed derived evidence invalidates old answer prose, even if its handle is stable
+	Question           string
+	Answer             string
+	Plan               Plan
+	General            bool              // explicitly generated without personal-memory evidence
+	SourceIDs          []string          // cited source handles; reload current evidence before using a private answer
+	SourceDigests      map[string]string // changed derived evidence invalidates old answer prose, even if its handle is stable
+	CorrectionSubjects map[string]string `json:"-"` // cited fact handle -> opaque subject hint; revalidated on retrieval
 }
 
 // Layer orders evidence from broad, cheap summaries to raw captures.
@@ -147,6 +148,12 @@ type ExpandedPlanRetriever interface {
 // storage. Missing/deleted handles must never return cached answer text.
 type SourceRetriever interface {
 	RetrieveSources(context.Context, Plan, []string) (Retrieval, error)
+}
+
+// SourceRetrieverWithCorrectionSubjects uses untrusted subject hints only to
+// locate a current fact; it must verify each cited handle before returning it.
+type SourceRetrieverWithCorrectionSubjects interface {
+	RetrieveSourcesWithCorrectionSubjects(context.Context, Plan, []string, map[string]string) (Retrieval, error)
 }
 
 // AppLister exposes the apps and sites a retriever has seen so the planner can

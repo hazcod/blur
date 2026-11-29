@@ -3,6 +3,7 @@ package client
 import (
 	"log/slog"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -57,6 +58,7 @@ type quickConversationTurn struct {
 	sources               int
 	sourceIDs             []string
 	sourceDigests         map[string]string
+	correctionSubjects    map[string]string
 	general               bool
 	direct                bool
 	sent                  int
@@ -78,7 +80,7 @@ func quickHistoryTurns(turns []quickConversationTurn) []assistant.Turn {
 			history = nil
 			continue
 		}
-		history = append(history, assistant.Turn{Question: turn.question, Answer: turn.answer, Plan: turn.plan, General: turn.general, SourceIDs: append([]string(nil), turn.sourceIDs...), SourceDigests: maps.Clone(turn.sourceDigests)})
+		history = append(history, assistant.Turn{Question: turn.question, Answer: turn.answer, Plan: turn.plan, General: turn.general, SourceIDs: append([]string(nil), turn.sourceIDs...), SourceDigests: maps.Clone(turn.sourceDigests), CorrectionSubjects: maps.Clone(turn.correctionSubjects)})
 	}
 	if len(history) > quickModelHistoryLimit {
 		history = history[len(history)-quickModelHistoryLimit:]
@@ -170,7 +172,16 @@ func appendQuickConversation(turns []quickConversationTurn, question string, res
 	if plan.Question == "" {
 		plan, _ = assistant.PlanQuestion(question, time.Now(), nil)
 	}
-	turns = append(turns, quickConversationTurn{generationIssue: result.GenerationIssue, coverageLimited: result.CoverageLimited, partialCapture: hasPartialCapture(result.Sources), question: question, answer: answer, sources: len(result.Sources), sourceIDs: append([]string(nil), result.Answer.SourceIDs...), sourceDigests: assistant.EvidenceDigests(result.Sources), general: result.General, direct: result.Direct, sent: result.SentItems, rules: result.AppliedRules, preferencesOmitted: result.PreferencesOmitted, indexingPending: result.IndexingPending, plan: plan, conversation: result.ConversationTurns, conversationOmitted: result.ConversationOmitted, conversationTruncated: result.ConversationTruncated})
+	var subjects map[string]string
+	for _, item := range result.Sources {
+		if item.CorrectionSubjectID != "" && slices.Contains(result.Answer.SourceIDs, item.SourceID) {
+			if subjects == nil {
+				subjects = make(map[string]string)
+			}
+			subjects[item.SourceID] = item.CorrectionSubjectID
+		}
+	}
+	turns = append(turns, quickConversationTurn{generationIssue: result.GenerationIssue, coverageLimited: result.CoverageLimited, partialCapture: hasPartialCapture(result.Sources), question: question, answer: answer, sources: len(result.Sources), sourceIDs: append([]string(nil), result.Answer.SourceIDs...), sourceDigests: assistant.EvidenceDigests(result.Sources), correctionSubjects: subjects, general: result.General, direct: result.Direct, sent: result.SentItems, rules: result.AppliedRules, preferencesOmitted: result.PreferencesOmitted, indexingPending: result.IndexingPending, plan: plan, conversation: result.ConversationTurns, conversationOmitted: result.ConversationOmitted, conversationTruncated: result.ConversationTruncated})
 	if len(turns) > quickConversationLimit {
 		turns = append([]quickConversationTurn(nil), turns[len(turns)-quickConversationLimit:]...)
 	}

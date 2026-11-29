@@ -227,6 +227,172 @@ func TestTopicContinuationCanShowOriginalAfterCorrection(t *testing.T) {
 	}
 }
 
+func TestCorrectionCitationFollowupWithoutSubjectName(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	old, entity := directEntityCorrectionSource(t, store, "Mira", "editor.app", "work.example", "Mira owns the Aurora project.", now)
+	if err := store.CorrectInferredFact(ctx, entity.ID, entity.Facts[0].ID, "Alex owns Aurora; Mira advises him."); err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(store)
+	defer c.Close()
+	plan := assistant.Plan{Kind: assistant.KindLookup, Question: "Who owns the Aurora project?", Terms: []string{"aurora", "project"}, MatchOnly: true}
+	first, err := c.RetrieveSources(ctx, plan, []string{old})
+	if err != nil || len(first.Evidence) != 1 || first.Evidence[0].Origin != assistant.OriginUserCorrection {
+		t.Fatalf("fixture missing source-specific correction: %+v err=%v", first.Evidence, err)
+	}
+	answer := assistant.Result{Plan: plan, Sources: first.Evidence, Answer: assistant.Answer{Text: "Alex owns Aurora.", SourceIDs: []string{first.Evidence[0].SourceID}}}
+	turns := appendQuickConversation(nil, plan.Question, answer)
+	history := quickHistoryTurns(turns)
+	if history[0].CorrectionSubjects[first.Evidence[0].SourceID] != entity.ID {
+		t.Fatalf("native history lost correction subject: %+v", history)
+	}
+	history[0].CorrectionSubjects[first.Evidence[0].SourceID] = "changed"
+	history = quickHistoryTurns(turns)
+	if history[0].CorrectionSubjects[first.Evidence[0].SourceID] != entity.ID {
+		t.Fatal("a copied history mutated the retained correction hint")
+	}
+	g := &namedSubjectAnswerGenerator{}
+	_, err = assistant.NewService(c, g, integrationTokenCounter{}, assistant.ContextTokenLimit).WithPersonalContext(true).AskWithHistory(ctx, "Make it shorter", history)
+	if err != nil || g.memoryCalls != 1 || !strings.Contains(g.packed.User, "Alex owns Aurora; Mira advises him.") || strings.Contains(g.packed.User, entity.ID) {
+		t.Fatalf("unnamed subject correction was lost in conversation: calls=%d context=%q err=%v", g.memoryCalls, g.packed.User, err)
+	}
+	replayed, err := c.RetrieveSourcesWithCorrectionSubjects(ctx, plan, history[0].SourceIDs, history[0].CorrectionSubjects)
+	if err != nil || len(replayed.Evidence) != 1 || replayed.Evidence[0].CorrectionSubjectID != entity.ID {
+		t.Fatalf("reloaded correction lost its subject hint: %+v err=%v", replayed.Evidence, err)
+	}
+	second := assistant.Result{Plan: plan, Sources: replayed.Evidence, Answer: assistant.Answer{Text: "Alex owns Aurora.", SourceIDs: []string{replayed.Evidence[0].SourceID}}}
+	again := quickHistoryTurns(appendQuickConversation(nil, "Make it shorter", second))
+	g = &namedSubjectAnswerGenerator{}
+	_, err = assistant.NewService(c, g, integrationTokenCounter{}, assistant.ContextTokenLimit).WithPersonalContext(true).AskWithHistory(ctx, "Make it shorter", again)
+	if err != nil || g.memoryCalls != 1 || !strings.Contains(g.packed.User, "Alex owns Aurora; Mira advises him.") {
+		t.Fatalf("repeated unnamed correction follow-up lost its evidence: calls=%d context=%q err=%v", g.memoryCalls, g.packed.User, err)
+	}
+	_, other := directEntityCorrectionSource(t, store, "Bob", "editor.app", "work.example", "Bob owns Borealis.", now)
+	forged, err := c.RetrieveSourcesWithCorrectionSubjects(ctx, plan, []string{first.Evidence[0].SourceID}, map[string]string{first.Evidence[0].SourceID: other.ID})
+	if err != nil || len(forged.Evidence) != 0 {
+		t.Fatalf("unverified subject hint returned unrelated evidence: %+v err=%v", forged.Evidence, err)
+	}
+	forgedPlan := plan
+	forgedPlan.Question = "Show the original source"
+	forged, err = c.RetrieveSourcesWithCorrectionSubjects(ctx, forgedPlan, []string{first.Evidence[0].SourceID}, map[string]string{first.Evidence[0].SourceID: other.ID})
+	if err != nil || len(forged.Evidence) != 0 {
+		t.Fatalf("unverified subject hint exposed an unrelated original: %+v err=%v", forged.Evidence, err)
+	}
+	scoped := plan
+	scoped.Question, scoped.AppIDs = "Show the original source", []string{"another.app"}
+	outside, err := c.RetrieveSourcesWithCorrectionSubjects(ctx, scoped, []string{first.Evidence[0].SourceID}, history[0].CorrectionSubjects)
+	if err != nil || len(outside.Evidence) != 0 {
+		t.Fatalf("original bypassed the app filter: %+v err=%v", outside.Evidence, err)
+	}
+	scoped = plan
+	scoped.Question = "Show the original source"
+	scoped.Scope = assistant.Scope{Start: now.Add(time.Hour), End: now.Add(2 * time.Hour), Explicit: true}
+	outside, err = c.RetrieveSourcesWithCorrectionSubjects(ctx, scoped, []string{first.Evidence[0].SourceID}, history[0].CorrectionSubjects)
+	if err != nil || len(outside.Evidence) != 0 {
+		t.Fatalf("original bypassed the time filter: %+v err=%v", outside.Evidence, err)
+	}
+	scoped.Scope = assistant.Scope{Start: now.Add(-time.Hour), End: now.Add(time.Hour), Explicit: true}
+	inside, err := c.RetrieveSourcesWithCorrectionSubjects(ctx, scoped, []string{first.Evidence[0].SourceID}, history[0].CorrectionSubjects)
+	if err != nil || len(inside.Evidence) != 1 || inside.Evidence[0].SourceID != old {
+		t.Fatalf("original inside the explicit time scope was lost: %+v err=%v", inside.Evidence, err)
+	}
+	for _, question := range []string{"Show the original source", "Show original", "Show the original"} {
+		g = &namedSubjectAnswerGenerator{}
+		_, err = assistant.NewService(c, g, integrationTokenCounter{}, assistant.ContextTokenLimit).WithPersonalContext(true).AskWithHistory(ctx, question, history)
+		if err != nil || g.memoryCalls != 1 || !strings.Contains(g.packed.User, "Mira owns the Aurora project.") || strings.Contains(g.packed.User, "Alex owns Aurora") {
+			t.Fatalf("%q did not recover its original: calls=%d context=%q err=%v", question, g.memoryCalls, g.packed.User, err)
+		}
+	}
+	if err := store.DeleteObservationRecord(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	g = &namedSubjectAnswerGenerator{}
+	got, err := assistant.NewService(c, g, integrationTokenCounter{}, assistant.ContextTokenLimit).WithPersonalContext(true).AskWithHistory(ctx, "Show the original source", history)
+	if err != nil || g.memoryCalls != 0 || !got.Answer.InsufficientEvidence || len(got.Sources) != 0 {
+		t.Fatalf("deleted original resurfaced through correction: %+v context=%q err=%v", got, g.packed.User, err)
+	}
+	g = &namedSubjectAnswerGenerator{}
+	_, err = assistant.NewService(c, g, integrationTokenCounter{}, assistant.ContextTokenLimit).WithPersonalContext(true).AskWithHistory(ctx, "Make it shorter", history)
+	if err != nil || g.memoryCalls != 1 || !strings.Contains(g.packed.User, "Alex owns Aurora; Mira advises him.") {
+		t.Fatalf("deleting the original erased the user correction: calls=%d context=%q err=%v", g.memoryCalls, g.packed.User, err)
+	}
+	if err := store.DeleteInferredKnowledge(ctx, entity.ID); err != nil {
+		t.Fatal(err)
+	}
+	g = &namedSubjectAnswerGenerator{}
+	got, err = assistant.NewService(c, g, integrationTokenCounter{}, assistant.ContextTokenLimit).WithPersonalContext(true).AskWithHistory(ctx, "Make it shorter", history)
+	if err != nil || g.memoryCalls != 0 || !got.Answer.InsufficientEvidence || len(got.Sources) != 0 {
+		t.Fatalf("deleted correction resurfaced through subject hint: %+v context=%q err=%v", got, g.packed.User, err)
+	}
+}
+
+type deletingOriginalAnswerModel struct {
+	store *durable.Store
+	id    string
+	err   error
+	calls int
+}
+
+func (*deletingOriginalAnswerModel) CloseIdleConnections() {}
+func (*deletingOriginalAnswerModel) CountInputTokens(context.Context, string, string) (int, error) {
+	return 100, nil
+}
+func (m *deletingOriginalAnswerModel) Generate(ctx context.Context, packed assistant.PackedContext, _ int) (assistant.ModelAnswer, error) {
+	m.calls++
+	m.err = m.store.DeleteObservationRecord(ctx, m.id)
+	return assistant.ModelAnswer{Text: "Mira owned Aurora.", SourceIDs: append([]string(nil), packed.SourceIDs...)}, m.err
+}
+
+func TestCorrectionOriginalFollowupRejectsDeletionDuringGeneration(t *testing.T) {
+	for _, technical := range []bool{false, true} {
+		t.Run(map[bool]string{false: "topic", true: "technical"}[technical], func(t *testing.T) {
+			ctx := context.Background()
+			_, store, now := todayTaskClient(t)
+			original, correction := "Mira owns the Aurora project.", "Alex owns Aurora."
+			plan := assistant.Plan{Kind: assistant.KindLookup, Question: "Who owns the Aurora project?", Terms: []string{"aurora", "project"}, MatchOnly: true}
+			if technical {
+				original, correction = "Mira owns agent_build_01.", "Alex owns agent_build_01."
+				plan.Question, plan.Terms, plan.TechnicalSubjects = "Who owns agent_build_01?", []string{"01", "agent", "build"}, []string{"agent_build_01"}
+			}
+			old, entity := directEntityCorrectionSource(t, store, "Mira", "editor.app", "work.example", original, now)
+			if err := store.CorrectInferredFact(ctx, entity.ID, entity.Facts[0].ID, correction); err != nil {
+				t.Fatal(err)
+			}
+			c := NewClient(store)
+			defer c.Close()
+			first, err := c.RetrieveSources(ctx, plan, []string{old})
+			if err != nil || len(first.Evidence) != 1 {
+				t.Fatalf("fixture missing correction: %+v err=%v", first.Evidence, err)
+			}
+			answer := assistant.Result{Plan: plan, Sources: first.Evidence, Answer: assistant.Answer{Text: "Alex owns Aurora.", SourceIDs: []string{first.Evidence[0].SourceID}}}
+			history := quickHistoryTurns(appendQuickConversation(nil, plan.Question, answer))
+			model := &deletingOriginalAnswerModel{store: store, id: old}
+			c.localAI = &localAIController{settings: LocalAISettings{Enabled: true, Provider: ProviderApple, Model: AppleSystemModel}, askModel: model, service: notes.NewService(store, nil, nil)}
+			got, err := c.AskMemoryWithHistory(ctx, "Show the original source", history)
+			if model.calls != 1 || model.err != nil || !errors.Is(err, ErrMemoryChanging) || len(got.Sources) != 0 {
+				t.Fatalf("original published after deletion: answer=%+v calls=%d modelErr=%v err=%v", got, model.calls, model.err, err)
+			}
+		})
+	}
+}
+
+func TestTechnicalSourceFollowupRejectsDeletionDuringGeneration(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	old, _ := directEntityCorrectionSource(t, store, "Mira", "editor.app", "work.example", "Mira owns agent_build_01.", now)
+	c := NewClient(store)
+	defer c.Close()
+	plan := assistant.Plan{Kind: assistant.KindLookup, Question: "Who owns agent_build_01?", Terms: []string{"01", "agent", "build"}, TechnicalSubjects: []string{"agent_build_01"}, MatchOnly: true}
+	history := []assistant.Turn{{Question: plan.Question, Plan: plan, Answer: "Mira owns it.", SourceIDs: []string{old}}}
+	model := &deletingOriginalAnswerModel{store: store, id: old}
+	c.localAI = &localAIController{settings: LocalAISettings{Enabled: true, Provider: ProviderApple, Model: AppleSystemModel}, askModel: model, service: notes.NewService(store, nil, nil)}
+	got, err := c.AskMemoryWithHistory(ctx, "Make it shorter", history)
+	if model.calls != 1 || model.err != nil || !errors.Is(err, ErrMemoryChanging) || len(got.Sources) != 0 {
+		t.Fatalf("technical follow-up published after deletion: answer=%+v calls=%d modelErr=%v err=%v", got, model.calls, model.err, err)
+	}
+}
+
 func TestSourceFollowupRejectsAnEpochChangeDuringHydration(t *testing.T) {
 	data := &followupChangingData{testData: &testData{}}
 	c := NewClient(data)
