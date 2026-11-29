@@ -20,11 +20,12 @@ const (
 )
 
 type Service struct {
-	mu          sync.Mutex
-	store       *durable.Store
-	deleter     *deletion.Service
-	beforeSweep func()
-	afterSweep  func()
+	mu                    sync.Mutex
+	store                 *durable.Store
+	deleter               *deletion.Service
+	beforeSweep           func()
+	beforeSweepWithCutoff func(time.Time)
+	afterSweep            func()
 }
 
 func NewService(store *durable.Store, deleter *deletion.Service) (*Service, error) {
@@ -43,6 +44,17 @@ func (s *Service) SetBeforeSweep(callback func()) {
 	}
 	s.mu.Lock()
 	s.beforeSweep = callback
+	s.mu.Unlock()
+}
+
+// SetBeforeSweepWithCutoff supplies the exact exclusive retention cutoff to
+// the observer. When set, it replaces the unscoped before-sweep callback.
+func (s *Service) SetBeforeSweepWithCutoff(callback func(time.Time)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.beforeSweepWithCutoff = callback
 	s.mu.Unlock()
 }
 
@@ -152,7 +164,9 @@ func (s *Service) RunPeriodic(ctx context.Context, interval time.Duration) {
 
 func (s *Service) sweep(ctx context.Context, policy durable.RetentionPolicy, now time.Time) (int, error) {
 	cutoff := now.Add(-time.Duration(policy.Days) * 24 * time.Hour)
-	if s.beforeSweep != nil {
+	if s.beforeSweepWithCutoff != nil {
+		s.beforeSweepWithCutoff(cutoff)
+	} else if s.beforeSweep != nil {
 		s.beforeSweep()
 	}
 	if s.afterSweep != nil {

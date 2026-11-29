@@ -165,6 +165,8 @@ type Client struct {
 	memoryMutationDepth    int
 	memoryMutationEpoch    uint64
 	memoryInvalidator      func()
+	retentionInvalidator   func(time.Time)
+	memoryFullyInvalidated bool
 	memoryHooks            []func()
 	appsMu                 sync.Mutex
 	apps                   appsCache
@@ -539,6 +541,17 @@ func (c *Client) SetMemoryInvalidator(invalidate func()) {
 	c.memoryChangeMu.Unlock()
 }
 
+// SetMemoryRetentionInvalidator installs a synchronous invalidator for the
+// exclusive cutoff of a retention sweep. It must not call back into Client.
+func (c *Client) SetMemoryRetentionInvalidator(invalidate func(time.Time)) {
+	if c == nil {
+		return
+	}
+	c.memoryChangeMu.Lock()
+	c.retentionInvalidator = invalidate
+	c.memoryChangeMu.Unlock()
+}
+
 // MemoryIsChanging reports whether a deletion window is open.
 func (c *Client) MemoryIsChanging() bool {
 	if c == nil {
@@ -594,6 +607,21 @@ func (c *Client) NotifyMemoryChanging() {
 	c.notifyMemoryChangingEpoch(nil)
 }
 func (c *Client) notifyMemoryChangingEpoch(epoch *uint64) bool {
+	return c.notifyMemoryChangingScoped(epoch, nil)
+}
+
+// NotifyMemoryChangingRetention permits the UI to retain a dirty note whose
+// current source is newer than the sweep's exclusive cutoff. Any overlapping
+// unscoped mutation escalates to the full invalidator before it can proceed.
+func (c *Client) NotifyMemoryChangingRetention(cutoff time.Time) {
+	if cutoff.IsZero() {
+		c.NotifyMemoryChanging()
+		return
+	}
+	c.notifyMemoryChangingScoped(nil, &cutoff)
+}
+
+func (c *Client) notifyMemoryChangingScoped(epoch *uint64, cutoff *time.Time) bool {
 	if c == nil {
 		return false
 	}
@@ -605,13 +633,21 @@ func (c *Client) notifyMemoryChangingEpoch(epoch *uint64) bool {
 		return false
 	}
 	first := c.memoryMutationDepth == 0
+	retentionInvalidate := c.retentionInvalidator
+	invalidate := c.memoryInvalidator
+	scoped := first && cutoff != nil && retentionInvalidate != nil
+	full := !scoped && (first || !c.memoryFullyInvalidated)
+	if scoped {
+		c.memoryFullyInvalidated = false
+	} else if full {
+		c.memoryFullyInvalidated = true
+	}
 	c.memoryMutationDepth++
 	c.memoryMutationEpoch++
 	if c.memoryMutationEpoch == 0 {
 		c.memoryMutationEpoch++
 	}
 	cancels := c.askCancellations()
-	invalidate := c.memoryInvalidator
 	hooks := append([]func(){}, c.memoryHooks...)
 	select {
 	case c.memoryChanges <- struct{}{}:
@@ -625,7 +661,9 @@ func (c *Client) notifyMemoryChangingEpoch(epoch *uint64) bool {
 	for _, hook := range hooks {
 		hook()
 	}
-	if first && invalidate != nil {
+	if scoped {
+		retentionInvalidate(*cutoff)
+	} else if full && invalidate != nil {
 		invalidate()
 	}
 	return true
@@ -640,6 +678,9 @@ func (c *Client) NotifyMemoryStable() {
 	c.memoryChangeMu.Lock()
 	if c.memoryMutationDepth > 0 {
 		c.memoryMutationDepth--
+	}
+	if c.memoryMutationDepth == 0 {
+		c.memoryFullyInvalidated = false
 	}
 	select {
 	case c.memoryChanges <- struct{}{}:

@@ -85,6 +85,12 @@ func RunDesktopWithSetupIssue(client *Client, setupIssue error, captureControlle
 						d.app.RequestUpdate()
 					})
 				})
+				client.SetMemoryRetentionInvalidator(func(cutoff time.Time) {
+					d.app.Sync(func() {
+						d.invalidateMemoryViewsForRetention(cutoff)
+						d.app.RequestUpdate()
+					})
+				})
 			}
 			d.watchCaptureChanges(done)
 			d.watchDesktopReactivation(done)

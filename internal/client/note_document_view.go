@@ -72,6 +72,24 @@ func (d *desktop) invalidateNoteDocumentMemoryView() {
 	}
 }
 
+// Retention removes a note head only if its current revision's capture time
+// precedes the exclusive cutoff. Keep the user's unsaved editor state when
+// that head is outside the sweep; the generic invalidator still hides it for
+// an overlapping explicit deletion or other unscoped memory mutation.
+func (d *desktop) invalidateMemoryViewsForRetention(cutoff time.Time) {
+	u := &d.noteUI
+	keep := (u.open || d.memoryUI.recap.resumeEditor) && !u.loading && d.noteDocumentDirty() &&
+		(u.document.ID == "" && u.sourceID == "" || u.document.ID != "" && u.sourceID == u.document.SourceID && !u.document.UpdatedAt.IsZero() && !u.document.UpdatedAt.Before(cutoff))
+	document, draft, sourceID, status := u.document, u.draft, u.sourceID, u.status
+	discard, pendingNew, pendingSource := u.discardPending, u.pendingNew, u.pendingSource
+	d.invalidateMemoryViews()
+	if keep {
+		u.open = true
+		u.document, u.draft, u.sourceID, u.status = document, draft, sourceID, status
+		u.discardPending, u.pendingNew, u.pendingSource = discard, pendingNew, pendingSource
+	}
+}
+
 func (d *desktop) newNoteDocument() {
 	if d.noteUI.saving {
 		return

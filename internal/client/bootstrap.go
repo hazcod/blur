@@ -232,7 +232,7 @@ func openLocalAppAt(ctx context.Context, directory string, secrets platform.Secr
 	} else {
 		slog.Warn("sync across Macs unavailable", "result", "unsupported")
 	}
-	retentionService.SetBeforeSweep(client.NotifyMemoryChanging)
+	retentionService.SetBeforeSweepWithCutoff(client.NotifyMemoryChangingRetention)
 	retentionService.SetAfterSweep(client.NotifyMemoryStable)
 	sweepCtx, cancelSweep := context.WithTimeout(ctx, 5*time.Minute)
 	_, _, sweepErr := retentionService.RunIfDue(sweepCtx, time.Now())
