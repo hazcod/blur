@@ -54,3 +54,9 @@ func TestLibraryStatusClassifiesAppleFailuresWithoutRawDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestUnsupportedLanguageReceiptDoesNotHideWrappedCancellation(t *testing.T) {
+	if !invalidOutput(model.ErrAppleUnsupportedLanguage) || invalidOutput(errors.Join(model.ErrAppleUnsupportedLanguage, context.Canceled)) {
+		t.Fatal("unsupported language classification masked another failure")
+	}
+}

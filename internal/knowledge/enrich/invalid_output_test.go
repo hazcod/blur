@@ -278,6 +278,43 @@ func TestInvalidLibraryOutputDoesNotBlockLaterSourcesOrRepeatAfterReopen(t *test
 	}
 }
 
+func TestUnsupportedLanguageDoesNotBlockOtherLibrarySources(t *testing.T) {
+	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	store, err := durable.OpenDurable(path, key, durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	first := source(t, store, "Synthetic unsupported-language source A.").ContentID()
+	second := source(t, store, "Synthetic ordinary-language source B.").ContentID()
+	g := &invalidLibraryGenerator{digest: "language-fixture", refuseID: first, failure: model.ErrAppleUnsupportedLanguage, calls: map[string]int{}}
+	w, err := enrich.NewService(store, store, g, enrich.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	w.NotifySource(first)
+	w.NotifySource(second)
+	complete(t, w)
+	progress, found, err := store.GetEnrichmentProgress(context.Background(), first)
+	if err != nil || !found || !progress.Declined || progress.Complete || g.calls[first] != 1 || g.calls[second] != 1 || !w.Status().CoverageLimited {
+		t.Fatalf("unsupported source blocked progress or lost its incomplete receipt: progress=%+v status=%+v err=%v", progress, w.Status(), err)
+	}
+	w.Close()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = durable.OpenDurable(path, key, durable.OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress, found, err = store.GetEnrichmentProgress(context.Background(), first)
+	_, sourceFound, sourceErr := store.GetObservation(context.Background(), first)
+	if err != nil || !found || !progress.Declined || progress.Complete || sourceErr != nil || !sourceFound {
+		t.Fatalf("reopen lost incomplete receipt or original source: progress=%+v err=%v sourceErr=%v", progress, err, sourceErr)
+	}
+}
+
 func TestManualInvalidOutputRepairPreservesPrefixAndClearsCurrentIssue(t *testing.T) {
 	ctx := context.Background()
 	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)

@@ -45,7 +45,8 @@ Responses always contain `version`, `available`, and `reason`. Successful status
 also includes `context_tokens` and `identity`; count and generation include
 `input_tokens`; successful generation includes `text`. Optional fields can be
 absent. Error codes are restricted to `invalid_request`, `unavailable`,
-`context_budget`, `refused`, `generation_failed`, and `unsupported_os`.
+`context_budget`, `refused`, `unsupported_language`, `invalid_json`,
+`generation_failed`, and `unsupported_os`.
 Availability reasons are `available`, `device_not_eligible`,
 `apple_intelligence_not_enabled`, `model_not_ready`, `unavailable`, and
 `unsupported_os`. Invalid requests have an empty availability reason.

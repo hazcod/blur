@@ -837,7 +837,10 @@ func (s *Service) process(ctx context.Context, epoch uint64, key, digest, id str
 }
 
 func invalidOutput(err error) bool {
-	return errors.Is(err, model.ErrAppleResponse) || errors.Is(err, model.ErrOllamaResponse) || errors.Is(err, derive.ErrInvalid)
+	// The existing incomplete-output receipt is also used when this model
+	// cannot process a source language. It keeps the source retryable and lets
+	// the queue advance without changing the encrypted storage schema.
+	return err == model.ErrAppleUnsupportedLanguage || errors.Is(err, model.ErrAppleResponse) || errors.Is(err, model.ErrOllamaResponse) || errors.Is(err, derive.ErrInvalid)
 }
 
 func (s *Service) recordDeclined(fresh bool, failureCode string) {

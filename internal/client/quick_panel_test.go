@@ -531,6 +531,7 @@ func TestQuickTurnMeta(t *testing.T) {
 		{quickConversationTurn{sources: 3}, "Answered from 3 items sent to the answer model"},
 		{quickConversationTurn{sources: 1}, "Answered from 1 item sent to the answer model"},
 		{quickConversationTurn{direct: true}, "Saved evidence shown directly"},
+		{quickConversationTurn{direct: true, generationIssue: assistant.GenerationUnsupportedLanguage}, "Language unsupported by Apple model; saved passages shown"},
 		{quickConversationTurn{general: true}, "General answer, no saved evidence used"},
 		{quickConversationTurn{action: true, direct: true}, ""},
 		{quickConversationTurn{}, ""},

@@ -1282,6 +1282,8 @@ func askErrorMessage(err error, configuredProvider ...string) string {
 		return "Apple’s on-device model is unavailable. Check Apple Intelligence availability in AI settings."
 	case errors.Is(err, model.ErrAppleRefused):
 		return "Apple’s on-device model declined this request. Try rephrasing your question or search the saved sources."
+	case errors.Is(err, model.ErrAppleUnsupportedLanguage):
+		return "Apple’s on-device model doesn’t support a language in this request. Try another model or search the saved sources."
 	case errors.Is(err, model.ErrAppleBudget):
 		return "That question exceeds Apple’s on-device model context. Try a shorter question or fewer matching sources."
 	case errors.Is(err, assistant.ErrContext):

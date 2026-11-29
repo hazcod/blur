@@ -67,6 +67,10 @@ type RuleGeneralGenerator interface {
 // validation and the result contains only deterministic saved passages.
 const GenerationInvalidResponse = "invalid_response"
 
+// GenerationUnsupportedLanguage means the provider could not generate in a
+// language present in the request; displayed passages are original evidence.
+const GenerationUnsupportedLanguage = "unsupported_language"
+
 type Result struct {
 	Publication           PublicationGuard `json:"-"`
 	GenerationIssue       string
@@ -467,6 +471,9 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 		return Result{}, ctx.Err()
 	}
 	if err != nil {
+		if err == model.ErrAppleUnsupportedLanguage {
+			return unsupportedLanguageEvidence(ctx, question, plan, evidence, retrieval, personal, s.contextLimit, packed, inputTokens)
+		}
 		if invalidGroundedResponse(err) {
 			logGroundedAnswerFailure(slog.Default(), err, len(packed.SourceIDs))
 			return invalidGeneratedEvidence(ctx, question, plan, evidence, retrieval, personal, s.contextLimit, packed, inputTokens)
@@ -525,6 +532,9 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 					return Result{}, ctx.Err()
 				}
 				if err != nil {
+					if err == model.ErrAppleUnsupportedLanguage {
+						return unsupportedLanguageEvidence(ctx, question, plan, evidence, retrieval, personal, s.contextLimit, packed, inputTokens)
+					}
 					if invalidGroundedResponse(err) {
 						logGroundedAnswerFailure(slog.Default(), err, len(packed.SourceIDs))
 						return invalidGeneratedEvidence(ctx, question, plan, evidence, retrieval, personal, s.contextLimit, packed, inputTokens)

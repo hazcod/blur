@@ -321,6 +321,9 @@ func TestMemoryInvalidationClearsVisibleEvidenceAndCancelsLoads(t *testing.T) {
 }
 
 func TestAskErrorMessageGivesUsefulLocalRecovery(t *testing.T) {
+	if got := askErrorMessage(model.ErrAppleUnsupportedLanguage, ProviderApple); !strings.Contains(got, "language") || strings.Contains(got, "verify") {
+		t.Fatalf("unsupported language lost its cause: %q", got)
+	}
 	if got := askErrorMessage(assistant.ErrAskUnavailable); got != "This question needs an answer model. Enable local AI in Settings, then try again. You can still search saved sources without AI." {
 		t.Fatalf("missing model recovery = %q", got)
 	}

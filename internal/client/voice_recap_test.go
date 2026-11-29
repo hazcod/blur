@@ -307,6 +307,7 @@ func TestMeetingSummaryFailureCopyKeepsReasonsDistinct(t *testing.T) {
 		{assistant.ErrTokenBudget, "available context"},
 		{model.ErrAppleBudget, "available context"},
 		{model.ErrAppleRefused, "declined"},
+		{model.ErrAppleUnsupportedLanguage, "language"},
 	} {
 		if copy := meetingSummaryErrorCopy(scenario.err, ProviderApple); !strings.Contains(copy, scenario.contains) {
 			t.Fatal("summary failure reason was collapsed", scenario.err, copy)

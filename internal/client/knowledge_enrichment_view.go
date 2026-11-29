@@ -21,7 +21,7 @@ func libraryStatusCopy(status enrich.Status, provider ...string) string {
 		case "model_refused":
 			return "The current local model declined some sources. Their saved text remains available in Ask. Choose a different local model to process those sources; other sources continue to build Library."
 		case "invalid_output":
-			return "Some sources returned unusable results. Their saved text remains available in Ask. Retry the unusable results or choose another local model; other sources continue to build Library."
+			return "Some sources could not be processed because of unusable results or an unsupported language. Their saved text remains available in Ask. Retry the unusable results or choose another local model; other sources continue to build Library."
 		}
 		return "Some sources could not be processed. Their saved text remains available in Ask; other sources continue to build Library. Check saved sources to retry."
 	}

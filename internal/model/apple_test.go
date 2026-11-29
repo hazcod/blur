@@ -409,7 +409,7 @@ func TestAppleRejectsMalformedSubprocessResponses(t *testing.T) {
 }
 
 func TestAppleResponseErrorsStayPrivate(t *testing.T) {
-	cases := map[string]error{"invalid_request": ErrAppleConfig, "unavailable": ErrAppleUnavailable, "unsupported_os": ErrAppleUnavailable, "context_budget": ErrAppleBudget, "refused": ErrAppleRefused, "generation_failed": ErrAppleResponse, "invalid_json": ErrAppleInvalidOutput}
+	cases := map[string]error{"invalid_request": ErrAppleConfig, "unavailable": ErrAppleUnavailable, "unsupported_os": ErrAppleUnavailable, "context_budget": ErrAppleBudget, "refused": ErrAppleRefused, "generation_failed": ErrAppleResponse, "invalid_json": ErrAppleInvalidOutput, "unsupported_language": ErrAppleUnsupportedLanguage}
 	for code, want := range cases {
 		_, err := appleTestClient(t, "error:"+code).Generate(context.Background(), Request{System: "PRIVATE_PROMPT", User: "PRIVATE_SOURCE", MaxOutputTokens: 64})
 		if !errors.Is(err, want) || strings.Contains(err.Error(), "PRIVATE") {
@@ -422,6 +422,13 @@ func TestAppleResponseErrorsStayPrivate(t *testing.T) {
 	}
 	if _, err := appleTestClient(t, "stderr").Status(context.Background()); err != nil {
 		t.Fatalf("stderr must be discarded without blocking: %v", err)
+	}
+}
+
+func TestAppleUnsupportedLanguageIsNotReportedAsInvalidResponse(t *testing.T) {
+	_, err := appleTestClient(t, "error:unsupported_language").Generate(context.Background(), Request{System: "PRIVATE_PROMPT", User: "PRIVATE_SOURCE", MaxOutputTokens: 64})
+	if err == nil || errors.Is(err, ErrAppleResponse) || !strings.Contains(err.Error(), "language") || strings.Contains(err.Error(), "PRIVATE") {
+		t.Fatalf("unsupported language must be a private, distinct provider error: %v", err)
 	}
 }
 

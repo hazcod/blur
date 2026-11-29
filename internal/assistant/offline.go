@@ -88,19 +88,37 @@ func memoryCoverageLimited(plan Plan, diagnosis Diagnosis, packed PackedContext)
 // Never retain or display the rejected model answer. Recovery has no model call
 // and uses the same real bounded evidence selection as ordinary offline recall.
 func invalidGeneratedEvidence(ctx context.Context, question string, plan Plan, evidence []Evidence, retrieval Retrieval, personal PersonalContext, limit int, attempt PackedContext, inputTokens int) (Result, error) {
+	return quotedGenerationFallback(ctx, question, plan, evidence, retrieval, personal, limit, attempt, inputTokens, "The model answer could not be verified.", GenerationInvalidResponse)
+}
+
+func unsupportedLanguageEvidence(ctx context.Context, question string, plan Plan, evidence []Evidence, retrieval Retrieval, personal PersonalContext, limit int, attempt PackedContext, inputTokens int) (Result, error) {
+	return quotedGenerationFallback(ctx, question, plan, evidence, retrieval, personal, limit, attempt, inputTokens, "Apple’s on-device model does not support a language in this request. Saved passages are shown below.", GenerationUnsupportedLanguage)
+}
+
+func quotedGenerationFallback(ctx context.Context, question string, plan Plan, evidence []Evidence, retrieval Retrieval, personal PersonalContext, limit int, attempt PackedContext, inputTokens int, explanation, issue string) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
 	result, err := quotedEvidenceAnswer(question, plan, evidence, retrieval.Diagnosis, limit)
+	if err == ErrContext && len(question) > 1024 {
+		// The model may have admitted a long, low-token question using native
+		// counting, while the model-free quote packer has a conservative byte
+		// budget. Retry selection with a bounded question prefix; the displayed
+		// text and citations still come only from retrieved original evidence.
+		result, err = quotedEvidenceAnswer(truncateUTF8(question, 1024), plan, evidence, retrieval.Diagnosis, limit)
+		if err == nil {
+			result.CoverageLimited = true
+		}
+	}
 	if err != nil {
 		return Result{}, err
 	}
-	result.Answer.Text = "The model answer could not be verified.\n\n" + result.Answer.Text
+	result.Answer.Text = explanation + "\n\n" + result.Answer.Text
 	result.Answer, err = ValidateAnswer(ModelAnswer{Text: result.Answer.Text, SourceIDs: result.Answer.SourceIDs}, result.Answer.SourceIDs)
 	if err != nil {
 		return Result{}, err
 	}
-	result.GenerationIssue = GenerationInvalidResponse
+	result.GenerationIssue = issue
 	result.InputTokens = inputTokens
 	result.SentItems = len(attempt.SourceIDs)
 	result.SentBytes = attempt.InputBytes

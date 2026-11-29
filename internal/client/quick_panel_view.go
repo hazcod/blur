@@ -251,6 +251,9 @@ func quickTurnMeta(turn quickConversationTurn) string {
 	if turn.generationIssue == assistant.GenerationInvalidResponse {
 		line = "Model answer unverified; saved passages shown"
 	}
+	if turn.generationIssue == assistant.GenerationUnsupportedLanguage {
+		line = "Language unsupported by Apple model; saved passages shown"
+	}
 	if turn.general && (turn.rules > 0 || turn.conversation > 0) {
 		line = "General answer"
 	}

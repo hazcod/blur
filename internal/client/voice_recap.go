@@ -260,6 +260,8 @@ func meetingSummaryErrorCopy(err error, provider string) string {
 		return "This transcript could not fit the model’s available context. The saved transcript remains below."
 	case errors.Is(err, model.ErrAppleRefused):
 		return "The on-device model declined to summarize this transcript. The saved words remain below."
+	case errors.Is(err, model.ErrAppleUnsupportedLanguage):
+		return "Apple’s on-device model doesn’t support a language in this transcript. The saved words remain below."
 	default:
 		return askErrorMessage(err, provider)
 	}

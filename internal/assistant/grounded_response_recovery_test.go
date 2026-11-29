@@ -108,6 +108,32 @@ func TestGroundedProviderInvalidResponseCodesRecoverWithoutAnotherInference(t *t
 		}
 	}
 }
+
+func TestUnsupportedAppleLanguageShowsOnlySavedEvidence(t *testing.T) {
+	g := &invalidAnswerGenerator{err: model.ErrAppleUnsupportedLanguage}
+	result, err := NewService(&testRetriever{evidence: integrityEvidence()}, g, testCounter{tokens: 100}, ContextTokenLimit).Ask(context.Background(), integrityQuestion)
+	if err != nil || !result.Direct || result.GenerationIssue != "unsupported_language" || g.calls != 1 || len(result.Sources) != 2 || strings.Contains(result.Answer.Text, "UNVERIFIED_PRIVATE_CLAIM") || !strings.Contains(result.Answer.Text, "language") || !strings.Contains(result.Answer.Text, integrityEvidence()[0].Text) {
+		t.Fatalf("unsupported language did not preserve honest saved evidence: result=%+v calls=%d err=%v", result, g.calls, err)
+	}
+	wrapped := errors.Join(model.ErrAppleUnsupportedLanguage, context.Canceled)
+	g = &invalidAnswerGenerator{err: wrapped}
+	result, err = NewService(&testRetriever{evidence: integrityEvidence()}, g, testCounter{tokens: 100}, ContextTokenLimit).Ask(context.Background(), integrityQuestion)
+	if !errors.Is(err, context.Canceled) || result.Answer.Text != "" {
+		t.Fatalf("language fallback hid cancellation: result=%+v err=%v", result, err)
+	}
+}
+
+func TestUnsupportedLanguageFallbackAcceptsLongTokenSizedQuestion(t *testing.T) {
+	id := strings.Repeat("1", 64)
+	question := "Summarize my planning notes about " + strings.Repeat("launch ", 400)
+	evidence := []Evidence{{SourceID: id, Text: "The rollout owner is Mira."}}
+	g := &invalidAnswerGenerator{err: model.ErrAppleUnsupportedLanguage}
+	counter := &adaptiveSmallContextCounter{adaptiveTokenCounter{bytesPerToken: 4}}
+	result, err := NewService(&testRetriever{evidence: evidence}, g, counter, 4096).Ask(context.Background(), question)
+	if err != nil || !result.Direct || !result.CoverageLimited || result.GenerationIssue != GenerationUnsupportedLanguage || len(result.Sources) != 1 || result.Sources[0].SourceID != id || !strings.Contains(result.Answer.Text, "Mira") {
+		t.Fatalf("long admitted question lost safe fallback: result=%+v err=%v", result, err)
+	}
+}
 func TestInvalidAnswerFallbackKeepsBoundsAndCoverage(t *testing.T) {
 	evidence := integrityEvidence()
 	evidence[0].Text = strings.Repeat("Saved integrity email passage. ", 1000)

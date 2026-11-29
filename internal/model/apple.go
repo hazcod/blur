@@ -18,12 +18,13 @@ import (
 )
 
 var (
-	ErrAppleConfig        = errors.New("model: invalid Apple model configuration")
-	ErrAppleUnavailable   = errors.New("model: Apple system model unavailable")
-	ErrAppleBudget        = errors.New("model: Apple context budget exceeded")
-	ErrAppleResponse      = errors.New("model: invalid Apple model response")
-	ErrAppleRefused       = errors.New("model: Apple system model refused request")
-	ErrAppleInvalidOutput = errors.New("model: Apple system model returned invalid JSON")
+	ErrAppleConfig              = errors.New("model: invalid Apple model configuration")
+	ErrAppleUnavailable         = errors.New("model: Apple system model unavailable")
+	ErrAppleBudget              = errors.New("model: Apple context budget exceeded")
+	ErrAppleResponse            = errors.New("model: invalid Apple model response")
+	ErrAppleRefused             = errors.New("model: Apple system model refused request")
+	ErrAppleInvalidOutput       = errors.New("model: Apple system model returned invalid JSON")
+	ErrAppleUnsupportedLanguage = errors.New("model: Apple system model does not support a language in this request")
 )
 
 const (
@@ -469,7 +470,7 @@ func decodeAppleResponse(body []byte, request appleRequest) (appleResponse, erro
 	}
 	if response.Error != nil {
 		switch *response.Error {
-		case "", "invalid_request", "unavailable", "context_budget", "refused", "generation_failed", "invalid_json", "unsupported_os":
+		case "", "invalid_request", "unavailable", "context_budget", "refused", "generation_failed", "invalid_json", "unsupported_os", "unsupported_language":
 		default:
 			return appleResponse{}, ErrAppleResponse
 		}
@@ -564,6 +565,8 @@ func appleResponseError(response appleResponse) error {
 			return ErrAppleBudget
 		case "refused":
 			return ErrAppleRefused
+		case "unsupported_language":
+			return ErrAppleUnsupportedLanguage
 		case "generation_failed":
 			return ErrAppleResponse
 		case "invalid_json":

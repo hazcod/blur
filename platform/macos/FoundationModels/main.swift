@@ -227,6 +227,7 @@ private struct Bridge {
                 switch native {
                 case .contextSizeExceeded: return "context_budget"
                 case .guardrailViolation, .refusal: return "refused"
+                case .unsupportedLanguageOrLocale: return "unsupported_language"
                 default: return "generation_failed"
                 }
             }
@@ -236,6 +237,7 @@ private struct Bridge {
             switch native {
             case .exceededContextWindowSize: return "context_budget"
             case .guardrailViolation, .refusal: return "refused"
+            case .unsupportedLanguageOrLocale: return "unsupported_language"
             case .assetsUnavailable: return "unavailable"
             default: return "generation_failed"
             }
