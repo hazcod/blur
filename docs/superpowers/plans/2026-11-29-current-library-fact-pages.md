@@ -50,11 +50,12 @@ absent name, when its bounded scan cannot reach a current fact. It is not
 a replacement for finding current facts or honoring later corrections.
 
 For note subjects with at most 32 fact pages and 8 source pages, successful
-inference opportunistically retires at most one obsolete, unconfirmed source
-per subject in bounded transactions. The source scan records a restart-safe
-offset, and the coordinator can sweep its bounded directory without another
-note update. Confirmed, shared and superseding claims are preserved, and source
-receipts change atomically with their claims.
+inference opportunistically retires obsolete, unconfirmed sources in batches
+of up to 32 per bounded transaction. The coordinator performs a capped sequence
+of transactions and records a restart-safe source offset. An existing history
+of 251 revisions is recoverable after one update in the tested case. Confirmed,
+shared and superseding claims are preserved, and source receipts change
+atomically with their claims.
 
 After retirement, eligible version-1 fact pages are packed atomically in
 existing order, with older continuation cursors fenced. This keeps the current

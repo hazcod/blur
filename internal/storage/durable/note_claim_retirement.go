@@ -15,10 +15,11 @@ import (
 const maxRetirementFactPages = 32
 const maxRetirementSourcePages = 8
 const maxRetirementSourceChecks = 128
+const maxRetirementSourcesPerBatch = 32
 
-// At most 640 links fit the directory limits; one partial pass plus a full
-// wrap therefore takes no more than six bounded transactions.
-const maxRetirementScanSteps = 6
+// At most 640 links fit the directory limits. Allow room for every batch of
+// 32 removable links, plus a complete bounded scan of non-removable links.
+const maxRetirementScanSteps = 26
 
 func (s *Store) retireSupersededNoteClaims(ctx context.Context, chunk enrich.Chunk, force bool) (bool, error) {
 	if len(chunk.Proposals) == 0 || len(chunk.Proposals) > derive.MaxSuggestions {
@@ -58,7 +59,7 @@ func (s *Store) retireSupersededNoteClaims(ctx context.Context, chunk enrich.Chu
 			}
 			if changed {
 				retired = true
-				break
+				continue
 			}
 			if origin < 0 {
 				origin = start
@@ -81,12 +82,12 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 		if err != nil || !found {
 			return err
 		}
-		if (!force && record.FactCount < knowledge.MaxFacts) || record.FactPageCount > maxRetirementFactPages || record.SourcePageCount > maxRetirementSourcePages {
+		if (!force && record.FactCount < knowledge.MaxFacts && record.FactPageCount <= maxFactPageReads) || record.FactPageCount > maxRetirementFactPages || record.SourcePageCount > maxRetirementSourcePages {
 			return nil
 		}
 		// Determine which sources have any unconfirmed facts. Confirmations in
 		// physical pages count just as they do in legacy inline records.
-		type claimState struct{ referenced, removable, protected bool }
+		type claimState struct{ referenced, removable, protected, confirmed bool }
 		claims := make(map[string]claimState)
 		visit := func(facts []knowledge.Fact) {
 			for _, fact := range facts {
@@ -101,6 +102,7 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 					}
 					state := claims[source.ID]
 					state.referenced = true
+					state.confirmed = state.confirmed || fact.State == knowledge.Confirmed
 					// The existing pruner removes whole facts. Preserve shared or
 					// authored support until it can prune individual edges.
 					state.protected = state.protected || len(fact.Sources) > 1 || source.UserAuthored
@@ -110,20 +112,24 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 			}
 		}
 		visit(record.Entity.Facts)
+		factPages := make([]inferredFactPage, 0, record.FactPageCount)
 		for pageIndex := 0; pageIndex < record.FactPageCount; pageIndex++ {
 			page, err := s.readInferredFactPage(tx.writer, id, pageIndex)
 			if err != nil {
 				return err
 			}
 			visit(page.Facts)
+			factPages = append(factPages, page)
 		}
 		sources := slices.Clone(record.Sources)
+		sourcePages := make([]inferredSourcePage, 0, record.SourcePageCount)
 		for pageIndex := 0; pageIndex < record.SourcePageCount; pageIndex++ {
 			page, err := s.readInferredSourcePage(tx.writer, id, pageIndex)
 			if err != nil {
 				return err
 			}
 			sources = append(sources, page.Sources...)
+			sourcePages = append(sourcePages, page)
 		}
 		// Some older records linked the same source inline and in overflow.
 		// The legacy count may reflect either representation, so leave those
@@ -139,6 +145,8 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 		}
 		startIndex = start
 		checked, next := 0, start
+		var selected []enrich.Progress
+		confirmed := make(map[string]bool)
 		for next < len(sources) {
 			sourceID := sources[next]
 			state := claims[sourceID]
@@ -170,23 +178,30 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 			if progress.Suppressed {
 				continue
 			}
-			one := progress
-			one.Entities = []string{id}
-			kept, err := tx.pruneInferredClaims(one, true)
-			if err != nil {
-				return err
+			selected = append(selected, progress)
+			confirmed[sourceID] = state.confirmed
+			if len(selected) == maxRetirementSourcesPerBatch {
+				break
 			}
-			if err := tx.compactInferredFactPages(id); err != nil {
-				return err
-			}
-			if len(kept) == 0 {
-				progress.Entities = removeString(progress.Entities, id)
-				if err := tx.putEnrichmentProgress(progress); err != nil {
-					return err
+		}
+		if len(selected) > 0 {
+			// All selected links precede next. Account for links removed from
+			// that prefix so the next batch does not rescan current sources.
+			removedLinks := 0
+			for _, progress := range selected {
+				if !confirmed[progress.SourceID] {
+					removedLinks++
 				}
 			}
+			record.RetireSourceOffset = next - removedLinks
+			if record.RetireSourceOffset >= len(sources)-removedLinks {
+				record.RetireSourceOffset = 0
+			}
+			if err := tx.retireNoteSourceBatch(record, factPages, sourcePages, selected, confirmed); err != nil {
+				return err
+			}
 			retired = true
-			return nil // One source per transaction keeps work bounded.
+			return nil
 		}
 		done = next >= len(sources)
 		if done {
