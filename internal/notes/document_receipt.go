@@ -12,7 +12,29 @@ type WindowedProposalRepository interface {
 	SaveProposalsInWindow(context.Context, string, []Proposal, time.Time, time.Time) error
 }
 
+type savedNoteWindowReader interface {
+	SavedNoteWindow(context.Context, string) (time.Time, time.Time, error)
+}
+
 var ErrWindowedSuggestionsUnavailable = errors.New("notes: day-scoped suggestion storage unavailable")
+
+func (s *Service) savedNoteProposalWriter(ctx context.Context, sourceID string) (proposalWriter, error) {
+	reader, ok := s.repository.(savedNoteWindowReader)
+	if !ok {
+		return s.repository.SaveProposals, nil
+	}
+	writer, ok := s.repository.(WindowedProposalRepository)
+	if !ok {
+		return nil, ErrWindowedSuggestionsUnavailable
+	}
+	start, end, err := reader.SavedNoteWindow(ctx, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, sourceID string, proposals []Proposal) error {
+		return writer.SaveProposalsInWindow(ctx, sourceID, proposals, start, end)
+	}, nil
+}
 
 // ProcessSavedNoteReceipt creates only explicit local suggestions after an edit.
 // Optional model extraction remains on the client's background queue.
@@ -56,7 +78,7 @@ func (s *Service) processSavedNoteReceipt(ctx context.Context, sourceID string, 
 	if result.Processing != ProcessingDeterministic {
 		return result, nil
 	}
-	writer := s.repository.SaveProposals
+	var writer proposalWriter
 	if !start.IsZero() {
 		scoped, ok := s.repository.(WindowedProposalRepository)
 		if !ok {
@@ -65,6 +87,12 @@ func (s *Service) processSavedNoteReceipt(ctx context.Context, sourceID string, 
 		}
 		writer = func(ctx context.Context, sourceID string, proposals []Proposal) error {
 			return scoped.SaveProposalsInWindow(ctx, sourceID, proposals, start, end)
+		}
+	} else {
+		writer, err = s.savedNoteProposalWriter(ctx, sourceID)
+		if err != nil {
+			result.Processing = ProcessingSuggestionsUnavailable
+			return result, err
 		}
 	}
 	err = s.savePreparedSuggestionsWithWriter(ctx, o, at, &result, writer, guards...)

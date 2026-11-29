@@ -38,6 +38,10 @@ func (s *Store) saveNoteLocked(ctx context.Context, observation capture.Sanitize
 	if err != nil {
 		return err
 	}
+	window, err := noteDayWindow(date, snapshot.Zone)
+	if err != nil || at.Before(window.start) || !at.Before(window.end) {
+		window = noteSourceDay{}
+	}
 	return s.noteDocumentUpdate(ctx, func(tx *Tx) error {
 		tx.mu.Lock()
 		if err := tx.checkSourceAdmissionLocked(observation.ContentID(), at); err != nil {
@@ -59,7 +63,11 @@ func (s *Store) saveNoteLocked(ctx context.Context, observation capture.Sanitize
 			return err
 		}
 		tx.mu.Lock()
-		err = tx.admitLegacyNoteLocked(observation, at)
+		if !exists {
+			err = tx.admitLegacyNoteLocked(observation, at, window)
+		} else {
+			err = tx.admitLegacyNoteLocked(observation, at)
+		}
 		tx.mu.Unlock()
 		if err != nil {
 			return err
@@ -122,6 +130,13 @@ func (s *Store) saveProposals(ctx context.Context, sourceID string, proposals []
 	}
 	date, _ := localDate(at)
 	if !start.IsZero() {
+		originalStart, originalEnd, err := s.SavedNoteWindow(ctx, sourceID)
+		if err != nil {
+			return err
+		}
+		if start.Format("2006-01-02") != originalStart.Format("2006-01-02") || !start.Equal(originalStart) || !end.Equal(originalEnd) {
+			return notes.ErrWindowedSuggestionsUnavailable
+		}
 		date = start.Format("2006-01-02")
 	}
 	snapshot, found, err := s.GetTodaySnapshot(ctx, date)

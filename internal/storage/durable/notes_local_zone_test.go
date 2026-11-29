@@ -10,6 +10,21 @@ import (
 	"github.com/hazcod/blur/internal/today"
 )
 
+type zoneChangeExtractor struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (e zoneChangeExtractor) Extract(ctx context.Context, _ capture.SanitizedObservation) ([]notes.Proposal, error) {
+	close(e.started)
+	select {
+	case <-e.release:
+		return []notes.Proposal{{Kind: notes.Task, Text: "Send the report"}}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // A Finder-launched process can call its location "Local" while Today already
 // uses the machine's IANA zone. Rejecting those names loses an ordinary save.
 func TestUserNoteSavesIntoCanonicalTodayWithLocalAlias(t *testing.T) {
@@ -137,6 +152,14 @@ func TestSavedNoteRecoveryKeepsOriginalDayAfterTimeZoneChange(t *testing.T) {
 		t.Fatalf("missing replay proposal: %+v", result)
 	}
 	proposal := result.Proposals[0]
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherStart := time.Date(2026, 11, 21, 0, 0, 0, 0, newYork)
+	if err := s.SaveProposalsInWindow(ctx, source.ContentID(), []notes.Proposal{proposal}, otherStart, otherStart.AddDate(0, 0, 1)); err == nil {
+		t.Fatal("a different local day sharing the source was accepted")
+	}
 	if err := s.SaveProposalsInWindow(ctx, source.ContentID(), []notes.Proposal{proposal}, start.Add(time.Hour), start.AddDate(0, 0, 1)); err == nil {
 		t.Fatal("storage accepted a window that did not match the saved local day")
 	}
@@ -159,5 +182,59 @@ func TestSavedNoteRecoveryKeepsOriginalDayAfterTimeZoneChange(t *testing.T) {
 	}
 	if err := s.SaveProposalsInWindow(ctx, source.ContentID(), result.Proposals, start, start.AddDate(0, 0, 1)); err != notes.ErrWindowedSuggestionsUnavailable {
 		t.Fatalf("legacy zone was accepted as historical time zone: %v", err)
+	}
+}
+
+func TestBackgroundNoteProcessingKeepsOriginalDayAfterTimeZoneChange(t *testing.T) {
+	t.Setenv("TZ", "Europe/Brussels")
+	ctx, cancel := context.WithCancel(context.Background())
+	path, key := durableTestPath(t), durableTestKey(t, 0x75)
+	s, err := OpenDurable(path, key, CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); _ = s.Close() }()
+	at := time.Date(2026, 11, 22, 0, 30, 0, 0, time.UTC)
+	extractor := zoneChangeExtractor{started: make(chan struct{}), release: make(chan struct{})}
+	service := notes.NewService(s, extractor, func() time.Time { return at })
+	receipt, err := service.AddReceipt(ctx, "I should send the report.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := today.Build(today.Input{Date: "2026-11-21", Zone: "America/New_York", GeneratedAt: at, GenerationID: "other-day", Evidence: []today.Evidence{{SourceID: receipt.SourceID, At: at, Change: "Referenced note"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutTodaySnapshot(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenDurable(path, key, OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened
+	service = notes.NewService(s, extractor, nil)
+	done := make(chan error, 1)
+	go func() { _, err := service.ProcessSavedNote(ctx, receipt.SourceID); done <- err }()
+	select {
+	case <-extractor.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("model extraction did not start")
+	}
+	t.Setenv("TZ", "America/New_York")
+	close(extractor.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	original, _, err := s.GetTodaySnapshot(ctx, "2026-11-22")
+	if err != nil || len(original.TodoCandidates) != 1 || original.TodoCandidates[0].Text != "Send the report" {
+		t.Fatalf("model result missing from original day: %+v %v", original.TodoCandidates, err)
+	}
+	other, _, err = s.GetTodaySnapshot(ctx, "2026-11-21")
+	if err != nil || len(other.TodoCandidates) != 0 {
+		t.Fatalf("model result appeared on current-zone day: %+v %v", other.TodoCandidates, err)
 	}
 }

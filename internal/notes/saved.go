@@ -63,6 +63,10 @@ func (s *Service) ProcessSavedNote(ctx context.Context, sourceID string, guards 
 			return Result{}, ErrSourceUnavailable
 		}
 	}
+	writer, err := s.savedNoteProposalWriter(ctx, sourceID)
+	if err != nil {
+		return Result{SourceID: sourceID, CreatedAt: at, Processing: ProcessingSuggestionsUnavailable}, err
+	}
 	result, generation, deferred := s.prepare(ctx, source, at, true)
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -92,7 +96,7 @@ func (s *Service) ProcessSavedNote(ctx context.Context, sourceID string, guards 
 		if !found || current.ContentID() != sourceID || !savedAt.Equal(at) {
 			return ErrSourceUnavailable
 		}
-		return s.savePreparedSuggestions(ctx, source, at, &result)
+		return s.savePreparedSuggestionsWithWriter(ctx, source, at, &result, writer)
 	}
 	if len(guards) == 1 {
 		err = guards[0](write)

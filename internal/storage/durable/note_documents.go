@@ -32,7 +32,35 @@ const (
 type noteDocumentSource struct {
 	ID       string `json:"id"`
 	Revision uint64 `json:"revision"`
+	// The local day is recorded at admission; later machine-zone changes must
+	// not reassign model results. Compact fields keep old readers' 160-byte
+	// source-record limit, and are erased with the existing source record.
+	Day   string `json:"d,omitempty"`
+	Start int64  `json:"s,omitempty"`
+	End   int64  `json:"e,omitempty"`
 }
+
+type noteSourceDay struct {
+	date       string
+	start, end time.Time
+}
+
+func noteDayWindow(date, zone string) (noteSourceDay, error) {
+	location, err := time.LoadLocation(zone)
+	if err != nil || zone == "Local" {
+		return noteSourceDay{}, notes.ErrWindowedSuggestionsUnavailable
+	}
+	start, err := time.ParseInLocation("2006-01-02", date, location)
+	if err != nil || start.Format("2006-01-02") != date {
+		return noteSourceDay{}, notes.ErrWindowedSuggestionsUnavailable
+	}
+	end := start.AddDate(0, 0, 1)
+	if !end.After(start) || end.Sub(start) > 48*time.Hour {
+		return noteSourceDay{}, notes.ErrWindowedSuggestionsUnavailable
+	}
+	return noteSourceDay{date: date, start: start, end: end}, nil
+}
+
 type noteDocumentOrder struct {
 	ID string    `json:"id"`
 	At time.Time `json:"at"`
@@ -67,6 +95,9 @@ func (s *Store) noteDocumentSourceReader(r bolt.Reader, id string) (noteDocument
 	}
 	var ref noteDocumentSource
 	if json.Unmarshal(b, &ref) != nil || !validHash(ref.ID) || ref.Revision == 0 || ref.Revision >= 1<<48 {
+		return noteDocumentSource{}, false, ErrCorrupt
+	}
+	if ref.Day == "" && (ref.Start != 0 || ref.End != 0) || ref.Day != "" && (!validTodayDate(ref.Day) || ref.End <= ref.Start || uint64(ref.End)-uint64(ref.Start) > uint64((48*time.Hour)/time.Second)) {
 		return noteDocumentSource{}, false, ErrCorrupt
 	}
 	return ref, true, nil
@@ -155,6 +186,12 @@ func (s *Store) saveNoteDocument(ctx context.Context, id string, expected uint64
 	if err != nil {
 		return notes.Document{}, err
 	}
+	window, err := noteDayWindow(date, snapshot.Zone)
+	if err != nil || at.Before(window.start) || !at.Before(window.end) {
+		// Note storage remains available even when a historical time-zone
+		// transition makes its exact local-day boundary unrepresentable.
+		window = noteSourceDay{}
+	}
 	var saved notes.Document
 	err = s.noteDocumentUpdate(ctx, func(tx *Tx) error {
 		old, found, err := s.noteDocumentReader(tx.writer, id)
@@ -188,7 +225,7 @@ func (s *Store) saveNoteDocument(ctx context.Context, id string, expected uint64
 			saved.CreatedAt = old.CreatedAt
 		}
 		tx.mu.Lock()
-		err = tx.putNoteDocumentLocked(saved, old, found)
+		err = tx.putNoteDocumentLocked(saved, old, found, window)
 		tx.mu.Unlock()
 		if err != nil {
 			return err
@@ -246,7 +283,7 @@ func (s *Store) SaveNoteDocument(ctx context.Context, o capture.SanitizedObserva
 	return sanitizeDocument(d.ID, d.Revision, d.Text)
 }
 
-func (tx *Tx) putNoteDocumentLocked(d, old notes.Document, existed bool) error {
+func (tx *Tx) putNoteDocumentLocked(d, old notes.Document, existed bool, window noteSourceDay) error {
 	if existed {
 		if err := tx.changeNoteDocumentOrderLocked(old, false); err != nil {
 			return err
@@ -261,7 +298,17 @@ func (tx *Tx) putNoteDocumentLocked(d, old notes.Document, existed bool) error {
 	if err := tx.putIndexValueLocked(noteDocumentRevisionNS, noteRevisionKey(d.ID, d.Revision), []byte(d.SourceID)); err != nil {
 		return err
 	}
-	return tx.putIndexValueLocked(noteDocumentSourceNS, d.SourceID, mustJSON(noteDocumentSource{ID: d.ID, Revision: d.Revision}))
+	ref := noteDocumentSource{ID: d.ID, Revision: d.Revision}
+	if window.date != "" {
+		ref.Day, ref.Start, ref.End = window.date, window.start.Unix(), window.end.Unix()
+	}
+	encoded := mustJSON(ref)
+	if len(encoded) > 160 {
+		clear(encoded)
+		return ErrCorrupt
+	}
+	defer clear(encoded)
+	return tx.putIndexValueLocked(noteDocumentSourceNS, d.SourceID, encoded)
 }
 
 func (s *Store) noteDocumentDaysReader(r bolt.Reader) ([]string, error) {
@@ -348,7 +395,7 @@ func (tx *Tx) changeNoteDocumentOrderLocked(d notes.Document, add bool) error {
 	return tx.putIndexValueLocked(noteDocumentDayNS, day, mustJSON(rows))
 }
 
-func (tx *Tx) admitLegacyNoteLocked(o capture.SanitizedObservation, at time.Time) error {
+func (tx *Tx) admitLegacyNoteLocked(o capture.SanitizedObservation, at time.Time, windows ...noteSourceDay) error {
 	if o.AppID() != "sh.blur.notes" {
 		return nil
 	}
@@ -364,7 +411,11 @@ func (tx *Tx) admitLegacyNoteLocked(o capture.SanitizedObservation, at time.Time
 		return nil
 	}
 	d := notes.Document{ID: o.ContentID(), SourceID: o.ContentID(), Revision: 1, CreatedAt: at, UpdatedAt: at}
-	return tx.putNoteDocumentLocked(d, notes.Document{}, false)
+	var window noteSourceDay
+	if len(windows) == 1 {
+		window = windows[0]
+	}
+	return tx.putNoteDocumentLocked(d, notes.Document{}, false, window)
 }
 
 func (s *Store) GetNoteDocument(ctx context.Context, id string) (notes.Document, bool, error) {

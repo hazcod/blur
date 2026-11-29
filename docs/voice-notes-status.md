@@ -178,6 +178,11 @@ Recovery writes use the saved day's zone even after the machine's zone changes;
 the storage check rejects a mismatched day or capture time and a concurrent
 projection change leaves the pass retryable. Legacy days recorded only as
 "Local" have no reliable historical zone, so recovery reports unavailable.
+New note revisions also retain their original day boundaries in their existing
+encrypted source reference. Background model processing and saved-document
+processing use those boundaries after a time-zone change. Older revisions use an
+unambiguous source-linked save event when one remains; otherwise their day is
+reported unavailable. Synchronous note addition still uses the current zone.
 The projection still has bounded decision
 receipts and no durable overflow checkpoint, and model-only omissions are not
 recovered by this pass. Library derivation uses
