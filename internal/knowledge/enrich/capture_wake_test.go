@@ -113,6 +113,11 @@ func TestLibraryCaptureRetryTimerDoesNotRepairCompletedHistory(t *testing.T) {
 	// pending source, without converting the retry timer into a repair pass.
 	waitLibraryCaptureCheck(t, worker, sources, before+1, false, changes)
 	sources.assertNoHistory(t)
+	// Capture the retry baseline before indexing: the worker can finish its
+	// next tail check as soon as the index becomes available.
+	sources.mu.Lock()
+	before = sources.capturePages
+	sources.mu.Unlock()
 	for range 64 {
 		more, err := store.IndexPendingCaptures(ctx, 16)
 		if err != nil {
@@ -122,9 +127,6 @@ func TestLibraryCaptureRetryTimerDoesNotRepairCompletedHistory(t *testing.T) {
 			break
 		}
 	}
-	sources.mu.Lock()
-	before = sources.capturePages
-	sources.mu.Unlock()
 	waitLibraryCaptureCheck(t, worker, sources, before, true, changes)
 	sources.assertNoHistory(t)
 	worker.Close()
