@@ -42,6 +42,27 @@ func (s *Service) ProcessSavedNoteReceipt(ctx context.Context, sourceID string, 
 	return s.processSavedNoteReceipt(ctx, sourceID, time.Time{}, time.Time{}, guards...)
 }
 
+// ProcessSavedNoteReceiptOnDay uses the source's own recorded local-day
+// boundaries. Multiple sources on the same calendar date can have different
+// zones after travel.
+func (s *Service) ProcessSavedNoteReceiptOnDay(ctx context.Context, sourceID, date string, guards ...CommitGuard) (Result, error) {
+	if s == nil || s.repository == nil || ctx == nil {
+		return Result{}, ErrInvalid
+	}
+	reader, ok := s.repository.(savedNoteWindowReader)
+	if !ok {
+		return Result{}, ErrWindowedSuggestionsUnavailable
+	}
+	start, end, err := reader.SavedNoteWindow(ctx, sourceID)
+	if err != nil {
+		return Result{}, err
+	}
+	if start.Format("2006-01-02") != date {
+		return Result{}, ErrSourceUnavailable
+	}
+	return s.processSavedNoteReceipt(ctx, sourceID, start, end, guards...)
+}
+
 // ProcessSavedNoteReceiptInWindow avoids publishing suggestions to another day
 // when a dated view references an older source. The end is exclusive.
 func (s *Service) ProcessSavedNoteReceiptInWindow(ctx context.Context, sourceID string, start, end time.Time, guards ...CommitGuard) (Result, error) {

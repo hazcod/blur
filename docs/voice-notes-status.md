@@ -183,6 +183,11 @@ encrypted source reference. Background model processing and saved-document
 processing use those boundaries after a time-zone change. Older revisions use an
 unambiguous source-linked save event when one remains; otherwise their day is
 reported unavailable. Synchronous note addition still uses the current zone.
+A note can now be saved or edited when that calendar date already has a Today
+view from another zone. The view adopts the current zone and retains its notes;
+recorded per-source day boundaries keep delayed interpretation and overflow
+recovery linked to the right local date. Legacy entries without recorded
+boundaries remain dependent on surviving historical save evidence.
 The projection still has bounded decision
 receipts and no durable overflow checkpoint, and model-only omissions are not
 recovered by this pass. Library derivation uses

@@ -62,11 +62,23 @@ func (s *Store) SavedNoteWindow(ctx context.Context, sourceID string) (time.Time
 		if !hasSource(snapshot.SourceIDs, sourceID) {
 			return notes.ErrWindowedSuggestionsUnavailable
 		}
-		window, err = noteDayWindow(ref.Day, snapshot.Zone)
-		if err != nil {
-			return err
+		if snapshot.Zone == "Local" {
+			return notes.ErrWindowedSuggestionsUnavailable
 		}
-		if window.start.Unix() != ref.Start || window.end.Unix() != ref.End || capturedAt.Before(window.start) || !capturedAt.Before(window.end) {
+		// A day's projection may later be rebuilt in another zone. The
+		// authenticated source reference retains this revision's original
+		// day boundaries independently of that mutable projection zone.
+		window, err = noteDayWindow(ref.Day, snapshot.Zone)
+		if err != nil || window.start.Unix() != ref.Start || window.end.Unix() != ref.End {
+			midnight, parseErr := time.Parse("2006-01-02", ref.Day)
+			offset := midnight.Unix() - ref.Start
+			if parseErr != nil || offset < -24*60*60 || offset > 24*60*60 {
+				return notes.ErrWindowedSuggestionsUnavailable
+			}
+			zone := time.FixedZone("Recorded local day", int(offset))
+			window = noteSourceDay{date: ref.Day, start: time.Unix(ref.Start, 0).In(zone), end: time.Unix(ref.End, 0).In(zone)}
+		}
+		if window.start.Format("2006-01-02") != ref.Day || capturedAt.Before(window.start) || !capturedAt.Before(window.end) {
 			return notes.ErrWindowedSuggestionsUnavailable
 		}
 		return nil

@@ -15,6 +15,12 @@ type zoneChangeExtractor struct {
 	release chan struct{}
 }
 
+type sameDayExtractor struct{}
+
+func (sameDayExtractor) Extract(_ context.Context, source capture.SanitizedObservation) ([]notes.Proposal, error) {
+	return []notes.Proposal{{Kind: notes.Task, Text: "Review " + source.Text()}}, nil
+}
+
 func (e zoneChangeExtractor) Extract(ctx context.Context, _ capture.SanitizedObservation) ([]notes.Proposal, error) {
 	close(e.started)
 	select {
@@ -110,6 +116,99 @@ func TestReviewLegacyLocalTodayAllowsNewNote(t *testing.T) {
 	}
 	if _, err := notes.NewService(s, nil, func() time.Time { return at }).AddReceipt(ctx, "A new ordinary note after upgrading the application."); err != nil {
 		t.Fatalf("legacy Local snapshot blocks note save: %v", err)
+	}
+}
+
+func TestNotesOnSameLocalDateSurviveTimeZoneChange(t *testing.T) {
+	t.Setenv("TZ", "Europe/Brussels")
+	ctx := context.Background()
+	path, key := durableTestPath(t), durableTestKey(t, 0x79)
+	s, err := OpenDurable(path, key, CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	firstAt := time.Date(2026, 11, 22, 21, 30, 0, 0, time.UTC)
+	first, err := notes.NewService(s, nil, func() time.Time { return firstAt }).AddReceipt(ctx, "TODO: First city task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TZ", "America/New_York")
+	secondAt := time.Date(2026, 11, 23, 1, 30, 0, 0, time.UTC)
+	second, err := notes.NewService(s, nil, func() time.Time { return secondAt }).AddReceipt(ctx, "TODO: Second city task")
+	if err != nil {
+		t.Fatalf("note save failed after time-zone change: %v", err)
+	}
+	if second.Processing != notes.ProcessingDeterministic {
+		t.Fatalf("new note suggestions unavailable: %+v", second)
+	}
+	snapshot, found, err := s.GetTodaySnapshot(ctx, "2026-11-22")
+	if err != nil || !found || len(snapshot.TodoCandidates) != 2 || len(snapshot.SourceIDs) != 2 {
+		t.Fatalf("same-date notes were lost: found=%t candidates=%d sources=%d err=%v", found, len(snapshot.TodoCandidates), len(snapshot.SourceIDs), err)
+	}
+	for _, item := range []struct {
+		source string
+		at     time.Time
+	}{{first.SourceID, firstAt}, {second.SourceID, secondAt}} {
+		start, end, err := s.SavedNoteWindow(ctx, item.source)
+		if err != nil || start.Format("2006-01-02") != "2026-11-22" || item.at.Before(start) || !item.at.Before(end) {
+			t.Fatalf("note lost its local-day provenance: %s %v %v %v", item.source, start, end, err)
+		}
+		processed, err := notes.NewService(s, sameDayExtractor{}, nil).ProcessSavedNote(ctx, item.source)
+		if err != nil || processed.Processing != notes.ProcessingModel {
+			t.Fatalf("background processing lost a note's original day: %+v %v", processed, err)
+		}
+	}
+	snapshot, found, err = s.GetTodaySnapshot(ctx, "2026-11-22")
+	if err != nil || !found || len(snapshot.TodoCandidates) != 4 {
+		t.Fatalf("model suggestions did not survive the zone change: found=%t candidates=%d err=%v", found, len(snapshot.TodoCandidates), err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenDurable(path, key, OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened
+	snapshot, found, err = s.GetTodaySnapshot(ctx, "2026-11-22")
+	if err != nil || !found || len(snapshot.TodoCandidates) != 4 {
+		t.Fatalf("same-date notes did not survive reopen: found=%t candidates=%d err=%v", found, len(snapshot.TodoCandidates), err)
+	}
+}
+
+func TestNoteEditOnSameLocalDateAfterTimeZoneChange(t *testing.T) {
+	t.Setenv("TZ", "Europe/Brussels")
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x7a), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	firstAt := time.Date(2026, 11, 22, 21, 30, 0, 0, time.UTC)
+	first, err := s.CreateNoteDocument(ctx, "TODO: Old city task", firstAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := notes.NewService(s, nil, nil)
+	if _, err := service.ProcessSavedNoteReceipt(ctx, first.SourceID); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TZ", "America/New_York")
+	secondAt := time.Date(2026, 11, 23, 1, 30, 0, 0, time.UTC)
+	second, err := s.UpdateNoteDocument(ctx, first.ID, first.Revision, "TODO: Updated city task", secondAt)
+	if err != nil {
+		t.Fatalf("note edit failed after travel: %v", err)
+	}
+	if _, err := service.ProcessSavedNoteReceipt(ctx, second.SourceID); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, found, err := s.GetTodaySnapshot(ctx, "2026-11-22")
+	if err != nil || !found || len(snapshot.TodoCandidates) != 1 || snapshot.TodoCandidates[0].Text != "Updated city task" || snapshot.TodoCandidates[0].SourceIDs[0] != second.SourceID {
+		t.Fatalf("edited note's suggestions were not refreshed: %+v %v", snapshot.TodoCandidates, err)
+	}
+	if _, _, err := s.SavedNoteWindow(ctx, first.SourceID); err != notes.ErrSourceUnavailable {
+		t.Fatalf("old revision still available after edit: %v", err)
 	}
 }
 

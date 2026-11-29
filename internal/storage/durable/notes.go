@@ -151,14 +151,6 @@ func (s *Store) saveProposals(ctx context.Context, sourceID string, proposals []
 		if snapshot.Zone == "Local" {
 			return notes.ErrWindowedSuggestionsUnavailable
 		}
-		zone, err := time.LoadLocation(snapshot.Zone)
-		if err != nil {
-			return ErrInvalidNote
-		}
-		day, err := time.ParseInLocation("2006-01-02", date, zone)
-		if err != nil || !day.Equal(start) || !day.AddDate(0, 0, 1).Equal(end) {
-			return ErrInvalidNote
-		}
 		_, capturedAt, found, err := s.GetObservationWithCaptureTime(ctx, sourceID)
 		if err != nil {
 			return err
@@ -166,7 +158,7 @@ func (s *Store) saveProposals(ctx context.Context, sourceID string, proposals []
 		if !found || capturedAt.IsZero() || !s.IsObservationTimeKnown(capturedAt) {
 			return notes.ErrSourceTimeUnknown
 		}
-		if capturedAt.Before(day) || !capturedAt.Before(end) {
+		if capturedAt.Before(start) || !capturedAt.Before(end) {
 			return notes.ErrSourceUnavailable
 		}
 		for _, proposal := range proposals {
@@ -214,7 +206,11 @@ func (s *Store) saveProposals(ctx context.Context, sourceID string, proposals []
 	if !changed {
 		return nil
 	}
-	if at.After(snapshot.GeneratedAt) {
+	zone, err := time.LoadLocation(snapshot.Zone)
+	if err != nil {
+		return ErrInvalidNote
+	}
+	if at.After(snapshot.GeneratedAt) && at.In(zone).Format("2006-01-02") == snapshot.Date {
 		snapshot.GeneratedAt = at
 	}
 	snapshot.GenerationID = "note-" + sourceID
@@ -234,7 +230,16 @@ func (s *Store) saveProposals(ctx context.Context, sourceID string, proposals []
 		}
 		defer clear(encoded)
 		var current today.Snapshot
-		if !found || json.Unmarshal(encoded, &current) != nil || current.Validate() != nil || !today.Equal(current, previous) {
+		if !found || json.Unmarshal(encoded, &current) != nil || current.Validate() != nil {
+			return ErrInvalidNote
+		}
+		// GetTodaySnapshot filters retired note revisions. Compare the same
+		// visible view inside the write transaction before publishing, rather
+		// than treating the hidden stale rows as a concurrent change.
+		if err := s.filterNoteDocumentTodayReader(tx.writer, &current); err != nil {
+			return err
+		}
+		if !today.Equal(current, previous) {
 			return ErrInvalidNote
 		}
 		return tx.putTodaySnapshot(snapshot)
@@ -357,10 +362,17 @@ func (s *Store) noteSnapshot(ctx context.Context, date, zone string, at time.Tim
 			snapshot.Zone = zone
 		}
 	}
-	if snapshot.Zone != zone || snapshot.Date != date {
+	if snapshot.Date != date {
 		return today.Snapshot{}, ErrInvalidNote
 	}
-	snapshot.GeneratedAt = at
+	location, err := time.LoadLocation(zone)
+	if err != nil || at.In(location).Format("2006-01-02") != date {
+		return today.Snapshot{}, ErrInvalidNote
+	}
+	if snapshot.Zone != zone || snapshot.GeneratedAt.In(location).Format("2006-01-02") != date || at.After(snapshot.GeneratedAt) {
+		snapshot.GeneratedAt = at
+	}
+	snapshot.Zone = zone
 	snapshot.GenerationID = "note-" + sourceID
 	if !hasSource(snapshot.SourceIDs, sourceID) {
 		if len(snapshot.SourceIDs) >= today.MaxSources {

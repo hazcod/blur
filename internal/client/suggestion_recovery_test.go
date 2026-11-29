@@ -184,6 +184,46 @@ func TestSuggestionRecoveryAfterTimeZoneChangeUsesSavedDay(t *testing.T) {
 	}
 }
 
+func TestSuggestionRecoveryAfterAnotherNoteChangesDayZone(t *testing.T) {
+	t.Setenv("TZ", "Europe/Brussels")
+	c, store, _, _ := noteProcessingFixture(t)
+	c.localAI.mu.Lock()
+	c.localAI.settings.Enabled = false
+	c.localAI.mu.Unlock()
+	firstAt := time.Date(2026, 11, 22, 21, 30, 0, 0, time.UTC)
+	c.WithNotes(notes.NewService(store, nil, func() time.Time { return firstAt }))
+	var text strings.Builder
+	for i := 0; i < 65; i++ {
+		fmt.Fprintf(&text, "TODO: First city overflow %02d\n", i)
+	}
+	first, err := c.AddNote(text.String())
+	if err != nil || first.Processing != notes.ProcessingSuggestionCapacity {
+		t.Fatal(first, err)
+	}
+	t.Setenv("TZ", "America/New_York")
+	secondAt := time.Date(2026, 11, 23, 1, 30, 0, 0, time.UTC)
+	c.WithNotes(notes.NewService(store, nil, func() time.Time { return secondAt }))
+	if _, err := c.AddNote("A second note saved in another time zone."); err != nil {
+		t.Fatal(err)
+	}
+	const date = "2026-11-22"
+	snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || snapshot.Zone != "America/New_York" || len(snapshot.TodoCandidates) != 64 {
+		t.Fatal(found, snapshot.Zone, len(snapshot.TodoCandidates), err)
+	}
+	epoch, stable := c.BeginMemoryRead()
+	if !stable {
+		t.Fatal("memory not stable")
+	}
+	if err := c.dismissTodayTaskAtEpoch(context.Background(), todayTaskCandidate(date, snapshot.TodoCandidates[0]), epoch); err != nil {
+		t.Fatal(err)
+	}
+	snapshot = waitForRecoveredSuggestion(t, c, store, date, first.SourceID, "First city overflow 64")
+	if len(snapshot.DismissedTodos) != 1 || snapshot.Zone != "America/New_York" {
+		t.Fatalf("review or later zone was lost: %+v", snapshot)
+	}
+}
+
 func TestSuggestionRecoveryReportsUnknownLegacyZone(t *testing.T) {
 	c, store, _, _ := noteProcessingFixture(t)
 	c.localAI.mu.Lock()

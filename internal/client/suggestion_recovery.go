@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"sort"
-	"time"
 
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/today"
@@ -139,15 +138,6 @@ func (c *Client) recoverExplicitSuggestions(ctx context.Context, date string, ep
 	if snapshot.Zone == "Local" {
 		return notes.ErrWindowedSuggestionsUnavailable
 	}
-	zone, err := loadZone(snapshot.Zone)
-	if err != nil {
-		return err
-	}
-	start, err := time.ParseInLocation("2006-01-02", date, zone)
-	if err != nil {
-		return err
-	}
-	end := start.AddDate(0, 0, 1)
 	count := len(snapshot.TodoCandidates)
 	known := make(map[string]bool, count)
 	for _, item := range snapshot.TodoCandidates {
@@ -169,7 +159,7 @@ func (c *Client) recoverExplicitSuggestions(ctx context.Context, date string, ep
 		if !validRecapSourceID(sourceID) {
 			continue
 		}
-		result, err := service.ProcessSavedNoteReceiptInWindow(ctx, sourceID, start, end, func(write func() error) error {
+		result, err := service.ProcessSavedNoteReceiptOnDay(ctx, sourceID, date, func(write func() error) error {
 			return c.CommitDerivedMemory(epoch, write)
 		})
 		if err := ctx.Err(); err != nil {
