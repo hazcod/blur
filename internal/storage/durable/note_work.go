@@ -3,6 +3,7 @@ package durable
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"sort"
@@ -20,10 +21,14 @@ const (
 )
 
 type noteWorkEntry struct {
-	Date  string `json:"d"`
-	At    int64  `json:"a"`
-	Start int64  `json:"s"`
-	End   int64  `json:"e"`
+	Date               string `json:"d"`
+	At                 int64  `json:"a"`
+	Start              int64  `json:"s"`
+	End                int64  `json:"e"`
+	Generation         uint64 `json:"v,omitempty"`
+	ReceiptID          string `json:"id,omitempty"`
+	FailedRun          string `json:"fr,omitempty"`
+	CapacityGeneration uint64 `json:"cg,omitempty"`
 }
 
 type noteWorkRecord struct {
@@ -36,6 +41,9 @@ func (s *Store) noteWorkKey(sourceID string) []byte {
 }
 
 func validNoteWorkEntry(item noteWorkEntry) bool {
+	if item.FailedRun != "" && !validNoteWorkRun(item.FailedRun) || item.FailedRun == "" && item.CapacityGeneration != 0 || item.ReceiptID != "" && !validNoteWorkRun(item.ReceiptID) {
+		return false
+	}
 	if !validTodayDate(item.Date) || item.End <= item.Start || uint64(item.End)-uint64(item.Start) > uint64((48*time.Hour)/time.Second) {
 		return false
 	}
@@ -46,6 +54,11 @@ func validNoteWorkEntry(item noteWorkEntry) bool {
 	}
 	at := time.Unix(0, item.At)
 	return !at.Before(time.Unix(item.Start, 0)) && at.Before(time.Unix(item.End, 0))
+}
+
+func validNoteWorkRun(run string) bool {
+	decoded, err := hex.DecodeString(run)
+	return err == nil && len(decoded) == 16 && hex.EncodeToString(decoded) == run
 }
 
 func decodeNoteWork(data []byte, sourceID string) (noteWorkRecord, error) {
@@ -83,18 +96,28 @@ func (tx *Tx) queueNoteWorkLocked(sourceID string, at time.Time, window noteSour
 	}
 	i := sort.Search(len(record.Items), func(i int) bool { return record.Items[i].Date >= window.date })
 	if i < len(record.Items) && record.Items[i].Date == window.date {
-		return nil // Same-day saves share one pending interpretation.
+		item := &record.Items[i]
+		if item.Generation == ^uint64(0) {
+			return notes.ErrSuggestionCapacity
+		}
+		item.Generation++
+		item.FailedRun, item.CapacityGeneration = "", 0
+	} else {
+		if len(record.Items) >= maxTodaySourceDates {
+			return notes.ErrSuggestionCapacity
+		}
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return err
+		}
+		item := noteWorkEntry{Date: window.date, At: at.UnixNano(), Start: window.start.Unix(), End: window.end.Unix(), ReceiptID: hex.EncodeToString(id[:])}
+		if !validNoteWorkEntry(item) {
+			return notes.ErrInvalid
+		}
+		record.Items = append(record.Items, noteWorkEntry{})
+		copy(record.Items[i+1:], record.Items[i:])
+		record.Items[i] = item
 	}
-	if len(record.Items) >= maxTodaySourceDates {
-		return notes.ErrSuggestionCapacity
-	}
-	item := noteWorkEntry{Date: window.date, At: at.UnixNano(), Start: window.start.Unix(), End: window.end.Unix()}
-	if !validNoteWorkEntry(item) {
-		return notes.ErrInvalid
-	}
-	record.Items = append(record.Items, noteWorkEntry{})
-	copy(record.Items[i+1:], record.Items[i:])
-	record.Items[i] = item
 	encoded, err = json.Marshal(record)
 	if err != nil || len(encoded) > maxNoteWorkBytes {
 		clear(encoded)
@@ -143,7 +166,7 @@ func (s *Store) AcknowledgeNoteWork(ctx context.Context, item notes.PendingWork)
 			return nil
 		}
 		row := record.Items[i]
-		if row.At != item.At.UnixNano() || row.Start != item.Start.Unix() || row.End != item.End.Unix() {
+		if row.At != item.At.UnixNano() || row.Start != item.Start.Unix() || row.End != item.End.Unix() || row.Generation != item.Generation || row.ReceiptID != item.ReceiptID {
 			return nil
 		}
 		record.Items = append(record.Items[:i], record.Items[i+1:]...)
@@ -160,9 +183,122 @@ func (s *Store) AcknowledgeNoteWork(ctx context.Context, item notes.PendingWork)
 	})
 }
 
+// MarkNoteWorkFailed records a retry hint on the exact receipt, without
+// recreating work that was acknowledged or erased while inference was running.
+// A zero generation marks a provider failure; a nonzero generation marks a
+// capacity failure retryable after that generation changes.
+func (s *Store) MarkNoteWorkFailed(ctx context.Context, item notes.PendingWork, run string, generation uint64) (bool, error) {
+	if ctx == nil || !validHash(item.SourceID) || !validTodayDate(item.Date) || !validCaptureTime(item.At) || item.Start.IsZero() || !item.End.After(item.Start) || item.Start.Format("2006-01-02") != item.Date || !validNoteWorkRun(run) {
+		return false, notes.ErrInvalid
+	}
+	applied := false
+	err := s.Update(ctx, func(tx *Tx) error {
+		tx.mu.Lock()
+		defer tx.mu.Unlock()
+		key := s.noteWorkKey(item.SourceID)
+		defer clear(key)
+		encoded, found, err := tx.searchIndexPlainLocked(key, noteWorkNamespace)
+		if err != nil || !found {
+			clear(encoded)
+			return err
+		}
+		record, err := decodeNoteWork(encoded, item.SourceID)
+		clear(encoded)
+		if err != nil {
+			return err
+		}
+		i := sort.Search(len(record.Items), func(i int) bool { return record.Items[i].Date >= item.Date })
+		if i == len(record.Items) || record.Items[i].Date != item.Date {
+			return nil
+		}
+		row := &record.Items[i]
+		if row.At != item.At.UnixNano() || row.Start != item.Start.Unix() || row.End != item.End.Unix() || row.Generation != item.Generation || row.ReceiptID != item.ReceiptID {
+			return nil
+		}
+		row.FailedRun, row.CapacityGeneration = run, generation
+		encoded, err = json.Marshal(record)
+		if err != nil || len(encoded) > maxNoteWorkBytes {
+			clear(encoded)
+			return ErrCorrupt
+		}
+		defer clear(encoded)
+		if err := tx.putSearchIndexValueLocked(key, noteWorkNamespace, encoded, true); err != nil {
+			return err
+		}
+		applied = true
+		return nil
+	})
+	return applied && err == nil, err
+}
+
+// RetryNoteWork clears a failed hint on a newly saved, still-live occurrence
+// and returns its coalesced receipt for exact acknowledgement and failure writes.
+func (s *Store) RetryNoteWork(ctx context.Context, sourceID, date string) (notes.PendingWork, bool, error) {
+	if ctx == nil || !validHash(sourceID) || !validTodayDate(date) {
+		return notes.PendingWork{}, false, notes.ErrInvalid
+	}
+	var item notes.PendingWork
+	foundItem := false
+	err := s.Update(ctx, func(tx *Tx) error {
+		tx.mu.Lock()
+		defer tx.mu.Unlock()
+		key := s.noteWorkKey(sourceID)
+		defer clear(key)
+		encoded, found, err := tx.searchIndexPlainLocked(key, noteWorkNamespace)
+		if err != nil || !found {
+			clear(encoded)
+			return err
+		}
+		record, err := decodeNoteWork(encoded, sourceID)
+		clear(encoded)
+		if err != nil {
+			return err
+		}
+		i := sort.Search(len(record.Items), func(i int) bool { return record.Items[i].Date >= date })
+		if i == len(record.Items) || record.Items[i].Date != date {
+			return nil
+		}
+		row := &record.Items[i]
+		item = pendingNoteWorkItem(sourceID, *row)
+		foundItem = true
+		if row.FailedRun == "" {
+			return nil
+		}
+		row.FailedRun, row.CapacityGeneration = "", 0
+		encoded, err = json.Marshal(record)
+		if err != nil || len(encoded) > maxNoteWorkBytes {
+			clear(encoded)
+			return ErrCorrupt
+		}
+		defer clear(encoded)
+		return tx.putSearchIndexValueLocked(key, noteWorkNamespace, encoded, true)
+	})
+	return item, foundItem && err == nil, err
+}
+
+func pendingNoteWorkItem(sourceID string, item noteWorkEntry) notes.PendingWork {
+	midnight, _ := time.Parse("2006-01-02", item.Date)
+	zone := time.FixedZone("Recorded local day", int(midnight.Unix()-item.Start))
+	return notes.PendingWork{SourceID: sourceID, Date: item.Date, At: time.Unix(0, item.At).UTC(), Start: time.Unix(item.Start, 0).In(zone), End: time.Unix(item.End, 0).In(zone), Generation: item.Generation, ReceiptID: item.ReceiptID}
+}
+
 // PendingNoteWork reads at most limit source records. Next is an opaque
 // physical-key cursor; source IDs and day receipts remain encrypted at rest.
 func (s *Store) PendingNoteWork(ctx context.Context, after string, limit int) (notes.PendingWorkPage, error) {
+	return s.pendingNoteWork(ctx, after, limit, "", 0)
+}
+
+// PendingNoteWorkEligible skips failures from this run while retaining bounded
+// physical pagination. A fresh run retries all failures; advancing generation
+// retries capacity failures without retrying unrelated provider errors.
+func (s *Store) PendingNoteWorkEligible(ctx context.Context, after string, limit int, run string, generation uint64) (notes.PendingWorkPage, error) {
+	if !validNoteWorkRun(run) || generation == 0 {
+		return notes.PendingWorkPage{}, notes.ErrInvalid
+	}
+	return s.pendingNoteWork(ctx, after, limit, run, generation)
+}
+
+func (s *Store) pendingNoteWork(ctx context.Context, after string, limit int, run string, generation uint64) (notes.PendingWorkPage, error) {
 	if ctx == nil || limit < 1 || limit > 8 {
 		return notes.PendingWorkPage{}, notes.ErrInvalid
 	}
@@ -201,9 +337,10 @@ func (s *Store) PendingNoteWork(ctx context.Context, after string, limit int) (n
 				return ErrCorrupt
 			}
 			for _, item := range record.Items {
-				midnight, _ := time.Parse("2006-01-02", item.Date)
-				zone := time.FixedZone("Recorded local day", int(midnight.Unix()-item.Start))
-				page.Items = append(page.Items, notes.PendingWork{SourceID: record.SourceID, Date: item.Date, At: time.Unix(0, item.At).UTC(), Start: time.Unix(item.Start, 0).In(zone), End: time.Unix(item.End, 0).In(zone)})
+				if run != "" && item.FailedRun == run && (item.CapacityGeneration == 0 || item.CapacityGeneration == generation) {
+					continue
+				}
+				page.Items = append(page.Items, pendingNoteWorkItem(record.SourceID, item))
 			}
 		}
 		if more {

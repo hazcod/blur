@@ -36,6 +36,60 @@ type selectiveNoteExtractor struct {
 
 type trackingNoteExtractor struct{ started chan string }
 
+type oneFailureNoteExtractor struct {
+	bad  string
+	good chan string
+}
+
+type repeatedFailureExtractor struct {
+	retryCalls   atomic.Int32
+	retryStarted chan struct{}
+	retryRelease chan struct{}
+	otherStarted chan struct{}
+	otherRelease chan struct{}
+	succeeded    chan struct{}
+	blockFirst   bool
+}
+
+func (e *repeatedFailureExtractor) Extract(ctx context.Context, source capture.SanitizedObservation) ([]notes.Proposal, error) {
+	if strings.Contains(source.Text(), "retry this saved note") {
+		if e.retryCalls.Add(1) == 1 {
+			if e.blockFirst {
+				e.retryStarted <- struct{}{}
+				select {
+				case <-e.retryRelease:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return nil, errors.New("first attempt fails")
+		}
+		select {
+		case e.succeeded <- struct{}{}:
+		default:
+		}
+		return []notes.Proposal{{Kind: notes.Task, Text: "Review retried note"}}, nil
+	}
+	select {
+	case e.otherStarted <- struct{}{}:
+	default:
+	}
+	select {
+	case <-e.otherRelease:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return []notes.Proposal{{Kind: notes.Task, Text: "Review other note"}}, nil
+}
+
+func (e *oneFailureNoteExtractor) Extract(_ context.Context, source capture.SanitizedObservation) ([]notes.Proposal, error) {
+	if source.ContentID() == e.bad {
+		return nil, errors.New("synthetic failure")
+	}
+	e.good <- source.ContentID()
+	return []notes.Proposal{{Kind: notes.Task, Text: "Review successful note"}}, nil
+}
+
 type steppedNoteExtractor struct {
 	started chan string
 	release chan struct{}
@@ -54,6 +108,45 @@ func (e *steppedNoteExtractor) Extract(ctx context.Context, source capture.Sanit
 type enableAfterSaveRepository struct {
 	*durable.Store
 	controller *localAIController
+}
+
+type blockedFailureRepository struct {
+	*durable.Store
+	started chan struct{}
+	release chan struct{}
+}
+
+type afterMarkFailureRepository struct {
+	*durable.Store
+	marked  chan struct{}
+	release chan struct{}
+}
+
+func (r *afterMarkFailureRepository) MarkNoteWorkFailed(ctx context.Context, item notes.PendingWork, run string, generation uint64) (bool, error) {
+	applied, err := r.Store.MarkNoteWorkFailed(ctx, item, run, generation)
+	select {
+	case r.marked <- struct{}{}:
+	default:
+	}
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	return applied, err
+}
+
+func (r *blockedFailureRepository) MarkNoteWorkFailed(ctx context.Context, item notes.PendingWork, run string, generation uint64) (bool, error) {
+	select {
+	case r.started <- struct{}{}:
+	default:
+	}
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	return r.Store.MarkNoteWorkFailed(ctx, item, run, generation)
 }
 
 func (r *enableAfterSaveRepository) SaveNoteDocument(ctx context.Context, source capture.SanitizedObservation, at time.Time) (capture.SanitizedObservation, error) {
@@ -113,7 +206,7 @@ func noteProcessingFixture(t *testing.T) (*Client, *durable.Store, *noteProcessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	extractor := &noteProcessingExtractor{started: make(chan context.Context, maxNoteProcessingJobs), release: make(chan struct{}), proposals: []notes.Proposal{{Kind: notes.FollowUp, Text: "Send the revised draft"}}}
+	extractor := &noteProcessingExtractor{started: make(chan context.Context, 4*maxNoteProcessingJobs), release: make(chan struct{}), proposals: []notes.Proposal{{Kind: notes.FollowUp, Text: "Send the revised draft"}}}
 	service := notes.NewService(store, extractor, nil)
 	controller := &localAIController{path: filepath.Join(dir, "ai.json"), service: service, settings: LocalAISettings{Enabled: true, Provider: ProviderApple, Model: AppleSystemModel}, secrets: &bootstrapSecrets{values: map[string][]byte{}}}
 	deleter, err := deletion.NewService(store, nil)
@@ -368,8 +461,8 @@ func TestBackgroundNoteQueueBoundsIncludeActiveAndKeepSavedOverflowReceipt(t *te
 			t.Fatalf("durable overflow did not drain: pending=%+v calls=%d", page, extractor.calls.Load())
 		}
 	}
-	if extractor.calls.Load() != maxNoteProcessingJobs+1 {
-		t.Fatalf("got %d model calls; want %d", extractor.calls.Load(), maxNoteProcessingJobs+1)
+	if extractor.calls.Load() != maxNoteProcessingJobs+2 {
+		t.Fatalf("got %d model calls; want %d", extractor.calls.Load(), maxNoteProcessingJobs+2)
 	}
 }
 
@@ -759,10 +852,358 @@ func TestBackgroundNoteFailureTrackingStaysBounded(t *testing.T) {
 	w := &noteProcessingWorker{completed: make(map[noteProcessingKey]bool), failed: make(map[noteProcessingKey]bool)}
 	for i := 0; i <= maxFailedNoteJobs; i++ {
 		job := noteProcessingJob{key: noteProcessingKey{sourceID: fmt.Sprintf("%064x", i), day: "2026-11-20", memoryEpoch: 1, policyEpoch: 1}, durable: true}
-		w.finish(job, "model_unavailable", true)
+		w.finish(job, "model_unavailable", true, false, false)
 	}
 	if len(w.failed) != maxFailedNoteJobs || !w.failedLimit || w.status.State != "unavailable" {
 		t.Fatalf("failure tracking did not pause safely: failures=%d limited=%t status=%+v", len(w.failed), w.failedLimit, w.status)
+	}
+}
+
+func TestBackgroundNoteWorkContinuesAfterFailureTrackingFills(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	ctx := context.Background()
+	for _, text := range []string{"First pending note", "Second pending note"} {
+		source, err := capture.SanitizeObservation("sh.blur.notes", "local", text, notes.MaxNoteBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveNoteForProcessing(ctx, source, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := store.PendingNoteWork(ctx, "", 8)
+	if err != nil || len(page.Items) != 2 {
+		t.Fatal(page, err)
+	}
+	extractor := &oneFailureNoteExtractor{bad: page.Items[0].SourceID, good: make(chan string, 1)}
+	service := notes.NewService(store, extractor, nil)
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	life, cancel := context.WithCancel(c.lifeCtx)
+	w := &noteProcessingWorker{client: c, ctx: life, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), completed: make(map[noteProcessingKey]bool), failed: make(map[noteProcessingKey]bool), status: NoteProcessingStatus{State: "idle"}}
+	for i := 0; i < maxFailedNoteJobs; i++ {
+		w.failed[noteProcessingKey{sourceID: fmt.Sprintf("%064x", i+1), day: "2026-11-20"}] = true
+	}
+	c.noteProcessingMu.Lock()
+	c.noteProcessing = w
+	c.noteProcessingMu.Unlock()
+	go w.run()
+	c.resumeNoteProcessing()
+	select {
+	case id := <-extractor.good:
+		if id != page.Items[1].SourceID {
+			t.Fatalf("processed unexpected source %s", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("healthy persisted work was blocked by unrelated failures")
+	}
+}
+
+func TestRepeatedNoteRetriesWhenHotQueueIsFull(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	e := &repeatedFailureExtractor{otherStarted: make(chan struct{}, 1), otherRelease: make(chan struct{}), succeeded: make(chan struct{}, 1)}
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(e.otherRelease) })
+	service := notes.NewService(store, e, nil)
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	if _, err := c.AddNote("Please retry this saved note"); err != nil {
+		t.Fatal(err)
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "unavailable" })
+	if _, err := c.AddNote("Other note zero"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-e.otherStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("other job did not start")
+	}
+	for i := 1; i < maxNoteProcessingJobs; i++ {
+		if _, err := c.AddNote(fmt.Sprintf("Other note %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.AddNote("Please retry this saved note"); err != nil {
+		t.Fatal(err)
+	}
+	releaseOnce.Do(func() { close(e.otherRelease) })
+	select {
+	case <-e.succeeded:
+	case <-time.After(10 * time.Second):
+		t.Fatal("explicit repeat was hidden by the earlier failure")
+	}
+}
+
+func TestRepeatedNoteDuringFailureRetriesAfterOldAttempt(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	e := &repeatedFailureExtractor{retryStarted: make(chan struct{}, 1), retryRelease: make(chan struct{}), succeeded: make(chan struct{}, 1), blockFirst: true}
+	defer close(e.retryRelease)
+	service := notes.NewService(store, e, nil)
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	if _, err := c.AddNote("Please retry this saved note"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-e.retryStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first attempt did not start")
+	}
+	if _, err := c.AddNote("Please retry this saved note"); err != nil {
+		t.Fatal(err)
+	}
+	e.retryRelease <- struct{}{}
+	select {
+	case <-e.succeeded:
+	case <-time.After(10 * time.Second):
+		t.Fatal("older failure hid the later explicit repeat")
+	}
+}
+
+func TestRepeatedNoteDuringSuccessProcessesNewReceipt(t *testing.T) {
+	c, store, extractor, _ := noteProcessingFixture(t)
+	if _, err := c.AddNote("Identical note saved twice while processing"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first attempt did not start")
+	}
+	if _, err := c.AddNote("Identical note saved twice while processing"); err != nil {
+		t.Fatal(err)
+	}
+	extractor.unblock()
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("new receipt was acknowledged by an older attempt")
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	page, err := store.PendingNoteWork(context.Background(), "", 1)
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("completed repeated save remained pending: %+v %v", page, err)
+	}
+}
+
+func TestRepeatedNoteAfterCompletionCreatesNewWork(t *testing.T) {
+	c, _, extractor, _ := noteProcessingFixture(t)
+	if _, err := c.AddNote("Save the same note again after completion"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first attempt did not start")
+	}
+	extractor.unblock()
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	if _, err := c.AddNote("Save the same note again after completion"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("newly saved receipt collided with an earlier completed one")
+	}
+}
+
+func TestRepeatedNoteBurstCoalescesQueuedGenerations(t *testing.T) {
+	c, _, extractor, _ := noteProcessingFixture(t)
+	if _, err := c.AddNote("Save this repeated note many times"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first attempt did not start")
+	}
+	for i := 0; i < maxNoteProcessingJobs*2; i++ {
+		if _, err := c.AddNote("Save this repeated note many times"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := c.NoteProcessingStatus()
+	if status.Pending != 2 {
+		t.Fatalf("repeated saves occupied %d hot slots, want active plus one queued", status.Pending)
+	}
+	extractor.unblock()
+}
+
+func TestRepeatedNoteSuccessClearsEarlierFailureStatus(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	e := &repeatedFailureExtractor{succeeded: make(chan struct{}, 1)}
+	service := notes.NewService(store, e, nil)
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	if _, err := c.AddNote("Please retry this saved note"); err != nil {
+		t.Fatal(err)
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "unavailable" })
+	if _, err := c.AddNote("Please retry this saved note"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-e.succeeded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("repeat did not run")
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+}
+
+func TestOlderNoteAdmissionDoesNotQueueBehindNewerActiveWork(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	newer := noteProcessingJob{key: noteProcessingKey{sourceID: "source", receiptID: "receipt", day: "2026-11-20", generation: 2}, durable: true}
+	w := &noteProcessingWorker{ctx: ctx, active: &newer, failed: make(map[noteProcessingKey]bool)}
+	older := newer
+	older.key.generation = 1
+	w.enqueue(older, notes.ProcessingDeterministic, false)
+	if len(w.jobs) != 0 {
+		t.Fatal("obsolete work queued behind a newer active receipt")
+	}
+}
+
+func TestNewerNoteSuccessRetiresOlderFailureCache(t *testing.T) {
+	key := noteProcessingKey{sourceID: "source", receiptID: "receipt", day: "2026-11-20", generation: 2}
+	old := key
+	old.generation = 1
+	w := &noteProcessingWorker{completed: make(map[noteProcessingKey]bool), failed: map[noteProcessingKey]bool{old: true}, capacity: map[noteProcessingKey]bool{old: true}}
+	w.finish(noteProcessingJob{key: key, durable: true}, "", true, false, false)
+	if len(w.failed) != 0 || len(w.capacity) != 0 || w.status.State != "ready" {
+		t.Fatalf("older failure survived a newer success: %+v", w.status)
+	}
+}
+
+func TestOlderNoteAdmissionDoesNotRunAfterNewerCompletion(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	newer := noteProcessingKey{sourceID: "source", receiptID: "receipt", day: "2026-11-20", generation: 2}
+	w := &noteProcessingWorker{ctx: ctx, completed: map[noteProcessingKey]bool{newer: true}, failed: make(map[noteProcessingKey]bool)}
+	older := newer
+	older.generation = 1
+	w.enqueue(noteProcessingJob{key: older, durable: true}, notes.ProcessingDeterministic, false)
+	if len(w.jobs) != 0 {
+		t.Fatal("obsolete work queued after newer work completed")
+	}
+}
+
+func TestPreemptedOlderNoteYieldsToQueuedNewerGeneration(t *testing.T) {
+	older := noteProcessingJob{key: noteProcessingKey{sourceID: "source", receiptID: "receipt", day: "2026-11-20", generation: 1}, durable: true}
+	newer := older
+	newer.key.generation = 2
+	w := &noteProcessingWorker{active: &older, jobs: []noteProcessingJob{newer}}
+	w.deferJob(older)
+	if w.active != nil || len(w.jobs) != 1 || w.jobs[0].key != newer.key {
+		t.Fatalf("preemption queued stale work: %+v", w.jobs)
+	}
+}
+
+func TestRepeatedSaveAfterFailureMarkerSurvivesLostWake(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	repo := &afterMarkFailureRepository{Store: store, marked: make(chan struct{}, 1), release: make(chan struct{})}
+	c.data = repo
+	defer close(repo.release)
+	e := &repeatedFailureExtractor{succeeded: make(chan struct{}, 1)}
+	service := notes.NewService(store, e, nil)
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	if _, err := c.AddNote("Please retry this saved note"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-repo.marked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first failure was not marked")
+	}
+	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Please retry this saved note", notes.MaxNoteBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a saved repeat whose caller is canceled before its queue wake.
+	if err := store.SaveNoteForProcessing(context.Background(), source, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	repo.release <- struct{}{}
+	select {
+	case <-e.succeeded:
+	case <-time.After(10 * time.Second):
+		t.Fatal("old in-memory failure hid the newer saved receipt")
+	}
+}
+
+func TestBackgroundNoteWorkScansPastManyPersistedFailures(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	ctx := context.Background()
+	for i := 0; i < maxFailedNoteJobs+1; i++ {
+		source, err := capture.SanitizeObservation("sh.blur.notes", "local", fmt.Sprintf("Failed saved note %d", i), notes.MaxNoteBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveNoteForProcessing(ctx, source, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := strings.Repeat("a", 32)
+	after := ""
+	marked := 0
+	for {
+		page, err := store.PendingNoteWork(ctx, after, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range page.Items {
+			if applied, err := store.MarkNoteWorkFailed(ctx, item, run, 0); err != nil || !applied {
+				t.Fatal(applied, err)
+			}
+			marked++
+		}
+		if page.Next == "" {
+			break
+		}
+		after = page.Next
+	}
+	if marked != maxFailedNoteJobs+1 {
+		t.Fatalf("marked %d failures", marked)
+	}
+	healthy, err := capture.SanitizeObservation("sh.blur.notes", "local", "Healthy note behind saved failures", notes.MaxNoteBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveNoteForProcessing(ctx, healthy, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	extractor := &trackingNoteExtractor{started: make(chan string, 1)}
+	service := notes.NewService(store, extractor, nil)
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	life, cancel := context.WithCancel(c.lifeCtx)
+	w := &noteProcessingWorker{client: c, ctx: life, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), completed: make(map[noteProcessingKey]bool), failed: make(map[noteProcessingKey]bool), failureRun: run, capacityGeneration: 1, status: NoteProcessingStatus{State: "idle"}}
+	c.noteProcessingMu.Lock()
+	c.noteProcessing = w
+	c.noteProcessingMu.Unlock()
+	go w.run()
+	c.resumeNoteProcessing()
+	select {
+	case id := <-extractor.started:
+		if id != healthy.ContentID() {
+			t.Fatalf("failed receipt was retried: %s", id)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("healthy work was not found beyond the paged failures")
 	}
 }
 
@@ -804,6 +1245,40 @@ func TestBackgroundNoteWorkRetriesCapacityAfterReview(t *testing.T) {
 	page, err = store.PendingNoteWork(context.Background(), "", 1)
 	if err != nil || len(page.Items) != 0 {
 		t.Fatalf("successful retry left work pending: %+v %v", page, err)
+	}
+}
+
+func TestBackgroundNoteCapacityReviewDuringFailurePublicationIsNotLost(t *testing.T) {
+	c, store, extractor, _ := noteProcessingFixture(t)
+	repo := &blockedFailureRepository{Store: store, started: make(chan struct{}, 1), release: make(chan struct{})}
+	c.data = repo
+	defer close(repo.release)
+	var text strings.Builder
+	for i := 0; i < 64; i++ {
+		fmt.Fprintf(&text, "TODO: Existing item %02d\n", i)
+	}
+	if _, err := c.AddNote(text.String()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("extraction did not start")
+	}
+	extractor.unblock()
+	select {
+	case <-repo.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("capacity failure was not published")
+	}
+	// A task dismissal can commit just before failure publication acquires the
+	// memory fence, but its retry notification runs after that fence is acquired.
+	c.retryCapacityNoteWork()
+	repo.release <- struct{}{}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("review retry was lost during failure publication")
 	}
 }
 
@@ -927,7 +1402,7 @@ func TestNoteProcessingCompletedCacheIsBounded(t *testing.T) {
 	defer c.Close()
 	w := &noteProcessingWorker{client: c, completed: make(map[noteProcessingKey]bool)}
 	for i := 0; i < maxCompletedNoteJobs*3; i++ {
-		w.finish(noteProcessingJob{key: noteProcessingKey{sourceID: fmt.Sprintf("%064x", i), memoryEpoch: 1, policyEpoch: 1}}, "", true)
+		w.finish(noteProcessingJob{key: noteProcessingKey{sourceID: fmt.Sprintf("%064x", i), memoryEpoch: 1, policyEpoch: 1}}, "", true, false, false)
 	}
 	if len(w.completed) != maxCompletedNoteJobs || len(w.order) != maxCompletedNoteJobs {
 		t.Fatal("successful source dedup grew without bound")

@@ -170,6 +170,133 @@ func TestPendingNoteWorkCoalescesDaysAndAcknowledgesExactReceipt(t *testing.T) {
 	}
 }
 
+func TestPendingNoteWorkFailureIsScopedToRunAndCapacityRetry(t *testing.T) {
+	ctx := context.Background()
+	path, key := durableTestPath(t), durableTestKey(t, 0x84)
+	s, err := OpenDurable(path, key, CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Saved work to retry.", notes.MaxNoteBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, when := range []time.Time{at, at.Add(24 * time.Hour)} {
+		if err := s.SaveNoteForProcessing(ctx, source, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := s.PendingNoteWork(ctx, "", 1)
+	if err != nil || len(page.Items) != 2 {
+		t.Fatal(page, err)
+	}
+	type failureStore interface {
+		MarkNoteWorkFailed(context.Context, notes.PendingWork, string, uint64) (bool, error)
+		PendingNoteWorkEligible(context.Context, string, int, string, uint64) (notes.PendingWorkPage, error)
+		RetryNoteWork(context.Context, string, string) (notes.PendingWork, bool, error)
+	}
+	store, ok := any(s).(failureStore)
+	if !ok {
+		t.Fatal("durable store cannot scope failures to a worker run")
+	}
+	run := strings.Repeat("a", 32)
+	if applied, err := store.MarkNoteWorkFailed(ctx, page.Items[0], run, 0); err != nil || !applied {
+		t.Fatal(applied, err)
+	}
+	if applied, err := store.MarkNoteWorkFailed(ctx, page.Items[1], run, 1); err != nil || !applied {
+		t.Fatal(applied, err)
+	}
+	eligible, err := store.PendingNoteWorkEligible(ctx, "", 1, run, 1)
+	if err != nil || len(eligible.Items) != 0 {
+		t.Fatalf("failed work retried without a trigger: %+v %v", eligible, err)
+	}
+	eligible, err = store.PendingNoteWorkEligible(ctx, "", 1, run, 2)
+	if err != nil || len(eligible.Items) != 1 || eligible.Items[0].Date != page.Items[1].Date {
+		t.Fatalf("capacity retry did not isolate the eligible day: %+v %v", eligible, err)
+	}
+	retry, found, err := store.RetryNoteWork(ctx, source.ContentID(), page.Items[0].Date)
+	if err != nil || !found || !retry.At.Equal(page.Items[0].At) {
+		t.Fatalf("explicit retry lost the original coalesced receipt: %+v %t %v", retry, found, err)
+	}
+	eligible, err = store.PendingNoteWorkEligible(ctx, "", 1, run, 1)
+	if err != nil || len(eligible.Items) != 1 || eligible.Items[0].Date != page.Items[0].Date {
+		t.Fatalf("explicit retry did not clear its failure: %+v %v", eligible, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenDurable(path, key, OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	store = any(s).(failureStore)
+	eligible, err = store.PendingNoteWorkEligible(ctx, "", 1, strings.Repeat("b", 32), 1)
+	if err != nil || len(eligible.Items) != 2 {
+		t.Fatalf("new worker did not recover failures: %+v %v", eligible, err)
+	}
+	if err := s.DeleteObservationRecord(ctx, source.ContentID()); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := store.MarkNoteWorkFailed(ctx, page.Items[0], run, 0); err != nil || applied {
+		t.Fatal(applied, err)
+	}
+	remaining, err := s.PendingNoteWork(ctx, "", 1)
+	if err != nil || len(remaining.Items) != 0 {
+		t.Fatalf("stale failure recreated erased work: %+v %v", remaining, err)
+	}
+}
+
+func TestRepeatedNoteSaveFencesOldFailureAndAcknowledgement(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x85), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Retry identical saved text.", notes.MaxNoteBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveNoteForProcessing(ctx, source, at); err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.PendingNoteWork(ctx, "", 1)
+	if err != nil || len(old.Items) != 1 {
+		t.Fatal(old, err)
+	}
+	// Even equal timestamps represent a new explicit retry.
+	if err := s.SaveNoteForProcessing(ctx, source, at); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := s.MarkNoteWorkFailed(ctx, old.Items[0], strings.Repeat("a", 32), 0)
+	if err != nil || applied {
+		t.Fatalf("old attempt marked a newer save: %t %v", applied, err)
+	}
+	if err := s.AcknowledgeNoteWork(ctx, old.Items[0]); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := s.PendingNoteWork(ctx, "", 1)
+	if err != nil || len(remaining.Items) != 1 {
+		t.Fatalf("old attempt acknowledged a newer save: %+v %v", remaining, err)
+	}
+	if err := s.AcknowledgeNoteWork(ctx, remaining.Items[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveNoteForProcessing(ctx, source, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AcknowledgeNoteWork(ctx, remaining.Items[0]); err != nil {
+		t.Fatal(err)
+	}
+	newer, err := s.PendingNoteWork(ctx, "", 1)
+	if err != nil || len(newer.Items) != 1 {
+		t.Fatalf("old receipt removed a newly recreated one: %+v %v", newer, err)
+	}
+}
+
 func TestNoteRevisionRetiresOldWorkAndErasesNewWork(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	ctx := context.Background()
