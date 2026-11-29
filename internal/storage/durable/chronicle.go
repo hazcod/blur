@@ -385,7 +385,10 @@ func (s *Store) DeleteChronicle(ctx context.Context, id string) error {
 		return tx.advanceChronicleExplicitErasure(id)
 	})
 	if errors.Is(err, ErrTransactionBudget) || errors.Is(err, ErrDeletionPending) {
-		return s.deleteChronicleStaged(ctx, id, nil)
+		err = s.deleteChronicleStaged(ctx, id, nil)
+	}
+	if err == nil {
+		s.warmChronicleAcquisition(ctx)
 	}
 	return err
 }

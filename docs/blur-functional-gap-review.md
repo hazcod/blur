@@ -42,6 +42,28 @@ pre-schema-18 deletion intent remains unknown. Schema-19 readers reject the
 new store; direct recap publication can still bypass the selection policy. Source erasure during capture needs its own
 ordering. See [capture origin and deleted recap recovery](superpowers/specs/2026-11-29-capture-origin-provenance.md).
 
+The direct-download `make macos-app-stable` bundle inspected on 2026-11-29 has
+no embedded Safari extension or shared-group configuration. Its active browser
+path is native Accessibility capture and the guarded visible-text fallback;
+Safari extension tests do not establish coverage in that installed build. A
+completed explicit recap deletion now attempts to refresh the current-hour
+acquisition cache before returning, including bulk maintenance and interrupted
+single-hour recovery. The optional read never waits for the store's state or
+publication lock; if it cannot run, capture still saves without asserting stale
+authority. A first capture can still miss eligibility after lock contention, an
+hour rollover, source-driven generation invalidation, or an interrupted
+erasure completed through other recovery paths; those cases remain open.
+
+The ordinary observation and combined evidence-window scans hold the
+publication read lock while taking the store lifetime read lock. Writers take
+those locks in the opposite order. With an exclusive `Close` queued between
+them, the lifetime lock's writer preference can complete a three-way lock cycle.
+A temporary lock-order regression reproduces the blocked ordering using real
+store update and close operations (`/tmp/blur-lock-cycle-overlay.json`); the
+scan's lock sequence is traced in source, not driven end-to-end by that test.
+Removing the inversion without weakening the stable multi-page snapshot remains
+open. The optional cache refresh above uses try-locks and cannot add that wait.
+
 | Priority | Gap and concrete consequence | Location | Verification / disposition |
 |---|---|---|---|
 | P1 | A Today snapshot prepared before a recap deletion or dependency change could restore an obsolete generated question. A snapshot prepared before question creation, answer or dismissal could also discard the newer question or decision. | `internal/storage/durable/today.go`, `chronicle_followup_cleanup.go` | Writes now reject questions no longer authorized by their current recap, and preserve committed generated questions and user resolutions when a stale snapshot is refreshed. Capacity conflicts reject the transaction rather than overwrite the decision. Retired note-revision questions are filtered using the same transaction-visible rules as readers, so hidden questions do not consume slots for current suggestions. Encrypted regressions reproduce deletion, dependency replacement, new-question, answer, dismissal and retired-note capacity cases; focused race checks pass. An audit with eight question shapes and 512 distinct retired note sources initially exceeded the write transaction budget (`/tmp/blur-distinct-note-budget2.log`). Today projection writes now allow up to 4,096 total operations while retaining the 1,024-write, 16 MiB and cancellation limits; the 512-source fixture succeeds and survives encrypted reopen. It directly installs a synthetic historical snapshot and does not establish normal producers generated that exact history. Tests cover the physical limits, rollback, cancellation and recap-writer delegation. Operations exceeding those bounds can still fail without a continuation. These changes do not remove the separate 64-date storage bound or the 8-question Today projection limit. |

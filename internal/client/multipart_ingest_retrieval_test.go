@@ -266,13 +266,14 @@ func TestNativeMultipartAcquiredRevisitReachesLiveRecapAfterDeletion(t *testing.
 		t.Fatal(err)
 	}
 	sink := &nativeCaptureCommitSink{store: store, preferences: prefs}
-	at := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Hour).Add(time.Minute)
-	if err := store.DeleteChronicle(ctx, "hour:"+at.Format("20060102T15Z")); err != nil {
+	hourID := "hour:" + time.Now().UTC().Format("20060102T15Z")
+	if err := store.DeleteChronicle(ctx, hourID); err != nil {
 		t.Fatal(err)
 	}
-	origin, err := store.BeginChronicleAcquisition(ctx, at)
-	if err != nil {
-		t.Fatal(err)
+	at := time.Now().UTC()
+	origin, ok := sink.TryChronicleAcquisition(at)
+	if !ok {
+		t.Fatal("the first native acquisition after deletion did not receive a cached receipt")
 	}
 	builder, err := capture.NewCaptureBuilder("editor.app", "example.test", strings.Repeat("a", 64), at)
 	if err != nil {

@@ -239,6 +239,9 @@ func (s *Store) eraseChronicles(ctx context.Context, hours bool) error {
 	for {
 		_, done, err := s.resumeChronicleQuantum(ctx)
 		if err != nil || done {
+			if err == nil && done && hours {
+				s.warmChronicleAcquisition(ctx)
+			}
 			return err
 		}
 	}
@@ -273,6 +276,7 @@ func (s *Store) ResumeChronicleErasure(ctx context.Context) (worked, more bool, 
 		return false, true, err
 	}
 	if done {
+		s.warmChronicleAcquisition(ctx)
 		return worked, false, nil
 	}
 	// Another worker can complete or replace the bulk intent during the

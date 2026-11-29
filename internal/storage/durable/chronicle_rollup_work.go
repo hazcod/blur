@@ -169,11 +169,13 @@ func (s *Store) PrepareChronicleRollupWork(ctx context.Context, zone string) (ch
 		return chronicle.RollupWorkStatus{}, &storage.StoreError{Code: storage.Invalid}
 	}
 	var target denseChronicleTarget
+	var erasureFinished bool
 	err = s.Update(ctx, func(tx *Tx) error {
 		if _, pending, err := s.chronicleErasureReader(tx.writer); err != nil {
 			return err
 		} else if pending {
-			_, err := tx.resumeChronicleErasureTarget(&target)
+			var err error
+			erasureFinished, err = tx.resumeChronicleErasureTarget(&target)
 			return err
 		}
 		state, err := s.rollupBackfillReader(tx.writer)
@@ -266,6 +268,9 @@ func (s *Store) PrepareChronicleRollupWork(ctx context.Context, zone string) (ch
 	}
 	if err != nil {
 		return chronicle.RollupWorkStatus{}, err
+	}
+	if erasureFinished {
+		s.warmChronicleAcquisition(ctx)
 	}
 	return s.ChronicleRollupWorkStatus(ctx)
 }

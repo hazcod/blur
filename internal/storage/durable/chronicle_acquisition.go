@@ -97,6 +97,39 @@ func (s *Store) TryChronicleAcquisition(at time.Time) (chronicle.AcquisitionRece
 	return value.receipt, true
 }
 
+// Refresh after an erasure has completed, outside the capture event loop.
+// Try the store locks without waiting; deletion must not wait for unrelated
+// work after it has committed. Serialize the read and sequence allocation
+// with writers so delayed publication cannot replace a newer receipt. Failure
+// leaves the old receipt in place, where publication validation rejects it.
+func (s *Store) warmChronicleAcquisition(ctx context.Context) {
+	if ctx == nil || ctx.Err() != nil || s == nil || s.state == nil || s.state.deletionPending.Load() {
+		return
+	}
+	state := s.state
+	if !state.mu.TryRLock() {
+		return
+	}
+	defer state.mu.RUnlock()
+	if state.closed || state.db == nil || state.deletionPending.Load() || !state.publicationMu.TryLock() {
+		return
+	}
+	defer state.publicationMu.Unlock()
+	var receipt chronicle.AcquisitionReceipt
+	var sequence uint64
+	err := state.db.View(ctx, func(reader bolt.Reader) error {
+		var err error
+		receipt, err = s.chronicleAcquisitionReceiptReader(reader, time.Now().UTC())
+		if err == nil {
+			sequence = state.chronicleOriginSequence.Add(1)
+		}
+		return err
+	})
+	if err == nil {
+		s.publishChronicleAcquisition(receipt, sequence)
+	}
+}
+
 func (s *Store) publishChronicleAcquisition(receipt chronicle.AcquisitionReceipt, sequence uint64) {
 	if s == nil || s.state == nil || s.state.chronicleOriginClosed.Load() || sequence == 0 {
 		return
