@@ -176,6 +176,9 @@ func (s *Store) retireSupersededNoteEntityClaims(ctx context.Context, id string,
 			if err != nil {
 				return err
 			}
+			if err := tx.compactInferredFactPages(id); err != nil {
+				return err
+			}
 			if len(kept) == 0 {
 				progress.Entities = removeString(progress.Entities, id)
 				if err := tx.putEnrichmentProgress(progress); err != nil {

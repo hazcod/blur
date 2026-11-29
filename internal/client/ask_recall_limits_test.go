@@ -163,7 +163,8 @@ func TestAskFindsCurrentNoteAfterManyRevisions(t *testing.T) {
 	c, store, at := todayTaskClient(t)
 	ctx := context.Background()
 	var doc notes.Document
-	for revision := 1; revision <= knowledge.MaxFacts+1; revision++ {
+	const revisions = knowledge.MaxFacts + 172
+	for revision := 1; revision <= revisions; revision++ {
 		text := fmt.Sprintf("Atlas revision %03d uses Go.", revision)
 		var err error
 		if revision == 1 {
@@ -179,7 +180,7 @@ func TestAskFindsCurrentNoteAfterManyRevisions(t *testing.T) {
 			t.Fatalf("revision %d enrichment: %v", revision, err)
 		}
 	}
-	c.askNow = func() time.Time { return at.Add(130 * time.Minute) }
+	c.askNow = func() time.Time { return at.Add((revisions + 1) * time.Minute) }
 	plan, planErr := assistant.PlanQuestion("What do you remember about Atlas?", c.askNow(), nil)
 	if planErr != nil {
 		t.Fatal(planErr)
@@ -195,7 +196,7 @@ func TestAskFindsCurrentNoteAfterManyRevisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	current := "Atlas revision 129 uses Go."
+	current := fmt.Sprintf("Atlas revision %03d uses Go.", revisions)
 	found := false
 	for _, source := range result.Sources {
 		if strings.Contains(source.Text, current) {

@@ -51,14 +51,20 @@ a replacement for finding current facts or honoring later corrections.
 
 For note subjects with at most 32 fact pages and 8 source pages, successful
 inference opportunistically retires at most one obsolete, unconfirmed source
-per subject in bounded transactions. The source scan records a restart-safe offset and the
-coordinator can sweep its bounded directory without another note update.
-Confirmed, shared and superseding claims are preserved, and source receipts
-change atomically with their claims. Larger subjects, and subjects whose only obsolete claims are shared, still
-require a staged, edge-aware retirement sweep. Legacy duplicate source links
-are left intact until their counts can be repaired safely. Empty physical source pages
+per subject in bounded transactions. The source scan records a restart-safe
+offset, and the coordinator can sweep its bounded directory without another
+note update. Confirmed, shared and superseding claims are preserved, and source
+receipts change atomically with their claims.
+
+After retirement, eligible version-1 fact pages are packed atomically in
+existing order, with older continuation cursors fenced. This keeps the current
+fact reachable through at least 300 consecutive note revisions in the tested
+case. Already-large layouts outside the compaction bound, or many live facts,
+can still exhaust the initial scan budget and require staged traversal. Larger
+subjects and subjects whose only obsolete claims are shared still require a
+staged, edge-aware retirement sweep. Legacy duplicate source links are left
+intact until their counts can be repaired safely. Empty physical source pages
 remain allocated, so old page growth can eventually prevent cleanup even after
-most links are removed. Empty fact pages likewise consume the initial scan
-budget and can still hide newer facts. Opportunistic cleanup is best effort after the new inference has committed;
-it is not a durable background job. Byte-full fact pages can now spill to a
-new page, and empty source pages remain valid after cleanup.
+most links are removed. Opportunistic cleanup is best effort after the new
+inference has committed; it is not a durable background job. Byte-full fact
+pages can spill to a new page, and empty source pages remain valid after cleanup.
