@@ -433,6 +433,17 @@ func TestExplicitNoteSuggestionsContinuePastModelPageSize(t *testing.T) {
 			t.Fatalf("paged suggestion lost source attribution: %+v", candidate)
 		}
 	}
+	other, err := notes.NewService(reopened, nil, nil).AddReceipt(context.Background(), "TODO: Keep unrelated work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.DeleteObservationRecord(context.Background(), receipt.SourceID); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, found, err = reopened.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 1 || len(snapshot.TodoCandidates[0].SourceIDs) != 1 || snapshot.TodoCandidates[0].SourceIDs[0] != other.SourceID {
+		t.Fatalf("source erasure retained a paged suggestion or removed unrelated work: %+v %v", snapshot.TodoCandidates, err)
+	}
 }
 
 func TestExplicitNoteSuggestionCapacityIsReportedWithoutLosingSource(t *testing.T) {
