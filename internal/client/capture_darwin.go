@@ -349,10 +349,11 @@ func (a *LocalApp) CaptureController(source *darwin.Adapter) *ingest.Controller 
 		}
 		pipeline.VisualAdmission = nativeCaptureVisualAdmission(a.Client.preferences)
 		sink := &nativeCaptureCommitSink{store: a.store, preferences: a.Client.preferences}
-		service, err := ingest.NewWithActivityAndObservationNotify(pipeline, sink, a.activity, sink, a.activityEpoch, slog.Default(), a.Client.NotifyCaptureChanged, a.notifyChronicleEvidence)
+		service, err := ingest.NewWithActivityAndObservationNotify(pipeline, sink, a.activity, sink, a.activityEpoch, slog.Default(), a.Client.NotifyCaptureChanged, a.notifyCapturedObservation)
 		if err != nil {
 			return nil, err
 		}
+		service.SetChronicleObservationNotify(a.notifyAcquiredChronicleEvidence)
 		service.SetCaptureCycleNotify(a.Client.NotifyCaptureStateChanged)
 		service.SetHealthNotify(a.Client.setCaptureHealth)
 		service.SetDocumentNotify(a.notifyDocumentEvidence)

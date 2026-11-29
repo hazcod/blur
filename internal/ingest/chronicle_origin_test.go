@@ -93,3 +93,66 @@ func TestBoundedCaptureDeletionDuringReadCannotRetagOldEvidence(t *testing.T) {
 		t.Fatalf("later real visit not tagged: %v %v", found, err)
 	}
 }
+
+func TestChronicleNotificationUsesCommittedPreReadReceiptForEachVisit(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	o, _ := capture.SanitizeObservation("reader.app", "example.com", "A page revisited after deleting its recap", 512)
+	source := &eventSource{probe: platform.CaptureProbe{TargetID: "opaque", AppID: o.AppID()}, events: make(chan platform.CaptureEvent)}
+	service, err := newService(source, captureFunc(func(context.Context) (capture.SanitizedObservation, error) { return o, nil }), store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipts []*chronicle.AcquisitionReceipt
+	service.SetChronicleObservationNotify(func(_ capture.SanitizedObservation, _ time.Time, receipt *chronicle.AcquisitionReceipt) {
+		receipts = append(receipts, receipt)
+	})
+	if err := service.captureCurrent(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(receipts) != 1 || receipts[0] == nil {
+		t.Fatalf("first visit missing receipt: %+v", receipts)
+	}
+	if err := store.DeleteChronicle(ctx, receipts[0].Generation.HourID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.captureCurrent(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(receipts) != 2 || receipts[1] != nil {
+		t.Fatalf("stale cached receipt was authorized: %+v", receipts)
+	}
+	if err := service.captureCurrent(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(receipts) != 3 || receipts[2] == nil || receipts[2].Generation == receipts[0].Generation {
+		t.Fatalf("later revisit missing new receipt: %+v", receipts)
+	}
+}
+
+func TestChronicleNotificationDoesNotAuthorizeUnavailableOrigin(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	o, _ := capture.SanitizeObservation("reader.app", "example.com", "A saved page with no origin authority", 512)
+	source := &eventSource{probe: platform.CaptureProbe{TargetID: "opaque", AppID: o.AppID()}, events: make(chan platform.CaptureEvent)}
+	service, err := newService(source, captureFunc(func(context.Context) (capture.SanitizedObservation, error) { return o, nil }), unavailableOriginSink{store}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	service.SetChronicleObservationNotify(func(_ capture.SanitizedObservation, _ time.Time, receipt *chronicle.AcquisitionReceipt) {
+		called = true
+		if receipt != nil {
+			t.Error("unavailable receipt authorized")
+		}
+	})
+	if err := service.captureCurrent(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("missing limited-coverage notification")
+	}
+	if _, found, err := store.GetObservation(ctx, o.ContentID()); err != nil || !found {
+		t.Fatalf("source not saved: %v %v", found, err)
+	}
+}

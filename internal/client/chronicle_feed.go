@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
@@ -17,15 +18,19 @@ type capturedEvidence struct {
 	evidence   chronicle.Evidence
 	at         time.Time
 	generation uint64
+	acquired   *chronicle.GenerationReceipt
+	protected  bool
 }
 
 // chronicleFeed is an event-fed, memory-bounded bridge. It retains only
 // explicitly opted-in sanitized evidence until the next observed hour; it
 // neither polls nor reads other applications or stored history.
 type chronicleFeed struct {
-	mu      sync.Mutex
-	worker  *chronicle.Worker
-	current *chronicle.Hour
+	mu               sync.Mutex
+	worker           *chronicle.Worker
+	current          *chronicle.Hour
+	currentAcquired  bool
+	currentProtected bool
 	// A conservative time range preserves queue-overflow coverage even before
 	// the first queued event has been accepted, using fixed memory.
 	limitedStart      time.Time
@@ -56,6 +61,8 @@ func (f *chronicleFeed) Purge() {
 	}
 	f.mu.Lock()
 	f.current = nil
+	f.currentAcquired = false
+	f.currentProtected = false
 	f.cancelCapturesLocked()
 	f.limitedStart, f.limitedEnd = time.Time{}, time.Time{}
 	if f.timer != nil {
@@ -109,6 +116,8 @@ func (f *chronicleFeed) SetWorker(w *chronicle.Worker) {
 	if f.worker != w {
 		f.cancelCapturesLocked()
 		f.current = nil
+		f.currentAcquired = false
+		f.currentProtected = false
 		f.limitedStart, f.limitedEnd = time.Time{}, time.Time{}
 		if f.timer != nil {
 			f.timer.Stop()
@@ -148,6 +157,42 @@ func (f *chronicleFeed) Add(observation capture.SanitizedObservation, at time.Ti
 		slog.Debug("chronicle evidence skipped", "result", "bounded_queue_full")
 	}
 }
+
+// AddAcquired binds a committed visit to the fence obtained before its read.
+// A missing origin keeps the source searchable but marks recap coverage limited.
+func (f *chronicleFeed) AddAcquired(observation capture.SanitizedObservation, at time.Time, origin *chronicle.AcquisitionReceipt) {
+	if f == nil || at.IsZero() {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.worker == nil {
+		return
+	}
+	start := at.UTC().Truncate(time.Hour)
+	if origin == nil || origin.Generation.HourID != "hour:"+start.Format("20060102T15Z") || origin.NotBefore.IsZero() || at.Before(origin.NotBefore) || !origin.NotBefore.UTC().Truncate(time.Hour).Equal(start) {
+		f.markLimitedLocked(at)
+		return
+	}
+	evidence, err := chronicle.NewEvidence(observation, at.UTC(), chronicleSalience(observation))
+	if err != nil {
+		f.markLimitedLocked(at)
+		return
+	}
+	receipt := origin.Generation
+	select {
+	case f.queue <- capturedEvidence{evidence: evidence, at: at.UTC(), generation: f.generation, acquired: &receipt, protected: origin.ExplicitGlobal != 0 || origin.ExplicitHour != 0}:
+	default:
+		f.markLimitedLocked(at)
+	}
+}
+
+// Generations are monotone for one store and hour. Incomparable receipts are
+// never combined; older queued items cannot displace a newer buffered visit.
+func newerChronicleGeneration(a, b *chronicle.GenerationReceipt) bool {
+	return a != nil && b != nil && a.HourID == b.HourID && a.Store == b.Store && a.Global >= b.Global && a.Hour >= b.Hour && (a.Global > b.Global || a.Hour > b.Hour)
+}
+
 func (f *chronicleFeed) run() {
 	defer close(f.done)
 	for {
@@ -176,6 +221,8 @@ func (f *chronicleFeed) accept(item capturedEvidence) {
 	}
 	if worker == nil {
 		f.current = nil
+		f.currentAcquired = false
+		f.currentProtected = false
 		f.mu.Unlock()
 		return
 	}
@@ -183,15 +230,48 @@ func (f *chronicleFeed) accept(item capturedEvidence) {
 		f.mu.Unlock()
 		return
 	}
+	if f.current != nil && !at.Before(f.current.Start) && at.Before(f.current.End) {
+		if item.acquired == nil && f.currentProtected {
+			f.markLimitedLocked(at)
+			f.mu.Unlock()
+			return
+		}
+		if item.acquired != nil {
+			if newerChronicleGeneration(item.acquired, f.current.Generation) || !f.currentAcquired && item.protected && sameChronicleGeneration(item.acquired, f.current.Generation) {
+				// Drop the stale/unverified buffered hour; never carry its
+				// evidence into a newer deletion generation.
+				if f.timer != nil {
+					f.timer.Stop()
+					f.timer = nil
+				}
+				f.current = nil
+				f.currentAcquired = false
+				f.currentProtected = false
+				f.markLimitedLocked(at)
+			} else if !sameChronicleGeneration(item.acquired, f.current.Generation) {
+				f.markLimitedLocked(at)
+				f.mu.Unlock()
+				return
+			} else if !f.currentAcquired {
+				// Same unprotected generation: preserve earlier multipart or
+				// Safari evidence and treat the buffer as acquired henceforth.
+				f.currentAcquired = true
+			}
+		}
+	}
 	var receipt *chronicle.GenerationReceipt
-	if f.current == nil || !at.Before(f.current.End) {
+	if item.acquired != nil {
+		copy := *item.acquired
+		receipt = &copy
+	}
+	if receipt == nil && (f.current == nil || !at.Before(f.current.End)) {
 		// This runs on the feed worker, not the capture callback. Do not hold
 		// the feed lock over storage I/O; a concurrent purge or worker change
 		// invalidates the item before it can enter a new buffered hour.
 		generation := f.generation
 		f.mu.Unlock()
 		var err error
-		receipt, err = worker.BeginHourGeneration(f.ctx, start)
+		receipt, err = worker.BeginUnverifiedHourGeneration(f.ctx, start)
 		f.mu.Lock()
 		if f.generation != generation || f.worker != worker || f.ctx.Err() != nil {
 			f.mu.Unlock()
@@ -202,9 +282,19 @@ func (f *chronicleFeed) accept(item capturedEvidence) {
 			f.mu.Unlock()
 			return
 		}
+		// Another producer may have installed an hour while storage was read.
+		// Never append the old unverified item to its protected/newer fence.
+		if f.current != nil && !at.Before(f.current.Start) && at.Before(f.current.End) &&
+			(f.currentProtected || !sameChronicleGeneration(receipt, f.current.Generation)) {
+			f.markLimitedLocked(at)
+			f.mu.Unlock()
+			return
+		}
 	}
 	if f.current == nil {
 		f.current = &chronicle.Hour{Start: start, End: start.Add(time.Hour), Generation: receipt, SourceLimitReached: f.sourceLimitReachedLocked(start)}
+		f.currentAcquired = item.acquired != nil
+		f.currentProtected = item.protected
 		f.appendEvidence(item)
 		f.startBoundaryTimerLocked()
 		f.mu.Unlock()
@@ -223,6 +313,8 @@ func (f *chronicleFeed) accept(item capturedEvidence) {
 			f.timer = nil
 		}
 		f.current = &chronicle.Hour{Start: start, End: start.Add(time.Hour), Generation: receipt, SourceLimitReached: f.sourceLimitReachedLocked(start)}
+		f.currentAcquired = item.acquired != nil
+		f.currentProtected = item.protected
 		f.appendEvidence(item)
 		f.startBoundaryTimerLocked()
 		f.mu.Unlock()
@@ -263,6 +355,8 @@ func (f *chronicleFeed) closeCurrent(now time.Time) {
 	hour.SourceLimitReached = hour.SourceLimitReached || f.capturePendingForHourLocked(hour.Start, hour.End)
 	worker := f.worker
 	f.current = nil
+	f.currentAcquired = false
+	f.currentProtected = false
 	f.timer = nil
 	f.mu.Unlock()
 	f.schedule(worker, hour)
@@ -290,6 +384,13 @@ func (f *chronicleFeed) appendEvidence(item capturedEvidence) {
 		return
 	}
 	f.current.Evidence = append(f.current.Evidence, item.evidence)
+	sort.Slice(f.current.Evidence, func(i, j int) bool {
+		left, right := f.current.Evidence[i], f.current.Evidence[j]
+		if !left.At.Equal(right.At) {
+			return left.At.Before(right.At)
+		}
+		return left.SourceID() < right.SourceID()
+	})
 }
 func chronicleSalience(observation capture.SanitizedObservation) uint8 {
 	value := len(observation.Text()) / 128
@@ -310,6 +411,8 @@ func (f *chronicleFeed) Close() {
 		f.timer = nil
 	}
 	f.current = nil
+	f.currentAcquired = false
+	f.currentProtected = false
 	f.limitedStart, f.limitedEnd = time.Time{}, time.Time{}
 	f.worker = nil
 	f.cancelCapturesLocked()
@@ -338,6 +441,16 @@ func (r sourceVerifiedRepository) BeginChronicleGeneration(ctx context.Context, 
 		return chronicle.GenerationReceipt{}, chronicle.ErrWorkerUnavailable
 	}
 	return inner.BeginChronicleGeneration(ctx, hour)
+}
+
+// Unverified feed inputs may use only hours with no known explicit deletion.
+func (r sourceVerifiedRepository) BeginUnverifiedChronicleGeneration(ctx context.Context, start time.Time) (chronicle.GenerationReceipt, error) {
+	if inner, ok := r.inner.(interface {
+		BeginUnverifiedChronicleGeneration(context.Context, time.Time) (chronicle.GenerationReceipt, error)
+	}); ok {
+		return inner.BeginUnverifiedChronicleGeneration(ctx, start)
+	}
+	return chronicle.GenerationReceipt{}, chronicle.ErrWorkerUnavailable
 }
 
 func (r sourceVerifiedRepository) PutChronicleGeneration(ctx context.Context, summary chronicle.Summary, receipt chronicle.GenerationReceipt) error {

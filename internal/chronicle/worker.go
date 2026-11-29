@@ -300,6 +300,25 @@ func (w *Worker) BeginHourGeneration(ctx context.Context, start time.Time) (*Gen
 	return w.generationReceipt(ctx, id)
 }
 
+// BeginUnverifiedHourGeneration rejects unverified feed inputs when the
+// repository knows that this hour was explicitly erased. The returned fence
+// still prevents deletion after this check and before publication.
+func (w *Worker) BeginUnverifiedHourGeneration(ctx context.Context, start time.Time) (*GenerationReceipt, error) {
+	if w == nil || ctx == nil || ctx.Err() != nil || !w.enabled() {
+		return nil, ErrWorkerDisabled
+	}
+	if repository, ok := w.repository.(interface {
+		BeginUnverifiedChronicleGeneration(context.Context, time.Time) (GenerationReceipt, error)
+	}); ok {
+		receipt, err := repository.BeginUnverifiedChronicleGeneration(ctx, start)
+		if err != nil {
+			return nil, err
+		}
+		return &receipt, nil
+	}
+	return nil, ErrWorkerUnavailable
+}
+
 func (w *Worker) receiptForHour(ctx context.Context, hour string, acquired *GenerationReceipt) (*GenerationReceipt, error) {
 	if acquired == nil {
 		return w.generationReceipt(ctx, hour)

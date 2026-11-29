@@ -210,3 +210,7 @@ func (r *feedRepo) PutChronicleGeneration(ctx context.Context, summary chronicle
 	}
 	return r.PutChronicle(ctx, summary)
 }
+
+func (r *feedRepo) BeginUnverifiedChronicleGeneration(ctx context.Context, start time.Time) (chronicle.GenerationReceipt, error) {
+	return r.BeginChronicleGeneration(ctx, "hour:"+start.UTC().Format("20060102T15Z"))
+}

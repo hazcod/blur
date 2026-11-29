@@ -73,10 +73,15 @@ explicit deletions, closed-hour recovery selects matching observation origins
 before ranking, preserves the original generation fence across bounded scan
 retries, and conservatively reports limited coverage. Unrelated writes can
 force a retry; under sustained churn delayed capture rotates behind other queued jobs and startup
-recovery retries a bounded number of times before skipping that hour. Multipart and Safari capture do not yet
-attach origin, so filtered recovery withholds them. The live feed still needs
-exact acquisition identities carried through all model inputs and atomically
-validated on publication; a source ID or timestamp alone is insufficient.
+recovery retries a bounded number of times before skipping that hour. Bounded native visits now carry their pre-read generation into the live feed,
+including repeat visits. Missing or stale origin leaves capture searchable but
+marks the recap limited. The live feed checks known explicit deletion intent
+before allowing an unverified item to start an hour, and never combines such
+an item with a protected post-deletion buffer. Multipart and Safari capture
+do not yet attach origin, so both filtered recovery and post-deletion live
+hours withhold them. Exact acquisition identities still need to accompany all
+model inputs and be validated atomically at publication; a source ID or
+timestamp alone is insufficient.
 Already-recreated recaps and derived rollups need cleanup, older schema-19
 readers can bypass the new selection behavior, and pre-schema-18 deletion
 intent is unknown. Source-deletion ordering during acquisition is also open.

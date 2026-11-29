@@ -13,6 +13,7 @@ import (
 	"github.com/hazcod/blur/internal/acceptance"
 	"github.com/hazcod/blur/internal/activity"
 	"github.com/hazcod/blur/internal/capture"
+	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/deletion"
 	"github.com/hazcod/blur/internal/knowledge/enrich"
 	"github.com/hazcod/blur/internal/notes"
@@ -283,17 +284,27 @@ func classifyStoreOpenError(err error) error {
 	return ErrNotConfigured
 }
 
-func (a *LocalApp) notifyChronicleEvidence(observation capture.SanitizedObservation, at time.Time) {
+func (a *LocalApp) notifyCapturedObservation(observation capture.SanitizedObservation, at time.Time) {
 	if a != nil && a.Client != nil {
 		a.Client.RememberCapturedApp(observation)
-	}
-	if a != nil && a.chronicleFeed != nil {
-		a.chronicleFeed.Add(observation, at)
 	}
 	if a != nil {
 		a.exactIndex.Wake()
 		a.memoryIndex.NotifySource(observation.ContentID())
 		a.localAI.NotifyLibrarySource(observation.ContentID())
+	}
+}
+
+func (a *LocalApp) notifyChronicleEvidence(observation capture.SanitizedObservation, at time.Time) {
+	a.notifyCapturedObservation(observation, at)
+	if a != nil && a.chronicleFeed != nil {
+		a.chronicleFeed.Add(observation, at)
+	}
+}
+
+func (a *LocalApp) notifyAcquiredChronicleEvidence(observation capture.SanitizedObservation, at time.Time, receipt *chronicle.AcquisitionReceipt) {
+	if a != nil && a.chronicleFeed != nil {
+		a.chronicleFeed.AddAcquired(observation, at, receipt)
 	}
 }
 

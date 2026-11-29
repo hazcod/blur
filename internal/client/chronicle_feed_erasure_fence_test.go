@@ -126,3 +126,7 @@ func TestLiveFeedPurgeDoesNotWaitForGenerationReceipt(t *testing.T) {
 		t.Fatal("stale evidence survived purge")
 	}
 }
+
+func (r *blockingGenerationFeedRepo) BeginUnverifiedChronicleGeneration(ctx context.Context, start time.Time) (chronicle.GenerationReceipt, error) {
+	return r.BeginChronicleGeneration(ctx, "hour:"+start.UTC().Format("20060102T15Z"))
+}

@@ -24,10 +24,11 @@ func (a *LocalApp) CaptureController(source *platformlinux.Adapter) *ingest.Cont
 			return nil, err
 		}
 		pipeline := capture.NewLinuxPipeline(source, capture.DefaultLimits(), captureExclusionsFromPreferences(config), nil)
-		service, err := ingest.NewWithActivityAndObservationNotify(pipeline, a.store, a.activity, a.store, a.activityEpoch, slog.Default(), a.Client.NotifyCaptureChanged, a.notifyChronicleEvidence)
+		service, err := ingest.NewWithActivityAndObservationNotify(pipeline, a.store, a.activity, a.store, a.activityEpoch, slog.Default(), a.Client.NotifyCaptureChanged, a.notifyCapturedObservation)
 		if err != nil {
 			return nil, err
 		}
+		service.SetChronicleObservationNotify(a.notifyAcquiredChronicleEvidence)
 		service.SetHealthNotify(a.Client.setCaptureHealth)
 		service.SetPeriodicRefresh(6 * time.Second)
 		return service.Run, nil

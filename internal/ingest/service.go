@@ -55,29 +55,30 @@ type ActivitySink interface {
 // focus events. The durable store's atomic duplicate rejection is the final
 // deduplication authority across restarts.
 type Service struct {
-	source          platform.CaptureSource
-	capture         Capturer
-	document        capture.DocumentJob
-	onDocument      func(capture.CaptureSummary, bool)
-	sink            ObservationSink
-	logger          *slog.Logger
-	activity        *activity.Engine
-	activitySink    ActivitySink
-	activityEpoch   time.Time
-	pendingActivity []activity.Segment
-	activityReplay  bool
-	onChange        func()
-	onObservation   func(capture.SanitizedObservation, time.Time)
-	onCaptureCycle  func()
-	onHealth        func(Health)
-	health          Health
-	refreshInterval time.Duration
-	started         atomic.Bool
-	lastContentID   string // Run is the sole writer; this stores a hash, never captured text.
-	persisted       atomic.Uint64
-	duplicates      atomic.Uint64
-	skipped         atomic.Uint64
-	droppedShort    atomic.Uint64
+	source                 platform.CaptureSource
+	capture                Capturer
+	document               capture.DocumentJob
+	onDocument             func(capture.CaptureSummary, bool)
+	sink                   ObservationSink
+	logger                 *slog.Logger
+	activity               *activity.Engine
+	activitySink           ActivitySink
+	activityEpoch          time.Time
+	pendingActivity        []activity.Segment
+	activityReplay         bool
+	onChange               func()
+	onObservation          func(capture.SanitizedObservation, time.Time)
+	onChronicleObservation func(capture.SanitizedObservation, time.Time, *chronicle.AcquisitionReceipt)
+	onCaptureCycle         func()
+	onHealth               func(Health)
+	health                 Health
+	refreshInterval        time.Duration
+	started                atomic.Bool
+	lastContentID          string // Run is the sole writer; this stores a hash, never captured text.
+	persisted              atomic.Uint64
+	duplicates             atomic.Uint64
+	skipped                atomic.Uint64
+	droppedShort           atomic.Uint64
 }
 
 // SetCaptureCycleNotify registers a non-blocking callback after each
@@ -87,6 +88,16 @@ func (s *Service) SetCaptureCycleNotify(notify func()) {
 		return
 	}
 	s.onCaptureCycle = notify
+}
+
+// SetChronicleObservationNotify reports each committed bounded visit, including
+// revisits. A nil receipt means the source was saved without proven origin.
+// Configure before Run; the callback must be nonblocking.
+func (s *Service) SetChronicleObservationNotify(notify func(capture.SanitizedObservation, time.Time, *chronicle.AcquisitionReceipt)) {
+	if s == nil || s.started.Load() {
+		return
+	}
+	s.onChronicleObservation = notify
 }
 
 // SetPeriodicRefresh enables a bounded fallback for content changes that do
@@ -410,6 +421,7 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 	partial = observation.Truncated()
 	contentID := observation.ContentID()
 	newObservation := false
+	originEligible := false
 	observedAt := time.Now()
 	capturedAt := observedAt.UTC()
 	if contentID == s.lastContentID {
@@ -418,7 +430,7 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 	} else {
 		var putErr error
 		if originCapable {
-			_, putErr = originSink.PutObservationAtWithChronicleOrigin(ctx, observation, capturedAt, origin)
+			originEligible, putErr = originSink.PutObservationAtWithChronicleOrigin(ctx, observation, capturedAt, origin)
 		} else if timestamped, ok := s.sink.(interface {
 			PutObservationAt(context.Context, capture.SanitizedObservation, time.Time) error
 		}); ok {
@@ -458,7 +470,7 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 		var sightingSupported bool
 		if originCapable {
 			sightingSupported = true
-			_, sightingErr = originSink.RecordObservationSightingWithChronicleOrigin(ctx, observation, capturedAt, origin)
+			originEligible, sightingErr = originSink.RecordObservationSightingWithChronicleOrigin(ctx, observation, capturedAt, origin)
 		} else if recorder, ok := s.sink.(interface {
 			RecordObservationSighting(context.Context, capture.SanitizedObservation, time.Time) error
 		}); ok {
@@ -501,6 +513,14 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 	}
 	if newObservation && s.onObservation != nil {
 		s.onObservation(observation.Clone(), capturedAt)
+	}
+	if (newObservation || sightingSaved) && s.onChronicleObservation != nil {
+		var committed *chronicle.AcquisitionReceipt
+		if originEligible {
+			copy := origin
+			committed = &copy
+		}
+		s.onChronicleObservation(observation.Clone(), capturedAt, committed)
 	}
 	return nil
 }

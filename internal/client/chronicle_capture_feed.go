@@ -119,7 +119,7 @@ func (f *chronicleFeed) AddSourceEvidence(source capture.Evidence, at time.Time)
 		return
 	}
 	select {
-	case f.queue <- capturedEvidence{e, at.UTC(), f.generation}:
+	case f.queue <- capturedEvidence{evidence: e, at: at.UTC(), generation: f.generation}:
 	default:
 		f.markLimitedLocked(at)
 	}
@@ -187,7 +187,7 @@ func (f *chronicleFeed) processCapture() {
 	}
 	f.wakeCapturesLocked()
 	f.mu.Unlock()
-	f.accept(capturedEvidence{projected, job.at, generation})
+	f.accept(capturedEvidence{evidence: projected, at: job.at, generation: generation})
 }
 
 func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCaptureJob, generation uint64) {

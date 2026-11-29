@@ -54,6 +54,27 @@ func (s *Store) chronicleAcquisitionReceiptReader(r bolt.Reader, notBefore time.
 	return chronicle.AcquisitionReceipt{Generation: generation, ExplicitGlobal: global, ExplicitHour: local, NotBefore: notBefore}, nil
 }
 
+// BeginUnverifiedChronicleGeneration checks known deletion intent without
+// claiming that previously read content has an acquisition receipt.
+func (s *Store) BeginUnverifiedChronicleGeneration(ctx context.Context, start time.Time) (chronicle.GenerationReceipt, error) {
+	if ctx == nil || start.IsZero() || start.Location() != time.UTC || !start.Equal(start.Truncate(time.Hour)) {
+		return chronicle.GenerationReceipt{}, &storage.StoreError{Code: storage.Invalid}
+	}
+	var generation chronicle.GenerationReceipt
+	err := s.view(ctx, func(r bolt.Reader) error {
+		snapshot, err := s.chronicleAcquisitionReceiptReader(r, start)
+		if err != nil {
+			return err
+		}
+		if snapshot.ExplicitGlobal != 0 || snapshot.ExplicitHour != 0 {
+			return chronicle.ErrGenerationSuperseded
+		}
+		generation = snapshot.Generation
+		return nil
+	})
+	return generation, err
+}
+
 // TryChronicleAcquisition never touches storage or waits for store locks. A
 // stale cached receipt is safe only because every provenance write rechecks it
 // against current epochs in its own transaction.
