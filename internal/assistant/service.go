@@ -448,45 +448,16 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 	if err != nil {
 		return Result{}, err
 	}
-	var packed PackedContext
-	var conversationTurns, conversationTruncated int
-	var inputTokens int
-	byteBudget := inputBudget
 	subjects := technicalContextSubjects(plan, evidence)
-	for attempt := 0; ; attempt++ {
-		var memory memoryContext
-		memory, err = packMemoryConversationWithOptions(question, evidence, personal.WritingRules, previous, byteBudget, contextOptions{balanced: plan.Kind == KindRecap || retrieval.Diagnosis.VoiceRequested || len(subjects) > 0, sampled: retrieval.Diagnosis.RecapSampled, chronological: plan.Kind == KindRecap && retrieval.Diagnosis.Chronological, technicalSubjects: subjects})
-		packed = memory.PackedContext
-		conversationTurns, conversationTruncated = memory.Turns, memory.ConversationTruncated
-		if err != nil {
-			if attempt > 0 {
-				return Result{}, ErrTokenBudget
-			}
-			return Result{}, err
-		}
-		if counter, ok := s.counter.(memoryInputBudgetCounter); ok {
-			inputTokens, err = counter.CountMemoryInputTokensWithinBudget(ctx, packed.System, packed.User, inputBudget)
-		} else if counter, ok := s.counter.(interface {
-			CountMemoryInputTokens(context.Context, string, string) (int, error)
-		}); ok {
-			inputTokens, err = counter.CountMemoryInputTokens(ctx, packed.System, packed.User)
-		} else {
-			inputTokens, err = s.counter.CountInputTokens(ctx, packed.System, packed.User)
-		}
-		if err != nil {
-			return Result{}, err
-		}
-		if inputTokens < 0 {
-			return Result{}, ErrTokenBudget
-		}
-		if inputTokens <= inputBudget {
-			break
-		}
-		if attempt >= MaxEvidenceItems || inputTokens-inputBudget >= byteBudget {
-			return Result{}, ErrTokenBudget
-		}
-		byteBudget -= inputTokens - inputBudget
+	packMemory := func(byteBudget, evidenceBudget int) (memoryContext, error) {
+		return packMemoryConversationWithOptions(question, evidence, personal.WritingRules, previous, byteBudget, contextOptions{balanced: plan.Kind == KindRecap || retrieval.Diagnosis.VoiceRequested || len(subjects) > 0, sampled: retrieval.Diagnosis.RecapSampled, chronological: plan.Kind == KindRecap && retrieval.Diagnosis.Chronological, technicalSubjects: subjects, evidenceBytes: evidenceBudget})
 	}
+	memory, inputTokens, err := prepareMemoryInput(ctx, s.counter, inputBudget, MaxEvidenceItems, packMemory)
+	if err != nil {
+		return Result{}, err
+	}
+	packed := memory.PackedContext
+	conversationTurns, conversationTruncated := memory.Turns, memory.ConversationTruncated
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -539,37 +510,12 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 				retrieval.Diagnosis.VoiceRecallLimited = retrieval.Diagnosis.VoiceRecallLimited || expanded.Diagnosis.VoiceRecallLimited
 				evidence = append(evidence, expanded.Evidence...)
 				subjects = technicalContextSubjects(plan, evidence)
-				byteBudget = inputBudget
-				for attempt := 0; ; attempt++ {
-					memory, packErr := packMemoryConversationWithOptions(question, evidence, personal.WritingRules, previous, byteBudget, contextOptions{balanced: plan.Kind == KindRecap || retrieval.Diagnosis.VoiceRequested || len(subjects) > 0, sampled: retrieval.Diagnosis.RecapSampled, chronological: plan.Kind == KindRecap && retrieval.Diagnosis.Chronological, technicalSubjects: subjects})
-					if packErr != nil {
-						return Result{}, packErr
-					}
-					packed = memory.PackedContext
-					conversationTurns, conversationTruncated = memory.Turns, memory.ConversationTruncated
-					if counter, ok := s.counter.(memoryInputBudgetCounter); ok {
-						inputTokens, err = counter.CountMemoryInputTokensWithinBudget(ctx, packed.System, packed.User, inputBudget)
-					} else if counter, ok := s.counter.(interface {
-						CountMemoryInputTokens(context.Context, string, string) (int, error)
-					}); ok {
-						inputTokens, err = counter.CountMemoryInputTokens(ctx, packed.System, packed.User)
-					} else {
-						inputTokens, err = s.counter.CountInputTokens(ctx, packed.System, packed.User)
-					}
-					if err != nil {
-						return Result{}, err
-					}
-					if inputTokens < 0 {
-						return Result{}, ErrTokenBudget
-					}
-					if inputTokens <= inputBudget {
-						break
-					}
-					if attempt >= MaxEvidenceItems || inputTokens-inputBudget >= byteBudget {
-						return Result{}, ErrTokenBudget
-					}
-					byteBudget -= inputTokens - inputBudget
+				memory, inputTokens, err = prepareMemoryInput(ctx, s.counter, inputBudget, MaxEvidenceItems, packMemory)
+				if err != nil {
+					return Result{}, err
 				}
+				packed = memory.PackedContext
+				conversationTurns, conversationTruncated = memory.Turns, memory.ConversationTruncated
 				if err := ctx.Err(); err != nil {
 					return Result{}, err
 				}

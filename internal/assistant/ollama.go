@@ -125,12 +125,29 @@ func (g *OllamaGenerator) ContextTokenLimit(ctx context.Context) (int, error) {
 	return model.CompletionContextLimit(ctx, g.client)
 }
 
+// MemoryInputByteLimit is nonzero only when the provider can independently
+// enforce its wire and tokenizer budgets for an expanded evidence request.
+func (g *OllamaGenerator) MemoryInputByteLimit() int {
+	if g == nil || g.client == nil {
+		return 0
+	}
+	if adaptive, ok := g.client.(interface{ AdaptiveInputByteLimit() int }); ok {
+		return adaptive.AdaptiveInputByteLimit()
+	}
+	return 0
+}
+
 func (g *OllamaGenerator) Generate(ctx context.Context, packed PackedContext, maxOutputTokens int) (ModelAnswer, error) {
-	if g == nil || g.client == nil || ctx == nil || ctx.Err() != nil || maxOutputTokens < 1 || maxOutputTokens > MaxAnswerTokens || packed.System == "" || packed.User == "" || len(packed.SourceIDs) == 0 || len(packed.SourceIDs) > packedEvidenceLimit(packed) || packed.InputBytes != len(packed.System)+len(packed.User) || packed.InputBytes+maxOutputTokens+PromptTemplateReserve > ContextTokenLimit || !validPackedSources(packed.SourceIDs) {
+	if g == nil || g.client == nil || ctx == nil || ctx.Err() != nil || maxOutputTokens < 1 || maxOutputTokens > MaxAnswerTokens || packed.System == "" || packed.User == "" || len(packed.SourceIDs) == 0 || len(packed.SourceIDs) > packedEvidenceLimit(packed) || packed.InputBytes != len(packed.System)+len(packed.User) || !validPackedSources(packed.SourceIDs) {
 		if ctx != nil && ctx.Err() != nil {
 			return ModelAnswer{}, ctx.Err()
 		}
 		return ModelAnswer{}, ErrContext
+	}
+	if packed.InputBytes+maxOutputTokens+PromptTemplateReserve > ContextTokenLimit {
+		if limit := g.MemoryInputByteLimit(); limit <= 0 || limit > model.MaxRequestBytes || packed.InputBytes > limit {
+			return ModelAnswer{}, ErrContext
+		}
 	}
 	request, err := g.memoryRequest(packed.System, packed.User)
 	if err != nil {

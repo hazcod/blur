@@ -118,7 +118,7 @@ func invalidGeneratedEvidence(ctx context.Context, question string, plan Plan, e
 // carry cancellation, consent, deletion or another failure and must propagate.
 func invalidGroundedResponse(err error) bool {
 	switch err {
-	case ErrGeneratorResponse, ErrAnswer, model.ErrAppleResponse, model.ErrOllamaResponse, model.ErrCompatibleResponse, model.ErrAnthropicResponse:
+	case ErrGeneratorResponse, ErrAnswer, model.ErrAppleResponse, model.ErrAppleInvalidOutput, model.ErrOllamaResponse, model.ErrCompatibleResponse, model.ErrAnthropicResponse:
 		return true
 	default:
 		return false

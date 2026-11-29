@@ -19,13 +19,42 @@ type appleVoiceNativeDiagnostic struct {
 	model.LocalCompletion
 	response  model.Response
 	responses []model.Response
+	request   model.Request
 }
 
 func (c *appleVoiceNativeDiagnostic) Generate(ctx context.Context, request model.Request) (model.Response, error) {
+	c.request = request
 	response, err := c.LocalCompletion.Generate(ctx, request)
 	c.response = response
 	c.responses = append(c.responses, response)
 	return response, err
+}
+
+func (c *appleVoiceNativeDiagnostic) AdaptiveInputByteLimit() int {
+	if adaptive, ok := c.LocalCompletion.(interface{ AdaptiveInputByteLimit() int }); ok {
+		return adaptive.AdaptiveInputByteLimit()
+	}
+	return 0
+}
+
+func TestAppleNativeSyntheticLongEvidenceUsesAvailableContext(t *testing.T) {
+	if os.Getenv("BLUR_TEST_APPLE_HELPER") == "" {
+		t.Skip("requires the canonical helper beside the test binary")
+	}
+	generator, err := NewAppleGenerator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	diagnostic := &appleVoiceNativeDiagnostic{LocalCompletion: generator.client}
+	generator.client = diagnostic
+	id := strings.Repeat("a", 64)
+	text := strings.Repeat("Routine planning review completed. ", 220) + " Final decision: Mira owns the rollout."
+	evidence := []Evidence{{SourceID: id, AppID: "com.example.synthetic", Text: text}}
+	result, err := NewService(&testRetriever{evidence: evidence}, generator, generator, ContextTokenLimit).Ask(t.Context(), "Who owns the rollout in my saved planning notes?")
+	t.Logf("synthetic long evidence: sent_bytes=%d input_tokens=%d truncated=%d", result.SentBytes, result.InputTokens, result.Truncated)
+	if err != nil || result.Answer.InsufficientEvidence || len(result.Sources) != 1 || result.Sources[0].SourceID != id || !strings.Contains(diagnostic.request.User, "Final decision: Mira owns the rollout.") || !strings.Contains(strings.ToLower(result.Answer.Text), "mira") {
+		t.Fatalf("native model did not receive and cite the long saved source: bytes=%d tokens=%d err=%v", result.SentBytes, result.InputTokens, err)
+	}
 }
 
 func TestAppleNativeSyntheticFillerTranscript(t *testing.T) {

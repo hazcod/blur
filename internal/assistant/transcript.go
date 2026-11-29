@@ -103,39 +103,12 @@ func prepareTranscriptInput(ctx context.Context, counter TokenCounter, contextLi
 	if err != nil {
 		return PackedContext{}, 0, err
 	}
-	byteBudget := inputBudget
-	var packed PackedContext
-	var inputTokens int
-	for attempt := 0; ; attempt++ {
-		packed, err = packContextWithOptions(transcriptSummaryQuestion, evidence, nil, byteBudget, contextOptions{transcript: true, repair: repair})
-		if err != nil {
-			if attempt > 0 {
-				return PackedContext{}, 0, ErrTokenBudget
-			}
-			return PackedContext{}, 0, err
-		}
-		if budgeted, ok := counter.(memoryInputBudgetCounter); ok {
-			inputTokens, err = budgeted.CountMemoryInputTokensWithinBudget(ctx, packed.System, packed.User, inputBudget)
-		} else if exact, ok := counter.(interface {
-			CountMemoryInputTokens(context.Context, string, string) (int, error)
-		}); ok {
-			inputTokens, err = exact.CountMemoryInputTokens(ctx, packed.System, packed.User)
-		} else {
-			inputTokens, err = counter.CountInputTokens(ctx, packed.System, packed.User)
-		}
-		if err != nil {
-			return PackedContext{}, 0, err
-		}
-		if inputTokens < 0 {
-			return PackedContext{}, 0, ErrTokenBudget
-		}
-		if inputTokens <= inputBudget {
-			break
-		}
-		if attempt >= MaxTranscriptItems || inputTokens-inputBudget >= byteBudget {
-			return PackedContext{}, 0, ErrTokenBudget
-		}
-		byteBudget -= inputTokens - inputBudget
+	memory, inputTokens, err := prepareMemoryInput(ctx, counter, inputBudget, MaxTranscriptItems, func(byteBudget, evidenceBudget int) (memoryContext, error) {
+		packed, err := packContextWithOptions(transcriptSummaryQuestion, evidence, nil, byteBudget, contextOptions{transcript: true, repair: repair, evidenceBytes: evidenceBudget})
+		return memoryContext{PackedContext: packed}, err
+	})
+	if err != nil {
+		return PackedContext{}, 0, err
 	}
-	return packed, inputTokens, nil
+	return memory.PackedContext, inputTokens, nil
 }

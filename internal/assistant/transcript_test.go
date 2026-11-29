@@ -46,6 +46,15 @@ func TestTranscriptSummaryDoesNotRepairRefusalOrCancellation(t *testing.T) {
 	}
 }
 
+func TestTranscriptSummaryRepairsMalformedAppleJSONWithBoundedAdmission(t *testing.T) {
+	g := &invalidAnswerGenerator{err: model.ErrAppleInvalidOutput}
+	evidence := transcriptEvidence(3)
+	result, err := NewService(nil, g, testCounter{tokens: 100}, ContextTokenLimit).SummarizeTranscript(context.Background(), evidence)
+	if !errors.Is(err, ErrSummaryInvalidResponse) || !errors.Is(err, model.ErrAppleInvalidOutput) || g.calls != 2 || result.GenerationIssue != GenerationInvalidResponse || result.SentItems != len(evidence) || !result.CoverageLimited || result.Answer.Text != "" || len(result.Sources) != 0 {
+		t.Fatalf("malformed Apple JSON lost bounded safe recovery: calls=%d sent=%d issue=%q err=%v", g.calls, result.SentItems, result.GenerationIssue, err)
+	}
+}
+
 func transcriptEvidence(n int) []Evidence {
 	evidence := make([]Evidence, n)
 	for i := range evidence {

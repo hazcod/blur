@@ -20,6 +20,8 @@ func logGroundedAnswerFailure(logger *slog.Logger, err error, sourceCount int) {
 		reason = "answer_validation"
 	case model.ErrAppleResponse:
 		reason = "apple_response"
+	case model.ErrAppleInvalidOutput:
+		reason = "apple_invalid_json"
 	case model.ErrOllamaResponse:
 		reason = "ollama_response"
 	case model.ErrCompatibleResponse:

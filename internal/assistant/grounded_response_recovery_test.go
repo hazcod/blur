@@ -77,7 +77,7 @@ func (g *invalidAnswerGenerator) Generate(context.Context, PackedContext, int) (
 }
 func TestInvalidAnswerRecoveryDoesNotHideCancellationOrProviderFailures(t *testing.T) {
 	denied := errors.New("synthetic policy revoked")
-	for _, expected := range []error{context.Canceled, context.DeadlineExceeded, denied, model.ErrAppleUnavailable, model.ErrAppleRefused, model.ErrAppleBudget, errors.Join(ErrAnswer, context.Canceled), errors.Join(ErrGeneratorResponse, denied)} {
+	for _, expected := range []error{context.Canceled, context.DeadlineExceeded, denied, model.ErrAppleUnavailable, model.ErrAppleRefused, model.ErrAppleBudget, errors.Join(ErrAnswer, context.Canceled), errors.Join(ErrGeneratorResponse, denied), errors.Join(model.ErrAppleInvalidOutput, context.Canceled)} {
 		g := &invalidAnswerGenerator{err: expected}
 		result, err := NewService(&testRetriever{evidence: integrityEvidence()}, g, testCounter{tokens: 100}, ContextTokenLimit).Ask(context.Background(), integrityQuestion)
 		if !errors.Is(err, expected) || result.Answer.Text != "" || g.calls != 1 {
@@ -100,7 +100,7 @@ func TestIntegrityEmailQuestionWithoutSourcesDoesNotGenerateOrInvent(t *testing.
 }
 
 func TestGroundedProviderInvalidResponseCodesRecoverWithoutAnotherInference(t *testing.T) {
-	for _, failure := range []error{ErrGeneratorResponse, ErrAnswer, model.ErrAppleResponse, model.ErrOllamaResponse, model.ErrCompatibleResponse, model.ErrAnthropicResponse} {
+	for _, failure := range []error{ErrGeneratorResponse, ErrAnswer, model.ErrAppleResponse, model.ErrAppleInvalidOutput, model.ErrOllamaResponse, model.ErrCompatibleResponse, model.ErrAnthropicResponse} {
 		g := &invalidAnswerGenerator{err: failure}
 		result, err := NewService(&testRetriever{evidence: integrityEvidence()}, g, testCounter{tokens: 100}, ContextTokenLimit).Ask(context.Background(), integrityQuestion)
 		if err != nil || !result.Direct || result.GenerationIssue != GenerationInvalidResponse || g.calls != 1 || strings.Contains(result.Answer.Text, "UNVERIFIED_PRIVATE_CLAIM") {

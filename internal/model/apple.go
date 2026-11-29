@@ -254,6 +254,15 @@ func (a *Apple) EstimateRequestTokens(input Request) (int, bool) {
 	return count, true
 }
 
+// AdaptiveInputByteLimit advertises the native helper's independent wire
+// limit. Callers must still count the complete request against model tokens.
+func (a *Apple) AdaptiveInputByteLimit() int {
+	if a == nil {
+		return 0
+	}
+	return MaxRequestBytes
+}
+
 func (a *Apple) Generate(ctx context.Context, input Request) (Response, error) {
 	format, err := appleRequestFormat(input, true)
 	if err != nil {

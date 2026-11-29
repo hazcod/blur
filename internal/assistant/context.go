@@ -158,6 +158,7 @@ func packContextWithBudget(question string, evidence []Evidence, rules []string,
 type contextOptions struct {
 	balanced, sampled, transcript, repair, chronological bool
 	technicalSubjects                                    []string
+	evidenceBytes                                        int
 }
 
 func packContextWithOptions(question string, evidence []Evidence, rules []string, inputLimit int, options contextOptions) (PackedContext, error) {
@@ -185,6 +186,10 @@ func packContextWithOptions(question string, evidence []Evidence, rules []string
 	seen := make(map[string]struct{}, min(len(evidence), itemLimit))
 	allowedSourceIDs := make([]string, 0, min(len(evidence), itemLimit))
 	used := ruleBytes
+	evidenceLimit := MaxEvidenceBytes
+	if options.evidenceBytes > evidenceLimit {
+		evidenceLimit = min(options.evidenceBytes, 32<<10)
+	}
 	limit := min(len(evidence), MaxEvidenceInput)
 	previousTranscriptApp := ""
 	for i := 0; i < limit; i++ {
@@ -202,11 +207,11 @@ func packContextWithOptions(question string, evidence []Evidence, rules []string
 			continue
 		}
 		seen[item.SourceID] = struct{}{}
-		if len(payload.Evidence) >= itemLimit || used >= MaxEvidenceBytes {
+		if len(payload.Evidence) >= itemLimit || used >= evidenceLimit {
 			payload.Omitted++
 			continue
 		}
-		available := MaxEvidenceBytes - used
+		available := evidenceLimit - used
 		if options.balanced {
 			if len(options.technicalSubjects) > 0 {
 				weight, remaining, weightErr := technicalPassageWeight(evidence[i:limit], options.technicalSubjects, seen, itemLimit-len(payload.Evidence))
