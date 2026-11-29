@@ -167,6 +167,14 @@ func TestNativeVisualWindowBindingRequiresExactAXMetadataWithoutReadingText(t *t
 			}
 			window := visualWindow()
 			switch scenario {
+			case "success", "secure", "no-secure-proof", "role", "sensitivity", "unknown-children", "stale-focus", "stale-focus-after-proof":
+				privacyErr := verifyRetainedAXPrivacy(context.Background(), api, 42, 77, DefaultLimits())
+				if (privacyErr == nil) != (scenario == "success") {
+					t.Fatalf("fresh AX privacy proof: scenario=%s err=%v", scenario, privacyErr)
+				}
+				focusReads = 0
+			}
+			switch scenario {
 			case "wrong-pid":
 				window.PID++
 			case "wrong-app":

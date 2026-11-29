@@ -357,3 +357,168 @@ func TestVisualFallbackNeverOutlivesParentCancellationDuringAXRead(t *testing.T)
 		t.Fatalf("cancelled AX read entered visual capture: calls=%d err=%v", calls, err)
 	}
 }
+
+func TestVisualFallbackPreservesEarlierAccessibilityText(t *testing.T) {
+	calls := 0
+	p := visualFixture("Exact AX heading: Ω", &calls)
+	base := p.Read
+	p.Read = func(ctx context.Context, probe platform.CaptureProbe, limits Limits) (rawFrame, error) {
+		frame, err := base(ctx, probe, limits)
+		frame.roots[0].children = []*rawNode{{role: "AXStaticText", declaredBytes: -1, boundedValue: true, value: func(context.Context, int) (string, error) {
+			return "", NativeReadError(ReadStageText, -25204)
+		}}}
+		return frame, err
+	}
+	got, err := p.Capture(context.Background())
+	if err != nil || calls != 1 || !strings.Contains(got.Text(), "Exact AX heading: Ω") || !strings.Contains(got.Text(), "Visible canvas text") || strings.Contains(got.Text(), "synthetic-secret") || !got.Truncated() {
+		t.Fatalf("visual fallback discarded earlier exact text: calls=%d text=%q err=%v", calls, got.Text(), err)
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVisualFallbackPreservesAXTextWhenScreenPermissionIsMissing(t *testing.T) {
+	calls, privacyChecks := 0, 0
+	p := visualFixture("Exact AX heading", &calls)
+	base := p.Read
+	p.Read = func(ctx context.Context, probe platform.CaptureProbe, limits Limits) (rawFrame, error) {
+		frame, err := base(ctx, probe, limits)
+		frame.roots[0].children = []*rawNode{{role: "AXStaticText", declaredBytes: -1, boundedValue: true, value: func(context.Context, int) (string, error) {
+			return "", NativeReadError(ReadStageText, -25204)
+		}}}
+		frame.visual = func(context.Context, int, visualAdmission) (string, bool, error) {
+			calls++
+			return "", false, &darwin.ScreenTextError{Status: "permission_required"}
+		}
+		frame.validateVisualPrivacy = func(context.Context) error { privacyChecks++; return nil }
+		return frame, err
+	}
+	got, err := p.Capture(context.Background())
+	if err != nil || calls != 1 || privacyChecks != 1 || got.Text() != "Exact AX heading" || !got.Truncated() {
+		t.Fatalf("unavailable visual fallback discarded AX text: calls=%d text=%q err=%v", calls, got.Text(), err)
+	}
+}
+
+func TestVisualFallbackPartialRecoveryFailsClosed(t *testing.T) {
+	for _, scenario := range []string{"sensitive", "missing-proof", "stale-window", "unknown-error", "joined-cancellation", "target-changed"} {
+		t.Run(scenario, func(t *testing.T) {
+			calls, checks, validations := 0, 0, 0
+			p := visualFixture("Earlier exact text", &calls)
+			base := p.Read
+			p.Read = func(ctx context.Context, probe platform.CaptureProbe, limits Limits) (rawFrame, error) {
+				frame, err := base(ctx, probe, limits)
+				frame.roots[0].children = []*rawNode{{role: "AXStaticText", declaredBytes: -1, boundedValue: true, value: func(context.Context, int) (string, error) { return "", NativeReadError(ReadStageText, -25204) }}}
+				frame.validate = func(context.Context) error {
+					validations++
+					if scenario == "stale-window" && validations >= 4 {
+						return errors.New("changed target")
+					}
+					return nil
+				}
+				if scenario != "missing-proof" {
+					frame.validateVisualPrivacy = func(context.Context) error {
+						checks++
+						if scenario == "sensitive" {
+							return captureError(Excluded, nil)
+						}
+						return nil
+					}
+				}
+				frame.visual = func(context.Context, int, visualAdmission) (string, bool, error) {
+					calls++
+					switch scenario {
+					case "unknown-error":
+						return "", false, errors.New("unverified")
+					case "joined-cancellation":
+						return "", false, errors.Join(&darwin.ScreenTextError{Status: "permission_required"}, context.Canceled)
+					case "target-changed":
+						return "", false, &darwin.ScreenTextError{Status: "target_changed"}
+					default:
+						return "", false, &darwin.ScreenTextError{Status: "permission_required"}
+					}
+				}
+				return frame, err
+			}
+			got, err := p.Capture(context.Background())
+			if err == nil || got.Text() != "" || calls != 1 || (scenario == "sensitive" && checks != 1) {
+				t.Fatalf("unverified partial capture escaped: calls=%d checks=%d err=%v", calls, checks, err)
+			}
+			if scenario == "joined-cancellation" && !errors.Is(err, context.Canceled) {
+				t.Fatalf("lost cancellation: %v", err)
+			}
+		})
+	}
+}
+
+func TestVisualFallbackRedactsBeforeCombinedTextIsTruncated(t *testing.T) {
+	calls := 0
+	p := visualFixture("Exact heading Ω", &calls)
+	p.Limits.MaxBytes = 64
+	base := p.Read
+	p.Read = func(ctx context.Context, probe platform.CaptureProbe, limits Limits) (rawFrame, error) {
+		frame, err := base(ctx, probe, limits)
+		frame.roots[0].children = []*rawNode{{role: "AXStaticText", declaredBytes: -1, boundedValue: true, value: func(context.Context, int) (string, error) { return "", NativeReadError(ReadStageText, -25204) }}}
+		frame.visual = func(context.Context, int, visualAdmission) (string, bool, error) {
+			calls++
+			return strings.Repeat("x", 35) + " api_key=synthetic-secret", false, nil
+		}
+		return frame, err
+	}
+	got, err := p.Capture(context.Background())
+	if err != nil || calls != 1 || !got.Truncated() || len(got.Text()) > p.Limits.MaxBytes || strings.Contains(got.Text(), "synthetic") || len(got.RedactionCounts()) == 0 {
+		t.Fatalf("combined output was not safely redacted and bounded: calls=%d text=%q counts=%v err=%v", calls, got.Text(), got.RedactionCounts(), err)
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestVisualFallbackKeepsAXWhenOCRContainsItPastRedactionExpansion(t *testing.T) {
+	calls := 0
+	p := visualFixture("Exact AX heading", &calls)
+	p.Limits.MaxBytes = 64
+	base := p.Read
+	p.Read = func(ctx context.Context, probe platform.CaptureProbe, limits Limits) (rawFrame, error) {
+		frame, err := base(ctx, probe, limits)
+		frame.roots[0].children = []*rawNode{{role: "AXStaticText", declaredBytes: -1, boundedValue: true, value: func(context.Context, int) (string, error) { return "", NativeReadError(ReadStageText, -25204) }}}
+		frame.visual = func(context.Context, int, visualAdmission) (string, bool, error) {
+			calls++
+			return "prefix token=x\n" + strings.Repeat("a", 32) + "Exact AX heading", false, nil
+		}
+		return frame, err
+	}
+	got, err := p.Capture(context.Background())
+	if err != nil || calls != 1 || !strings.Contains(got.Text(), "Exact AX heading") {
+		t.Fatalf("redaction expansion displaced AX text: calls=%d text=%q err=%v", calls, got.Text(), err)
+	}
+}
+
+func TestVisualFallbackDoesNotExposeSecretSplitAcrossSources(t *testing.T) {
+	for _, tc := range []struct{ left, right string }{
+		{"api_key=", "synthetic-secret"},
+		{"api_", "key=synthetic-secret"},
+		{"password: \n", "synthetic-secret"},
+		{"sk-proj-abcdefghij", "klmnopqrstuvwx"},
+		{"sk-proj-abcdefghij", "abcdefghij"},
+	} {
+		t.Run(tc.left, func(t *testing.T) {
+			calls := 0
+			p := visualFixture(tc.left, &calls)
+			base := p.Read
+			p.Read = func(ctx context.Context, probe platform.CaptureProbe, limits Limits) (rawFrame, error) {
+				frame, err := base(ctx, probe, limits)
+				frame.roots[0].children = []*rawNode{{role: "AXStaticText", declaredBytes: -1, boundedValue: true, value: func(context.Context, int) (string, error) { return "", NativeReadError(ReadStageText, -25204) }}}
+				frame.visual = func(context.Context, int, visualAdmission) (string, bool, error) {
+					calls++
+					return tc.right, false, nil
+				}
+				return frame, err
+			}
+			got, err := p.Capture(context.Background())
+			if err == nil || calls != 1 || got.Text() != "" {
+				t.Fatalf("split secret escaped: calls=%d text=%q err=%v", calls, got.Text(), err)
+			}
+		})
+	}
+}

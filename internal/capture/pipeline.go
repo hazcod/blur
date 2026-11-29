@@ -18,6 +18,7 @@ import (
 
 	"github.com/hazcod/blur/internal/appidentity"
 	"github.com/hazcod/blur/internal/platform"
+	"github.com/hazcod/blur/internal/platform/darwin"
 	"github.com/hazcod/blur/internal/privacy"
 )
 
@@ -403,8 +404,31 @@ func lenCountsBytes(counts []privacy.Count) int {
 // SanitizeObservation is a bounded capture-owned constructor for non-pipeline
 // in-process callers. It never accepts a caller-provided count or content ID.
 func SanitizeObservation(appID, domain, rawText string, maxBytes int) (SanitizedObservation, error) {
+	return sanitizeObservationBounded(appID, domain, rawText, maxBytes, maxBytes)
+}
+
+// A label or token split between independently read fragments must not evade
+// the redactor merely because we inserted a separator. If any plausible join
+// changes redaction across the boundary, neither fragment is safe to publish.
+func safeToCombineFragments(left, right string) bool {
+	left = strings.TrimRightFunc(left, unicode.IsSpace)
+	right = strings.TrimLeftFunc(right, unicode.IsSpace)
+	redactedLeft, _ := privacy.Redact(left)
+	redactedRight, _ := privacy.Redact(right)
+	for _, sep := range []string{"", " ", "\n"} {
+		combined, _ := privacy.Redact(left + sep + right)
+		if combined != redactedLeft+sep+redactedRight {
+			return false
+		}
+	}
+	return true
+}
+
+// The capture pipeline can combine two independently bounded sources. Redact
+// their complete contents before truncating so no partial secret can escape.
+func sanitizeObservationBounded(appID, domain, rawText string, maxBytes, maxInputBytes int) (SanitizedObservation, error) {
 	var empty SanitizedObservation
-	if maxBytes <= 0 || maxBytes > MaxObservationTextBytes || len(appID) > 128 || len(domain) > 253 || len(rawText) > maxBytes || !utf8.ValidString(appID) || !utf8.ValidString(domain) || !utf8.ValidString(rawText) || strings.ContainsRune(rawText, 0) {
+	if maxBytes <= 0 || maxBytes > MaxObservationTextBytes || maxInputBytes < maxBytes || maxInputBytes > 2*maxBytes+1 || len(appID) > 128 || len(domain) > 253 || len(rawText) > maxInputBytes || !utf8.ValidString(appID) || !utf8.ValidString(domain) || !utf8.ValidString(rawText) || strings.ContainsRune(rawText, 0) {
 		return empty, captureError(InvalidObservation, nil)
 	}
 	app, appOK := normalizeAppID(appID)
@@ -481,16 +505,17 @@ func validRedactionRule(rule string) bool {
 
 // The frame and node deliberately have no exported representation or JSON tags.
 type rawFrame struct {
-	roots          []*rawNode
-	truncated      bool
-	cleanup        func()
-	nativeRootID   uintptr
-	domain         string
-	domainKnown    bool
-	validateDomain func(context.Context, string) error
-	validate       func(context.Context) error
-	visual         func(context.Context, int, visualAdmission) (string, bool, error)
-	browserRegion  visualRegionVerifier
+	roots                 []*rawNode
+	truncated             bool
+	cleanup               func()
+	nativeRootID          uintptr
+	domain                string
+	domainKnown           bool
+	validateDomain        func(context.Context, string) error
+	validate              func(context.Context) error
+	validateVisualPrivacy func(context.Context) error
+	visual                func(context.Context, int, visualAdmission) (string, bool, error)
+	browserRegion         visualRegionVerifier
 	// focus optionally reads the focused-element breadcrumb (focus.go). It is
 	// best effort and never fails a capture.
 	focus func(context.Context) (rawFocus, bool)
@@ -752,6 +777,7 @@ func (p Pipeline) Capture(ctx context.Context) (SanitizedObservation, error) {
 			return empty, captureError(Excluded, nil)
 		}
 	}
+	inputLimit := p.Limits.MaxBytes
 	if (strings.TrimSpace(b.String()) == "" || visualFallbackNeeded) && frame.visual != nil {
 		// Visual recognition is a separate bounded stage; never extend the AX
 		// deadline or detach the original caller's cancellation.
@@ -804,23 +830,56 @@ func (p Pipeline) Capture(ctx context.Context) (SanitizedObservation, error) {
 			return empty, ce
 		}
 		if err != nil {
-			return empty, visualCaptureError(err)
+			if ce := contextError(err); ce != nil {
+				return empty, ce
+			}
+			nativeErr, plainNativeError := err.(*darwin.ScreenTextError)
+			if !visualFallbackNeeded || strings.TrimSpace(b.String()) == "" || frame.validateVisualPrivacy == nil || !plainNativeError || (nativeErr.Status != "permission_required" && nativeErr.Status != "no_text") {
+				return empty, visualCaptureError(err)
+			}
+			if err := verify(); err != nil {
+				return empty, err
+			}
+			if err := frame.validateVisualPrivacy(ctx); err != nil {
+				if ce := contextError(err); ce != nil {
+					return empty, ce
+				}
+				return empty, captureError(Excluded, nil)
+			}
+			if err := verify(); err != nil {
+				return empty, err
+			}
+		} else {
+			if err := verify(); err != nil {
+				return empty, err
+			}
+			if !utf8.ValidString(text) || strings.ContainsRune(text, 0) || len(text) > p.Limits.MaxBytes {
+				return empty, captureError(LimitExceeded, nil)
+			}
+			previous := b.String()
+			switch {
+			case strings.TrimSpace(previous) == "":
+				b.Reset()
+				b.WriteString(text)
+			case text == "":
+			default:
+				if !safeToCombineFragments(previous, text) {
+					return empty, captureError(InvalidObservation, nil)
+				}
+				if !strings.Contains(previous, text) {
+					b.WriteByte('\n')
+					b.WriteString(text)
+					inputLimit = 2*p.Limits.MaxBytes + 1
+				}
+			}
 		}
-		if err := verify(); err != nil {
-			return empty, err
-		}
-		if !utf8.ValidString(text) || len(text) > p.Limits.MaxBytes {
-			return empty, captureError(LimitExceeded, nil)
-		}
-		b.Reset()
-		b.WriteString(text)
-		// OCR represents visible text only and can omit/misrecognize characters.
+		// AX recovery and OCR both represent incomplete capture coverage.
 		frame.truncated = true
 	}
 	if err := checkPolicy(ctx); err != nil {
 		return empty, err
 	}
-	observation, err := SanitizeObservation(app, domain, b.String(), p.Limits.MaxBytes)
+	observation, err := sanitizeObservationBounded(app, domain, b.String(), p.Limits.MaxBytes, inputLimit)
 	if err != nil {
 		return empty, err
 	}

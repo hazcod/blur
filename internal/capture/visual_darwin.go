@@ -20,6 +20,11 @@ func NewDarwinPipelineWithVisualText(source *darwin.Adapter, limits Limits, excl
 		if err != nil || reader == nil {
 			return frame, err
 		}
+		frame.validateVisualPrivacy = func(ctx context.Context) error {
+			return source.WithVerifiedTarget(ctx, probe.TargetID, func(ctx context.Context, pid int32) error {
+				return verifyRetainedAXPrivacy(ctx, nativeAX.api, pid, frame.nativeRootID, limits)
+			})
+		}
 		frame.visual = func(ctx context.Context, max int, admit visualAdmission) (string, bool, error) {
 			if frame.browserRegion != nil {
 				return readVisualRegion(ctx, reader, frame.browserRegion, fmt.Sprintf("capture-%d", visualRequestSequence.Add(1)), max, admit)
@@ -34,6 +39,37 @@ func NewDarwinPipelineWithVisualText(source *darwin.Adapter, limits Limits, excl
 		return frame, nil
 	}
 	return p
+}
+
+// Prove the retained target remains nonsensitive even when screen permission
+// prevents obtaining a candidate window. No AX text values are read here.
+func verifyRetainedAXPrivacy(ctx context.Context, api nativeAXAPI, pid int32, expected uintptr, limits Limits) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if api.secureInput == nil || api.secureInput() {
+		return captureError(Excluded, nil)
+	}
+	if err := validateFocusedWindow(ctx, api, pid, expected); err != nil {
+		return captureError(Excluded, err)
+	}
+	root := &nativeAXNode{api: api, element: api.retain(expected)}
+	frame, err := collectAXFrame(ctx, root, limits)
+	if err != nil {
+		return captureError(Excluded, err)
+	}
+	defer frame.cleanup()
+	nodes, err := validateFrame(frame, limits)
+	if err != nil || !visualFrameSafe(rawFrame{roots: frame.roots, truncated: frame.truncated, validate: func(context.Context) error { return nil }}, nodes) {
+		return captureError(Excluded, nil)
+	}
+	if api.secureInput() {
+		return captureError(Excluded, nil)
+	}
+	if err := validateFocusedWindow(ctx, api, pid, expected); err != nil {
+		return captureError(Excluded, err)
+	}
+	return ctx.Err()
 }
 
 type nativeAXPair struct{ X, Y float64 }
