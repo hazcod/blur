@@ -97,3 +97,67 @@ func TestReviewLegacyLocalTodayAllowsNewNote(t *testing.T) {
 		t.Fatalf("legacy Local snapshot blocks note save: %v", err)
 	}
 }
+
+func TestSavedNoteRecoveryKeepsOriginalDayAfterTimeZoneChange(t *testing.T) {
+	t.Setenv("TZ", "Europe/Brussels")
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x74), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Date(2026, 11, 22, 0, 30, 0, 0, time.UTC)
+	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "TODO: Send the report", notes.MaxNoteBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveNote(ctx, source, at); err != nil {
+		t.Fatal(err)
+	}
+	// A different day's projection can also reference the same source. The
+	// recovery must not silently attach a suggestion to that other day.
+	other, err := today.Build(today.Input{Date: "2026-11-21", Zone: "America/New_York", GeneratedAt: at, GenerationID: "other-day", Evidence: []today.Evidence{{SourceID: source.ContentID(), At: at, Change: "Referenced note"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutTodaySnapshot(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	zone, err := time.LoadLocation("Europe/Brussels")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 11, 22, 0, 0, 0, 0, zone)
+	t.Setenv("TZ", "America/New_York")
+	result, err := notes.NewService(s, nil, nil).ProcessSavedNoteReceiptInWindow(ctx, source.ContentID(), start, start.AddDate(0, 0, 1))
+	if err != nil || result.Processing != notes.ProcessingDeterministic {
+		t.Fatalf("recovery failed after zone change: %+v %v", result, err)
+	}
+	if len(result.Proposals) != 1 {
+		t.Fatalf("missing replay proposal: %+v", result)
+	}
+	proposal := result.Proposals[0]
+	if err := s.SaveProposalsInWindow(ctx, source.ContentID(), []notes.Proposal{proposal}, start.Add(time.Hour), start.AddDate(0, 0, 1)); err == nil {
+		t.Fatal("storage accepted a window that did not match the saved local day")
+	}
+	proposal.CreatedAt = proposal.CreatedAt.Add(time.Minute)
+	if err := s.SaveProposalsInWindow(ctx, source.ContentID(), []notes.Proposal{proposal}, start, start.AddDate(0, 0, 1)); err == nil {
+		t.Fatal("storage accepted a forged capture time")
+	}
+	original, _, err := s.GetTodaySnapshot(ctx, "2026-11-22")
+	if err != nil || len(original.TodoCandidates) != 1 || original.TodoCandidates[0].Text != "Send the report" {
+		t.Fatalf("original day did not receive suggestion: %+v %v", original.TodoCandidates, err)
+	}
+	other, _, err = s.GetTodaySnapshot(ctx, "2026-11-21")
+	if err != nil || len(other.TodoCandidates) != 0 {
+		t.Fatalf("suggestion was written to the current-zone day: %+v %v", other.TodoCandidates, err)
+	}
+	original.Zone = "Local"
+	original.GeneratedAt = time.Date(2026, 11, 22, 12, 0, 0, 0, time.Local)
+	if err := s.PutTodaySnapshot(ctx, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveProposalsInWindow(ctx, source.ContentID(), result.Proposals, start, start.AddDate(0, 0, 1)); err != notes.ErrWindowedSuggestionsUnavailable {
+		t.Fatalf("legacy zone was accepted as historical time zone: %v", err)
+	}
+}

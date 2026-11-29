@@ -174,6 +174,10 @@ projection fills. Reviewing a task can trigger a bounded background rescan of
 saved notes to fill newly available space with explicit suggestions; the source
 note remains the recovery authority. Successive refills rotate their starting
 source while the process runs; memory changes and restart reset that rotation.
+Recovery writes use the saved day's zone even after the machine's zone changes;
+the storage check rejects a mismatched day or capture time and a concurrent
+projection change leaves the pass retryable. Legacy days recorded only as
+"Local" have no reliable historical zone, so recovery reports unavailable.
 The projection still has bounded decision
 receipts and no durable overflow checkpoint, and model-only omissions are not
 recovered by this pass. Library derivation uses

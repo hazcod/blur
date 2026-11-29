@@ -146,6 +146,82 @@ func TestDismissedSuggestionRecoversSameNoteOverflow(t *testing.T) {
 	}
 }
 
+func TestSuggestionRecoveryAfterTimeZoneChangeUsesSavedDay(t *testing.T) {
+	t.Setenv("TZ", "Europe/Brussels")
+	c, store, _, _ := noteProcessingFixture(t)
+	c.localAI.mu.Lock()
+	c.localAI.settings.Enabled = false
+	c.localAI.mu.Unlock()
+	at := time.Date(2026, 11, 22, 0, 30, 0, 0, time.UTC)
+	c.WithNotes(notes.NewService(store, nil, func() time.Time { return at }))
+	var text strings.Builder
+	for i := 0; i < 65; i++ {
+		fmt.Fprintf(&text, "TODO: Travel item %02d\n", i)
+	}
+	receipt, err := c.AddNote(text.String())
+	if err != nil || receipt.Processing != notes.ProcessingSuggestionCapacity {
+		t.Fatal(receipt, err)
+	}
+	const date = "2026-11-22"
+	snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 64 {
+		t.Fatal(found, len(snapshot.TodoCandidates), err)
+	}
+	t.Setenv("TZ", "America/New_York")
+	epoch, stable := c.BeginMemoryRead()
+	if !stable {
+		t.Fatal("memory not stable")
+	}
+	if err := c.dismissTodayTaskAtEpoch(context.Background(), todayTaskCandidate(date, snapshot.TodoCandidates[0]), epoch); err != nil {
+		t.Fatal(err)
+	}
+	snapshot = waitForRecoveredSuggestion(t, c, store, date, receipt.SourceID, "Travel item 64")
+	if len(snapshot.DismissedTodos) != 1 || snapshot.Zone != "Europe/Brussels" {
+		t.Fatalf("recovery changed the saved day or dismissal: %+v", snapshot)
+	}
+	if _, found, err := store.GetTodaySnapshot(context.Background(), "2026-11-21"); err != nil || found {
+		t.Fatalf("recovery created another day: found=%t err=%v", found, err)
+	}
+}
+
+func TestSuggestionRecoveryReportsUnknownLegacyZone(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	c.localAI.mu.Lock()
+	c.localAI.settings.Enabled = false
+	c.localAI.mu.Unlock()
+	var text strings.Builder
+	for i := 0; i < 65; i++ {
+		fmt.Fprintf(&text, "TODO: Legacy zone item %02d\n", i)
+	}
+	receipt, err := c.AddNote(text.String())
+	if err != nil || receipt.Processing != notes.ProcessingSuggestionCapacity {
+		t.Fatal(receipt, err)
+	}
+	date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+	snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 64 {
+		t.Fatal(found, len(snapshot.TodoCandidates), err)
+	}
+	snapshot.Zone = "Local"
+	if err := store.PutTodaySnapshot(context.Background(), snapshot); err != nil {
+		t.Fatal(err)
+	}
+	epoch, stable := c.BeginMemoryRead()
+	if !stable {
+		t.Fatal("memory not stable")
+	}
+	if err := c.dismissTodayTaskAtEpoch(context.Background(), todayTaskCandidate(date, snapshot.TodoCandidates[0]), epoch); err != nil {
+		t.Fatal(err)
+	}
+	waitNoteProcessing(t, c, func(status NoteProcessingStatus) bool {
+		return status.State == "unavailable" && status.ErrorCode == "suggestions_unavailable"
+	})
+	snapshot, _, err = store.GetTodaySnapshot(context.Background(), date)
+	if err != nil || len(snapshot.TodoCandidates) != 63 || len(snapshot.DismissedTodos) != 1 {
+		t.Fatalf("legacy zone was treated as known: candidates=%d dismissed=%d err=%v", len(snapshot.TodoCandidates), len(snapshot.DismissedTodos), err)
+	}
+}
+
 type blockedRecoveryRepository struct {
 	*durable.Store
 	target      string

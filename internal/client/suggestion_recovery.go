@@ -134,6 +134,11 @@ func (c *Client) recoverExplicitSuggestions(ctx context.Context, date string, ep
 	if err != nil || !found || len(snapshot.TodoCandidates) >= today.MaxTodos {
 		return err
 	}
+	// Legacy "Local" snapshots do not preserve the zone that defined the
+	// original day. The current machine zone cannot safely reconstruct it.
+	if snapshot.Zone == "Local" {
+		return notes.ErrWindowedSuggestionsUnavailable
+	}
 	zone, err := loadZone(snapshot.Zone)
 	if err != nil {
 		return err

@@ -2,8 +2,17 @@ package notes
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// WindowedProposalRepository binds a replay to an existing local-day
+// projection, even if the machine's time zone has changed since capture.
+type WindowedProposalRepository interface {
+	SaveProposalsInWindow(context.Context, string, []Proposal, time.Time, time.Time) error
+}
+
+var ErrWindowedSuggestionsUnavailable = errors.New("notes: day-scoped suggestion storage unavailable")
 
 // ProcessSavedNoteReceipt creates only explicit local suggestions after an edit.
 // Optional model extraction remains on the client's background queue.
@@ -47,7 +56,18 @@ func (s *Service) processSavedNoteReceipt(ctx context.Context, sourceID string, 
 	if result.Processing != ProcessingDeterministic {
 		return result, nil
 	}
-	err = s.savePreparedSuggestions(ctx, o, at, &result, guards...)
+	writer := s.repository.SaveProposals
+	if !start.IsZero() {
+		scoped, ok := s.repository.(WindowedProposalRepository)
+		if !ok {
+			result.Processing = ProcessingSuggestionsUnavailable
+			return result, ErrWindowedSuggestionsUnavailable
+		}
+		writer = func(ctx context.Context, sourceID string, proposals []Proposal) error {
+			return scoped.SaveProposalsInWindow(ctx, sourceID, proposals, start, end)
+		}
+	}
+	err = s.savePreparedSuggestionsWithWriter(ctx, o, at, &result, writer, guards...)
 	if err != nil {
 		result.Processing = suggestionSaveState(err)
 		if result.Processing != ProcessingSuggestionCapacity {

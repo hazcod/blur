@@ -48,6 +48,22 @@ func (r *savedRepository) SaveProposals(ctx context.Context, id string, proposal
 	return nil
 }
 
+func (r *savedRepository) SaveProposalsInWindow(ctx context.Context, id string, proposals []Proposal, start, end time.Time) error {
+	return r.SaveProposals(ctx, id, proposals)
+}
+
+type unscopedSavedRepository struct{ repo *savedRepository }
+
+func (r unscopedSavedRepository) SaveNote(ctx context.Context, source capture.SanitizedObservation, at time.Time) error {
+	return r.repo.SaveNote(ctx, source, at)
+}
+func (r unscopedSavedRepository) SaveProposals(ctx context.Context, id string, proposals []Proposal) error {
+	return r.repo.SaveProposals(ctx, id, proposals)
+}
+func (r unscopedSavedRepository) GetObservationWithCaptureTime(ctx context.Context, id string) (capture.SanitizedObservation, time.Time, bool, error) {
+	return r.repo.GetObservationWithCaptureTime(ctx, id)
+}
+
 type ignoringSavedExtractor struct{ started, release chan struct{} }
 
 func (e ignoringSavedExtractor) Extract(context.Context, capture.SanitizedObservation) ([]Proposal, error) {
@@ -229,5 +245,19 @@ func TestSavedNoteReceiptWindowRejectsUnknownMigratedTime(t *testing.T) {
 	service := NewService(repo, nil, nil)
 	if _, err := service.ProcessSavedNoteReceiptInWindow(context.Background(), source.ContentID(), at.Add(-time.Hour), at.Add(time.Hour)); err == nil || repo.proposalWrites != 0 {
 		t.Fatalf("unknown capture time was treated as observed: writes=%d err=%v", repo.proposalWrites, err)
+	}
+}
+
+func TestSavedNoteReceiptWindowRequiresScopedWriter(t *testing.T) {
+	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	repo := &savedRepository{}
+	source, _ := capture.SanitizeObservation("sh.blur.notes", "local", "TODO: Review the release", MaxNoteBytes)
+	if err := repo.SaveNote(context.Background(), source, at); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(unscopedSavedRepository{repo: repo}, nil, nil)
+	result, err := service.ProcessSavedNoteReceiptInWindow(context.Background(), source.ContentID(), at.Add(-time.Hour), at.Add(time.Hour))
+	if !errors.Is(err, ErrWindowedSuggestionsUnavailable) || result.Processing != ProcessingSuggestionsUnavailable || repo.proposalWrites != 0 {
+		t.Fatalf("unscoped writer was used: result=%+v writes=%d err=%v", result, repo.proposalWrites, err)
 	}
 }

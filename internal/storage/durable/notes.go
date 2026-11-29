@@ -2,6 +2,7 @@ package durable
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
@@ -71,6 +72,19 @@ func (s *Store) saveNoteLocked(ctx context.Context, observation capture.Sanitize
 // the encrypted Today projection. It never creates a notification or fires an
 // external reminder.
 func (s *Store) SaveProposals(ctx context.Context, sourceID string, proposals []notes.Proposal) error {
+	return s.saveProposals(ctx, sourceID, proposals, time.Time{}, time.Time{})
+}
+
+// SaveProposalsInWindow replays a saved source into its existing day rather
+// than reinterpreting the capture timestamp in the machine's current zone.
+func (s *Store) SaveProposalsInWindow(ctx context.Context, sourceID string, proposals []notes.Proposal, start, end time.Time) error {
+	if start.IsZero() || !end.After(start) {
+		return ErrInvalidNote
+	}
+	return s.saveProposals(ctx, sourceID, proposals, start, end)
+}
+
+func (s *Store) saveProposals(ctx context.Context, sourceID string, proposals []notes.Proposal, start, end time.Time) error {
 	if s == nil || s.state == nil || ctx == nil || ctx.Err() != nil || len(proposals) == 0 || len(proposals) > notes.MaxProposals || len(sourceID) != 64 {
 		return ErrInvalidNote
 	}
@@ -107,12 +121,45 @@ func (s *Store) SaveProposals(ctx context.Context, sourceID string, proposals []
 		return ErrInvalidNote
 	}
 	date, _ := localDate(at)
+	if !start.IsZero() {
+		date = start.Format("2006-01-02")
+	}
 	snapshot, found, err := s.GetTodaySnapshot(ctx, date)
 	if err != nil {
 		return err
 	}
 	if !found || !hasSource(snapshot.SourceIDs, sourceID) {
 		return ErrInvalidNote
+	}
+	var previous today.Snapshot
+	if !start.IsZero() {
+		if snapshot.Zone == "Local" {
+			return notes.ErrWindowedSuggestionsUnavailable
+		}
+		zone, err := time.LoadLocation(snapshot.Zone)
+		if err != nil {
+			return ErrInvalidNote
+		}
+		day, err := time.ParseInLocation("2006-01-02", date, zone)
+		if err != nil || !day.Equal(start) || !day.AddDate(0, 0, 1).Equal(end) {
+			return ErrInvalidNote
+		}
+		_, capturedAt, found, err := s.GetObservationWithCaptureTime(ctx, sourceID)
+		if err != nil {
+			return err
+		}
+		if !found || capturedAt.IsZero() || !s.IsObservationTimeKnown(capturedAt) {
+			return notes.ErrSourceTimeUnknown
+		}
+		if capturedAt.Before(day) || !capturedAt.Before(end) {
+			return notes.ErrSourceUnavailable
+		}
+		for _, proposal := range proposals {
+			if !proposal.CreatedAt.Equal(capturedAt) {
+				return ErrInvalidNote
+			}
+		}
+		previous = snapshot.Clone()
 	}
 	changed := false
 	for _, proposal := range proposals {
@@ -159,7 +206,24 @@ func (s *Store) SaveProposals(ctx context.Context, sourceID string, proposals []
 	if !found || snapshot.Validate() != nil {
 		return ErrInvalidNote
 	}
-	return s.PutTodaySnapshot(ctx, snapshot)
+	if start.IsZero() {
+		return s.PutTodaySnapshot(ctx, snapshot)
+	}
+	// A Today refresh can run outside noteMu. Do not overwrite a changed
+	// projection or switch its zone after the scoped read; a later review can
+	// retry the replay against the fresh snapshot.
+	return s.Update(ctx, func(tx *Tx) error {
+		encoded, found, err := tx.readIndexValue(todayNamespace, date, today.MaxSnapshotBytes)
+		if err != nil {
+			return err
+		}
+		defer clear(encoded)
+		var current today.Snapshot
+		if !found || json.Unmarshal(encoded, &current) != nil || current.Validate() != nil || !today.Equal(current, previous) {
+			return ErrInvalidNote
+		}
+		return tx.putTodaySnapshot(snapshot)
+	})
 }
 
 // DismissQuestion records an explicit user dismissal; it never deletes the
