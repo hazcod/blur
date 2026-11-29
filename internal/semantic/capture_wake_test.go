@@ -64,14 +64,33 @@ func wakeSemanticCaptures(s *semantic.Service) {
 }
 func waitSemanticCaptureCheck(t *testing.T, s *semantic.Service, sources *captureWakeSemanticSources, after int32, ready bool, changes <-chan struct{}) {
 	t.Helper()
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
+	idle := time.NewTimer(5 * time.Second)
+	defer idle.Stop()
+	deadline := time.NewTimer(time.Minute)
+	defer deadline.Stop()
+	lastSources, lastPages := -1, int32(-1)
 	for {
-		if sources.capturePages.Load() > after && s.Status().Complete == ready {
+		status, pages := s.Status(), sources.capturePages.Load()
+		if pages > after && status.Complete == ready {
 			return
 		}
+		// Initial backfill can take longer than five seconds on a busy machine.
+		// Keep a short stall detector while allowing real source/page progress;
+		// the separate deadline still bounds a worker that never settles.
+		if count := status.IndexedSources + status.SkippedSources; count > lastSources || pages > lastPages {
+			lastSources, lastPages = count, pages
+			if !idle.Stop() {
+				select {
+				case <-idle.C:
+				default:
+				}
+			}
+			idle.Reset(5 * time.Second)
+		}
 		select {
-		case <-timer.C:
+		case <-idle.C:
+			t.Fatal("semantic capture tail stopped making progress", s.Status(), sources.capturePages.Load(), after)
+		case <-deadline.C:
 			t.Fatal("semantic capture tail did not settle", s.Status(), sources.capturePages.Load(), after)
 		case <-changes:
 		}

@@ -532,30 +532,51 @@ func (s *Service) backfillWithAdmission(parent context.Context, fullScan bool, r
 		if len(page.CapturedAt) != len(page.Observations) || len(page.Observations) == 0 && page.HasMore {
 			return ErrInvalid
 		}
+		// Committed semantic documents survive a crash independently of this
+		// cursor. Checkpoint a bounded page at a time instead of forcing one
+		// extra durable transaction for every source. On an ordinary source
+		// failure, first save the completed prefix so retry resumes promptly.
+		dirty := false
+		var pageErr error
 		for number, observation := range page.Observations {
 			if err := ctx.Err(); err != nil {
-				return err
+				pageErr = err
+				break
 			}
 			if !s.current(epoch) || !s.canRead() {
-				return context.Canceled
+				pageErr = context.Canceled
+				break
 			}
 			if !index.HasDocument(observation.ContentID()) {
 				source, err := capture.ObservationEvidence(observation)
 				if err != nil {
-					return ErrInvalid
+					pageErr = ErrInvalid
+					break
 				}
 				if err := s.indexSource(ctx, index, epoch, identity, source, page.CapturedAt[number]); err != nil {
-					return err
+					pageErr = err
+					break
 				}
 			}
 			checkpoint.After = observation.ContentID()
 			processed++
 			indexed, skipped, _ := index.Counts()
 			checkpoint.Indexed, checkpoint.Skipped = uint64(indexed), uint64(skipped)
+			dirty = true
+			s.publishCounts(index, epoch, "indexing", false)
+		}
+		if dirty && ctx.Err() == nil && s.current(epoch) && s.canRead() {
 			if err := s.repository.PutSemanticCheckpoint(ctx, checkpoint); err != nil {
+				return errors.Join(pageErr, err)
+			}
+		} else if pageErr == nil && (ctx.Err() != nil || !s.current(epoch) || !s.canRead()) {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
-			s.publishCounts(index, epoch, "indexing", false)
+			return context.Canceled
+		}
+		if pageErr != nil {
+			return pageErr
 		}
 		if !page.HasMore {
 			s.mu.Lock()
