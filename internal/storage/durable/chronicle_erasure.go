@@ -40,6 +40,11 @@ func (s *Store) beginChronicleErasure(ctx context.Context, hours bool) error {
 			return err
 		}
 		if found && (!hours || j.Hours) {
+			if hours {
+				// This is a new explicit request even when it resumes an older
+				// journal, including one created before intent tracking existed.
+				return tx.advanceChronicleExplicitErasure("all")
+			}
 			return nil
 		}
 		if err := tx.advanceRollupEpoch(); err != nil {
@@ -47,6 +52,9 @@ func (s *Store) beginChronicleErasure(ctx context.Context, hours bool) error {
 		}
 		if hours {
 			if err := tx.advanceChronicleGenerationEpoch("all"); err != nil {
+				return err
+			}
+			if err := tx.advanceChronicleExplicitErasure("all"); err != nil {
 				return err
 			}
 		}

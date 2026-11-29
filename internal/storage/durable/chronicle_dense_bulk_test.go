@@ -16,6 +16,12 @@ func TestDenseBulkChronicleErasurePreservesEvidence(t *testing.T) {
 	if err := s.DeleteAllChronicles(context.Background()); err != nil {
 		t.Fatalf("dense bulk recap cleanup failed: %v", err)
 	}
+	if got := explicitErasureEpoch(t, s, "all"); got != 1 {
+		t.Fatalf("dense bulk intent epoch = %d, want 1", got)
+	}
+	if got := explicitErasureEpoch(t, s, row.HourID); got != 0 {
+		t.Fatalf("bulk handoff invented hour intent epoch %d", got)
+	}
 	checkDenseChronicleRemoved(t, s, row, dates, other, answer)
 }
 

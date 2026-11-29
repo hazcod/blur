@@ -119,7 +119,9 @@ func processingSchemaPayloads(t *testing.T, path string) map[string][]byte {
 				return err
 			}
 			for _, entry := range entries {
-				if !bytes.Equal(entry.Key, identityKey) && !bytes.Equal(entry.Key, schemaKey) && !bytes.Equal(entry.Key, manifestKey) {
+				// Schema metadata can gain the authenticated legacy-history flag;
+				// compare every retained primary and derivative ciphertext.
+				if !bytes.Equal(entry.Key, identityKey) && !bytes.Equal(entry.Key, schemaKey) && !bytes.Equal(entry.Key, manifestKey) && !bytes.Equal(entry.Key, chronicleLegacyUnknownKey) {
 					payloads[string(entry.Key)] = bytes.Clone(entry.Value)
 				}
 			}

@@ -129,6 +129,13 @@ func TestDenseChronicleDeletionPreservesUnrelatedEvidence(t *testing.T) {
 			if err != nil {
 				t.Fatalf("dense recap cleanup failed: %v", err)
 			}
+			wantEpoch := uint64(1)
+			if mode == "retry" {
+				wantEpoch = 2
+			}
+			if got := explicitErasureEpoch(t, store, row.HourID); got != wantEpoch {
+				t.Fatalf("dense explicit intent epoch = %d, want %d", got, wantEpoch)
+			}
 			checkDenseChronicleRemoved(t, store, row, dates, other, answer)
 		})
 	}

@@ -378,7 +378,12 @@ func (s *Store) DeleteChronicle(ctx context.Context, id string) error {
 	if ctx == nil || !validChronicleHourID(id) {
 		return &storage.StoreError{Code: storage.Invalid}
 	}
-	err := s.Update(ctx, func(tx *Tx) error { return tx.deleteChronicle(id) })
+	err := s.Update(ctx, func(tx *Tx) error {
+		if err := tx.deleteChronicle(id); err != nil {
+			return err
+		}
+		return tx.advanceChronicleExplicitErasure(id)
+	})
 	if errors.Is(err, ErrTransactionBudget) || errors.Is(err, ErrDeletionPending) {
 		return s.deleteChronicleStaged(ctx, id, nil)
 	}

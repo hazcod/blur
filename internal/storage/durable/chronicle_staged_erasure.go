@@ -72,6 +72,11 @@ func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afte
 		if j.Phase != 17 || j.RecapHour != hour {
 			return ErrDeletionPending
 		}
+		if !resumeOnly && admit == nil {
+			if err := s.updateLocked(ctx, func(tx *Tx) error { return tx.advanceChronicleExplicitErasure(hour) }); err != nil {
+				return err
+			}
+		}
 	} else {
 		if resumeOnly {
 			return nil
@@ -95,7 +100,12 @@ func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afte
 			// another operation removed the row before this lock was acquired.
 			// A stale bulk handoff, however, must remain a genuine no-op.
 			if admit == nil {
-				return s.updateLocked(ctx, func(tx *Tx) error { return tx.advanceChronicleGenerationEpoch(hour) })
+				return s.updateLocked(ctx, func(tx *Tx) error {
+					if err := tx.advanceChronicleGenerationEpoch(hour); err != nil {
+						return err
+					}
+					return tx.advanceChronicleExplicitErasure(hour)
+				})
 			}
 			return nil
 		}
@@ -143,6 +153,11 @@ func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afte
 		if err := s.updateLocked(ctx, func(tx *Tx) error {
 			if err := tx.advanceChronicleGenerationEpoch(hour); err != nil {
 				return err
+			}
+			if admit == nil {
+				if err := tx.advanceChronicleExplicitErasure(hour); err != nil {
+					return err
+				}
 			}
 			return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(j))
 		}); err != nil {
