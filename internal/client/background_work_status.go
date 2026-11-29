@@ -29,6 +29,7 @@ type BackgroundWorkGroup struct {
 	LastErrorCode              string
 	LastErrorAt                time.Time
 	CoverageLimited            bool
+	DurablePending             bool
 	// RollupsPending counts day and week recaps that can be generated now;
 	// RollupsDirty counts every one waiting on changed or unfinished input.
 	// RollupReason is a closed reason while rollups are skipped. Recaps only.
@@ -126,6 +127,7 @@ func (c *Client) BackgroundWorkStatus() BackgroundWorkSnapshot {
 	}
 	c.noteProcessingMu.Lock()
 	notes := c.noteProcessing
+	out.Groups[2].DurablePending = c.noteWorkPending
 	c.noteProcessingMu.Unlock()
 	if notes != nil {
 		notes.mu.Lock()
@@ -158,6 +160,9 @@ func (c *Client) BackgroundWorkStatus() BackgroundWorkSnapshot {
 			}
 		}
 		notes.mu.Unlock()
+	}
+	if out.Groups[2].DurablePending && out.Groups[2].Enabled && out.Groups[2].State == "idle" {
+		out.Groups[2].State = "queued"
 	}
 	c.suggestionRecoveryMu.Lock()
 	recoveryRunning := c.suggestionRecoveryRunning

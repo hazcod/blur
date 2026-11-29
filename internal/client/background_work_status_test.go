@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,70 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/power"
 )
+
+type blockedNotePresenceData struct {
+	Data
+	started chan struct{}
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (d *blockedNotePresenceData) PendingNoteWork(ctx context.Context, _ string, _ int) (notes.PendingWorkPage, error) {
+	if d.calls.Add(1) == 1 {
+		close(d.started)
+	}
+	select {
+	case <-d.release:
+		return notes.PendingWorkPage{Items: []notes.PendingWork{{SourceID: strings.Repeat("a", 64)}}}, nil
+	case <-ctx.Done():
+		return notes.PendingWorkPage{}, ctx.Err()
+	}
+}
+func (*blockedNotePresenceData) AcknowledgeNoteWork(context.Context, notes.PendingWork) error {
+	return nil
+}
+
+func TestPendingNotePresenceRefreshCoalescesConcurrentRequests(t *testing.T) {
+	data := &blockedNotePresenceData{started: make(chan struct{}), release: make(chan struct{})}
+	c := NewClient(data)
+	released := false
+	defer func() {
+		if !released {
+			close(data.release)
+		}
+		c.Close()
+	}()
+	c.refreshNoteWorkPresence()
+	select {
+	case <-data.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("presence read did not start")
+	}
+	for i := 0; i < 64; i++ {
+		c.refreshNoteWorkPresence()
+	}
+	// Give any incorrectly spawned reads a chance to enter the repository.
+	select {
+	case <-time.After(100 * time.Millisecond):
+	}
+	if got := data.calls.Load(); got != 1 {
+		t.Fatalf("presence requests spawned %d concurrent reads", got)
+	}
+	close(data.release)
+	released = true
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for !c.BackgroundWorkStatus().Groups[2].DurablePending {
+		select {
+		case <-c.NoteProcessingChanges():
+		case <-deadline.C:
+			t.Fatal("coalesced refresh did not publish the latest pending state")
+		}
+	}
+	if got := data.calls.Load(); got > 2 {
+		t.Fatalf("coalesced refresh made %d reads", got)
+	}
+}
 
 func TestBackgroundWorkStatusIsBoundedContentFreeAndSafeBeforeConfiguration(t *testing.T) {
 	var absent *Client

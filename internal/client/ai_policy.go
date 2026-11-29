@@ -35,8 +35,8 @@ func (c *Client) configureAIPolicy(ctx context.Context, settings LocalAISettings
 	}
 	defer done()
 	c.aiPolicyMu.Lock()
-	defer c.aiPolicyMu.Unlock()
 	if err := opCtx.Err(); err != nil {
+		c.aiPolicyMu.Unlock()
 		return err
 	}
 	c.aiPolicyEpoch++
@@ -47,5 +47,10 @@ func (c *Client) configureAIPolicy(ctx context.Context, settings LocalAISettings
 	for _, cancel := range cancels {
 		cancel()
 	}
-	return c.localAI.Configure(opCtx, settings, credential...)
+	err = c.localAI.Configure(opCtx, settings, credential...)
+	c.aiPolicyMu.Unlock()
+	// A rejected configuration leaves the previously saved policy in effect.
+	// Re-evaluate accepted work under whichever policy is current now.
+	c.resumeNoteProcessing()
+	return err
 }

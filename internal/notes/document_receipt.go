@@ -140,10 +140,14 @@ func (s *Service) processSavedNoteReceipt(ctx context.Context, sourceID string, 
 			return scoped.SaveProposalsInWindow(ctx, sourceID, proposals, start, end)
 		}
 	} else {
-		writer, err = s.savedNoteProposalWriter(ctx, sourceID)
+		var savedStart, savedEnd time.Time
+		writer, savedStart, savedEnd, err = s.noteSaveProposalWriter(ctx, sourceID, at)
 		if err != nil {
 			result.Processing = ProcessingSuggestionsUnavailable
 			return result, err
+		}
+		if !savedStart.IsZero() {
+			result.SaveDay, result.SaveStart, result.SaveEnd = savedStart.Format("2006-01-02"), savedStart, savedEnd
 		}
 	}
 	err = s.savePreparedSuggestionsWithWriter(ctx, o, at, &result, writer, guards...)

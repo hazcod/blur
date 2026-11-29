@@ -28,6 +28,75 @@ type noteProcessingExtractor struct {
 	err       error
 }
 
+type selectiveNoteExtractor struct {
+	fail      atomic.Bool
+	badCalls  atomic.Int32
+	goodCalls atomic.Int32
+}
+
+type trackingNoteExtractor struct{ started chan string }
+
+type steppedNoteExtractor struct {
+	started chan string
+	release chan struct{}
+}
+
+func (e *steppedNoteExtractor) Extract(ctx context.Context, source capture.SanitizedObservation) ([]notes.Proposal, error) {
+	e.started <- source.ContentID()
+	select {
+	case <-e.release:
+		return nil, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+type enableAfterSaveRepository struct {
+	*durable.Store
+	controller *localAIController
+}
+
+func (r *enableAfterSaveRepository) SaveNoteDocument(ctx context.Context, source capture.SanitizedObservation, at time.Time) (capture.SanitizedObservation, error) {
+	saved, err := r.Store.SaveNoteDocument(ctx, source, at)
+	r.controller.mu.Lock()
+	r.controller.settings.Enabled = true
+	r.controller.mu.Unlock()
+	return saved, err
+}
+
+func (r *enableAfterSaveRepository) CreateNoteDocument(ctx context.Context, text string, at time.Time) (notes.Document, error) {
+	doc, err := r.Store.CreateNoteDocument(ctx, text, at)
+	r.controller.mu.Lock()
+	r.controller.settings.Enabled = true
+	r.controller.mu.Unlock()
+	return doc, err
+}
+
+func (r *enableAfterSaveRepository) UpdateNoteDocument(ctx context.Context, id string, expected uint64, text string, at time.Time) (notes.Document, error) {
+	doc, err := r.Store.UpdateNoteDocument(ctx, id, expected, text, at)
+	r.controller.mu.Lock()
+	r.controller.settings.Enabled = true
+	r.controller.mu.Unlock()
+	return doc, err
+}
+
+func (e *trackingNoteExtractor) Extract(_ context.Context, source capture.SanitizedObservation) ([]notes.Proposal, error) {
+	e.started <- source.ContentID()
+	return []notes.Proposal{{Kind: notes.Task, Text: "Review " + source.Text()}}, nil
+}
+
+func (e *selectiveNoteExtractor) Extract(_ context.Context, source capture.SanitizedObservation) ([]notes.Proposal, error) {
+	if strings.Contains(source.Text(), "temporary failure marker") {
+		e.badCalls.Add(1)
+		if e.fail.Load() {
+			return nil, errors.New("synthetic provider failure")
+		}
+	} else {
+		e.goodCalls.Add(1)
+	}
+	return []notes.Proposal{{Kind: notes.Task, Text: "Review " + source.Text()}}, nil
+}
+
 func (e *noteProcessingExtractor) Extract(ctx context.Context, _ capture.SanitizedObservation) ([]notes.Proposal, error) {
 	e.calls.Add(1)
 	e.started <- ctx
@@ -265,7 +334,7 @@ func TestBackgroundNoteQueueBoundsIncludeActiveAndKeepSavedOverflowReceipt(t *te
 	}
 	overflow, err := c.AddNote("Ordinary overflow note")
 	status := c.NoteProcessingStatus()
-	if err != nil || overflow.SourceID == "" || overflow.Processing != notes.ProcessingSuggestionsUnavailable || status.ErrorCode != "queue_full" || status.Pending != maxNoteProcessingJobs || extractor.calls.Load() != 1 {
+	if err != nil || overflow.SourceID == "" || overflow.Processing != notes.ProcessingQueued || status.Pending != maxNoteProcessingJobs || extractor.calls.Load() != 1 {
 		t.Fatal("overflow lost durable receipt or exceeded actual work bound", status, err)
 	}
 	if _, found, err := store.GetObservation(context.Background(), overflow.SourceID); err != nil || !found {
@@ -273,6 +342,468 @@ func TestBackgroundNoteQueueBoundsIncludeActiveAndKeepSavedOverflowReceipt(t *te
 	}
 	if again, err := c.AddNote("Ordinary note zero"); err != nil || again.SourceID != first.SourceID || again.Processing != notes.ProcessingQueued || extractor.calls.Load() != 1 {
 		t.Fatal("duplicate active source used another queue slot", err)
+	}
+	page, err := store.PendingNoteWork(context.Background(), "", 8)
+	if err != nil || len(page.Items) != 8 || page.Next == "" {
+		t.Fatalf("overflow was not durably queued: %+v %v", page, err)
+	}
+	next, err := store.PendingNoteWork(context.Background(), page.Next, 8)
+	if err != nil || len(next.Items) != 1 {
+		t.Fatalf("durable work did not continue to another page: %+v %v", next, err)
+	}
+	extractor.unblock()
+	deadline := time.NewTimer(30 * time.Second)
+	defer deadline.Stop()
+	for {
+		page, err = store.PendingNoteWork(context.Background(), "", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Items) == 0 {
+			break
+		}
+		select {
+		case <-c.NoteProcessingChanges():
+		case <-deadline.C:
+			t.Fatalf("durable overflow did not drain: pending=%+v calls=%d", page, extractor.calls.Load())
+		}
+	}
+	if extractor.calls.Load() != maxNoteProcessingJobs+1 {
+		t.Fatalf("got %d model calls; want %d", extractor.calls.Load(), maxNoteProcessingJobs+1)
+	}
+}
+
+func TestBackgroundNoteWorkAdmitsOverflowBeforeHotQueueDrains(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	extractor := &steppedNoteExtractor{started: make(chan string, maxNoteProcessingJobs+1), release: make(chan struct{})}
+	defer close(extractor.release)
+	service := notes.NewService(store, extractor, nil)
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	if _, err := c.AddNote("First queued note"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first extraction did not start")
+	}
+	for i := 1; i < maxNoteProcessingJobs; i++ {
+		if _, err := c.AddNote(fmt.Sprintf("Queued note %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	overflow, err := c.AddNote("Persisted overflow note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extractor.release <- struct{}{}
+	select {
+	case <-extractor.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("second extraction did not start")
+	}
+	c.noteProcessingMu.Lock()
+	w := c.noteProcessing
+	c.noteProcessingMu.Unlock()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, job := range w.jobs {
+		if job.key.sourceID == overflow.SourceID {
+			return
+		}
+	}
+	t.Fatal("persisted overflow was not admitted while hot jobs remained")
+}
+
+func TestBackgroundNoteWorkResumesAfterReopenOnlyWithConsent(t *testing.T) {
+	c, store, extractor, path := noteProcessingFixture(t)
+	receipt, err := c.AddNote("After the meeting, send the revised draft.")
+	if err != nil || receipt.Processing != notes.ProcessingQueued {
+		t.Fatal(receipt, err)
+	}
+	var active context.Context
+	select {
+	case active = <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("initial model work did not start")
+	}
+	closed := make(chan struct{})
+	go func() { c.Close(); close(closed) }()
+	select {
+	case <-active.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing did not cancel active work")
+	}
+	extractor.unblock()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("client did not close")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	againExtractor := &noteProcessingExtractor{started: make(chan context.Context, maxNoteProcessingJobs), release: make(chan struct{}), proposals: []notes.Proposal{{Kind: notes.FollowUp, Text: "Send the revised draft"}}}
+	againService := notes.NewService(reopened, againExtractor, nil)
+	controller := &localAIController{service: againService, settings: LocalAISettings{Enabled: false, Provider: ProviderApple, Model: AppleSystemModel}}
+	again := NewClient(reopened).WithNotes(againService).WithLocalAI(controller)
+	defer func() { againExtractor.unblock(); again.Close(); controller.Close() }()
+	again.resumeNoteProcessing()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for !again.BackgroundWorkStatus().Groups[2].DurablePending {
+		select {
+		case <-again.NoteProcessingChanges():
+		case <-deadline.C:
+			t.Fatal("pending work was not visible while processing was disabled")
+		}
+	}
+	if group := again.BackgroundWorkStatus().Groups[2]; group.Enabled || group.State != "disabled" || !strings.Contains(formatBackgroundWorkGroup(group).Detail, "waiting") {
+		t.Fatalf("disabled pending work was not explained: %+v", group)
+	}
+	select {
+	case <-againExtractor.started:
+		t.Fatal("pending work ran with model processing disabled")
+	case <-time.After(200 * time.Millisecond):
+	}
+	page, err := reopened.PendingNoteWork(context.Background(), "", 1)
+	if err != nil || len(page.Items) != 1 || page.Items[0].SourceID != receipt.SourceID {
+		t.Fatalf("pending work was not preserved: %+v %v", page, err)
+	}
+	controller.mu.Lock()
+	controller.settings = LocalAISettings{Enabled: true, Provider: ProviderClaude, Model: "fixture", RemoteNotesEnabled: false}
+	controller.mu.Unlock()
+	again.resumeNoteProcessing()
+	select {
+	case <-againExtractor.started:
+		t.Fatal("pending work ran without remote-note consent")
+	case <-time.After(200 * time.Millisecond):
+	}
+	controller.mu.Lock()
+	controller.settings.RemoteNotesEnabled = true
+	controller.mu.Unlock()
+	again.resumeNoteProcessing()
+	select {
+	case <-againExtractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pending work did not resume after consent")
+	}
+	againExtractor.unblock()
+	waitNoteProcessing(t, again, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	page, err = reopened.PendingNoteWork(context.Background(), "", 1)
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("completed work was not acknowledged: %+v %v", page, err)
+	}
+	date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+	snapshot, found, err := reopened.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 1 || snapshot.TodoCandidates[0].SourceIDs[0] != receipt.SourceID {
+		t.Fatalf("resumed work did not publish source-linked suggestion: %+v %v", snapshot.TodoCandidates, err)
+	}
+}
+
+func TestNoteSavedWithoutProcessingConsentDoesNotCreateBackgroundWork(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	c.localAI.mu.Lock()
+	c.localAI.settings.Enabled = false
+	c.localAI.mu.Unlock()
+	receipt, err := c.AddNote("A note saved while automatic processing is off.")
+	if err != nil || receipt.SourceID == "" {
+		t.Fatal(receipt, err)
+	}
+	page, err := store.PendingNoteWork(context.Background(), "", 1)
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("disabled processing created work: %+v %v", page, err)
+	}
+}
+
+func TestNoteSaveDoesNotGainProcessingConsentAfterCommit(t *testing.T) {
+	c, store, extractor, _ := noteProcessingFixture(t)
+	repo := &enableAfterSaveRepository{Store: store, controller: c.localAI}
+	service := notes.NewService(repo, extractor, nil)
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.settings.Enabled = false
+	c.localAI.mu.Unlock()
+	receipt, err := c.AddNote("Saved before processing was enabled")
+	if err != nil || receipt.Processing == notes.ProcessingQueued {
+		t.Fatalf("unauthorized save queued: %+v %v", receipt, err)
+	}
+	select {
+	case <-extractor.started:
+		t.Fatal("unauthorized save reached model")
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestDocumentSaveDoesNotGainProcessingConsentAfterCommit(t *testing.T) {
+	for _, update := range []bool{false, true} {
+		t.Run(fmt.Sprintf("update=%t", update), func(t *testing.T) {
+			c, store, extractor, _ := noteProcessingFixture(t)
+			var doc notes.Document
+			var err error
+			if update {
+				doc, err = store.CreateNoteDocument(context.Background(), "Initial document", time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.data = &enableAfterSaveRepository{Store: store, controller: c.localAI}
+			c.localAI.mu.Lock()
+			c.localAI.settings.Enabled = false
+			c.localAI.mu.Unlock()
+			if update {
+				_, err = c.UpdateNoteDocument(context.Background(), doc.ID, doc.Revision, "Changed before processing was enabled")
+			} else {
+				_, err = c.CreateNoteDocument(context.Background(), "Created before processing was enabled")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-extractor.started:
+				t.Fatal("unauthorized document reached model")
+			case <-time.After(200 * time.Millisecond):
+			}
+		})
+	}
+}
+
+func TestBackgroundNoteWorkResumesWithoutPostSaveWake(t *testing.T) {
+	c, store, extractor, path := noteProcessingFixture(t)
+	at := time.Now()
+	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "After the meeting, send the revised draft.", notes.MaxNoteBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate process loss immediately after the atomic save, before the
+	// client can signal its process-local worker.
+	saved, err := store.SaveNoteDocumentForProcessing(context.Background(), source, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	extractor.unblock()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	againExtractor := &noteProcessingExtractor{started: make(chan context.Context, maxNoteProcessingJobs), release: make(chan struct{}), proposals: []notes.Proposal{{Kind: notes.Task, Text: "Send the revised draft"}}}
+	service := notes.NewService(reopened, againExtractor, nil)
+	controller := &localAIController{service: service, settings: LocalAISettings{Enabled: true, Provider: ProviderApple, Model: AppleSystemModel}}
+	again := NewClient(reopened).WithNotes(service).WithLocalAI(controller)
+	defer func() { againExtractor.unblock(); again.Close(); controller.Close() }()
+	again.resumeNoteProcessing()
+	select {
+	case <-againExtractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("committed work did not resume without a wake")
+	}
+	againExtractor.unblock()
+	waitNoteProcessing(t, again, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	date := at.In(time.Local).Format("2006-01-02")
+	snapshot, found, err := reopened.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 1 || snapshot.TodoCandidates[0].SourceIDs[0] != saved.ContentID() {
+		t.Fatalf("recovered work lost the original source: %+v %v", snapshot.TodoCandidates, err)
+	}
+}
+
+func TestBackgroundNoteWorkRotatesBetweenSources(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	c, store, _, _ := noteProcessingFixture(t)
+	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	for _, text := range []string{"First source", "Second source"} {
+		source, err := capture.SanitizeObservation("sh.blur.notes", "local", text, notes.MaxNoteBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, when := range []time.Time{at, at.Add(24 * time.Hour)} {
+			if err := store.SaveNoteForProcessing(context.Background(), source, when); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	extractor := &trackingNoteExtractor{started: make(chan string, 4)}
+	service := notes.NewService(store, extractor, nil)
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	c.resumeNoteProcessing()
+	var started []string
+	for len(started) < 4 {
+		select {
+		case id := <-extractor.started:
+			started = append(started, id)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("queued work did not drain: %v", started)
+		}
+	}
+	if started[0] == started[1] {
+		t.Fatalf("one backlogged source displaced another: %v", started)
+	}
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+}
+
+func TestBackgroundNoteWorkWaitsForStartupRetention(t *testing.T) {
+	c, store, extractor, _ := noteProcessingFixture(t)
+	c.noteWorkStartupBlocked.Store(true)
+	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "A pending note before retention.", notes.MaxNoteBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SaveNoteDocumentForProcessing(context.Background(), source, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c.resumeNoteProcessing()
+	select {
+	case <-extractor.started:
+		t.Fatal("pending work ran before retention completed")
+	case <-time.After(200 * time.Millisecond):
+	}
+	c.noteWorkStartupBlocked.Store(false)
+	c.resumeNoteProcessing()
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pending work did not resume after retention")
+	}
+	extractor.unblock()
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+}
+
+func TestNonDurableNoteWorkWaitsForStartupRetention(t *testing.T) {
+	c, _, extractor, _ := noteProcessingFixture(t)
+	c.noteWorkStartupBlocked.Store(true)
+	service := c.notes.(*notes.Service)
+	result, err := service.AddReceipt(context.Background(), "Non-durable note before retention")
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch, _ := c.BeginMemoryRead()
+	if state := c.queueNoteProcessing(context.Background(), result, epoch); state != notes.ProcessingSuggestionsUnavailable {
+		t.Fatalf("non-durable work entered startup queue: %s", state)
+	}
+	select {
+	case <-extractor.started:
+		t.Fatal("model ran before retention")
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestBackgroundNoteWorkFailureDoesNotStarveOtherSources(t *testing.T) {
+	c, store, _, _ := noteProcessingFixture(t)
+	extractor := &selectiveNoteExtractor{}
+	extractor.fail.Store(true)
+	service := notes.NewService(store, extractor, nil)
+	c.WithNotes(service)
+	c.localAI.mu.Lock()
+	c.localAI.service = service
+	c.localAI.mu.Unlock()
+	bad, err := c.AddNote("temporary failure marker")
+	if err != nil || bad.Processing != notes.ProcessingQueued {
+		t.Fatal(bad, err)
+	}
+	good, err := c.AddNote("independent later note")
+	if err != nil || good.Processing != notes.ProcessingQueued {
+		t.Fatal(good, err)
+	}
+	date := good.CreatedAt.In(time.Local).Format("2006-01-02")
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	for {
+		snapshot, _, err := store.GetTodaySnapshot(context.Background(), date)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(snapshot.TodoCandidates) == 1 && extractor.goodCalls.Load() == 1 && c.NoteProcessingStatus().State == "unavailable" {
+			break
+		}
+		select {
+		case <-c.NoteProcessingChanges():
+		case <-deadline.C:
+			t.Fatalf("failed work starved a later note: good=%d bad=%d status=%+v", extractor.goodCalls.Load(), extractor.badCalls.Load(), c.NoteProcessingStatus())
+		}
+	}
+	if page, err := store.PendingNoteWork(context.Background(), "", 1); err != nil || len(page.Items) != 1 || page.Items[0].SourceID != bad.SourceID {
+		t.Fatalf("failed work was discarded: %+v %v", page, err)
+	}
+	select {
+	case <-time.After(200 * time.Millisecond):
+	}
+	if extractor.badCalls.Load() != 1 {
+		t.Fatalf("failed work spun without a retry trigger: %d", extractor.badCalls.Load())
+	}
+	extractor.fail.Store(false)
+	c.invalidateNoteProcessing()
+	c.resumeNoteProcessing()
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	if page, err := store.PendingNoteWork(context.Background(), "", 1); err != nil || len(page.Items) != 0 {
+		t.Fatalf("successful retry did not acknowledge work: %+v %v", page, err)
+	}
+}
+
+func TestBackgroundNoteFailureTrackingStaysBounded(t *testing.T) {
+	w := &noteProcessingWorker{completed: make(map[noteProcessingKey]bool), failed: make(map[noteProcessingKey]bool)}
+	for i := 0; i <= maxFailedNoteJobs; i++ {
+		job := noteProcessingJob{key: noteProcessingKey{sourceID: fmt.Sprintf("%064x", i), day: "2026-11-20", memoryEpoch: 1, policyEpoch: 1}, durable: true}
+		w.finish(job, "model_unavailable", true)
+	}
+	if len(w.failed) != maxFailedNoteJobs || !w.failedLimit || w.status.State != "unavailable" {
+		t.Fatalf("failure tracking did not pause safely: failures=%d limited=%t status=%+v", len(w.failed), w.failedLimit, w.status)
+	}
+}
+
+func TestBackgroundNoteWorkRetriesCapacityAfterReview(t *testing.T) {
+	c, store, extractor, _ := noteProcessingFixture(t)
+	var text strings.Builder
+	for i := 0; i < 64; i++ {
+		fmt.Fprintf(&text, "TODO: Existing item %02d\n", i)
+	}
+	receipt, err := c.AddNote(text.String())
+	if err != nil || receipt.Processing != notes.ProcessingQueued {
+		t.Fatal(receipt, err)
+	}
+	select {
+	case <-extractor.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("model processing did not start")
+	}
+	extractor.unblock()
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "unavailable" && s.ErrorCode == "capacity" })
+	page, err := store.PendingNoteWork(context.Background(), "", 1)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("capacity failure lost accepted work: %+v %v", page, err)
+	}
+	date := receipt.CreatedAt.In(time.Local).Format("2006-01-02")
+	snapshot, found, err := store.GetTodaySnapshot(context.Background(), date)
+	if err != nil || !found || len(snapshot.TodoCandidates) != 64 {
+		t.Fatal(found, len(snapshot.TodoCandidates), err)
+	}
+	epoch, stable := c.BeginMemoryRead()
+	if !stable {
+		t.Fatal("memory not stable")
+	}
+	if err := c.dismissTodayTaskAtEpoch(context.Background(), todayTaskCandidate(date, snapshot.TodoCandidates[0]), epoch); err != nil {
+		t.Fatal(err)
+	}
+	waitForRecoveredSuggestion(t, c, store, date, receipt.SourceID, "Follow up: Send the revised draft")
+	waitNoteProcessing(t, c, func(s NoteProcessingStatus) bool { return s.State == "ready" && s.Pending == 0 })
+	page, err = store.PendingNoteWork(context.Background(), "", 1)
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("successful retry left work pending: %+v %v", page, err)
 	}
 }
 

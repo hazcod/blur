@@ -18,6 +18,12 @@ type noteDocumentWriter interface {
 type noteDocumentCreator interface {
 	CreateNoteDocument(context.Context, string, time.Time) (notes.Document, error)
 }
+type noteDocumentProcessingCreator interface {
+	CreateNoteDocumentForProcessing(context.Context, string, time.Time) (notes.Document, error)
+}
+type noteDocumentProcessingWriter interface {
+	UpdateNoteDocumentForProcessing(context.Context, string, uint64, string, time.Time) (notes.Document, error)
+}
 type noteDocumentDeleter interface {
 	DeleteNoteDocument(context.Context, string, uint64) error
 }
@@ -69,7 +75,19 @@ func (c *Client) CreateNoteDocument(ctx context.Context, text string) (notes.Doc
 		return notes.Document{}, ErrMemoryChanging
 	}
 	defer func() { cancel(); c.unregisterAsk(id) }()
-	d, err := creator.CreateNoteDocument(ctx, text, time.Now())
+	at := time.Now()
+	var d notes.Document
+	durableWork := false
+	c.aiPolicyMu.RLock()
+	service, configured := c.notes.(*notes.Service)
+	if processing, ok := c.data.(noteDocumentProcessingCreator); ok && configured && c.noteProcessingAllowed(service) {
+		d, err = processing.CreateNoteDocumentForProcessing(ctx, text, at)
+		durableWork = err == nil
+		c.aiPolicyMu.RUnlock()
+	} else {
+		c.aiPolicyMu.RUnlock()
+		d, err = creator.CreateNoteDocument(ctx, text, at)
+	}
 	if err != nil {
 		return notes.Document{}, err
 	}
@@ -79,10 +97,18 @@ func (c *Client) CreateNoteDocument(ctx context.Context, text string) (notes.Doc
 	if service, ok := c.notes.(*notes.Service); ok {
 		if receipt, e := service.ProcessSavedNoteReceipt(ctx, d.SourceID); e == nil {
 			result = receipt
+		} else {
+			result.Processing = notes.ProcessingSuggestionsUnavailable
 		}
 	}
+	result.DurableWork = durableWork && result.SaveDay != ""
 	d.SuggestionCapacity = result.Processing == notes.ProcessingSuggestionCapacity
-	c.queueNoteProcessing(ctx, result, epoch)
+	if durableWork {
+		c.queueNoteProcessing(ctx, result, epoch)
+	}
+	if durableWork {
+		c.resumeNoteProcessing()
+	}
 	return d, nil
 }
 
@@ -113,14 +139,24 @@ func (c *Client) UpdateNoteDocument(ctx context.Context, id string, expected uin
 	// Serialize the commit with deletion admission and derived publication. This
 	// lock also prevents an old Ask result publishing between commit and epoch
 	// retirement; errors do not trigger the user-visible invalidation path.
+	c.aiPolicyMu.RLock()
+	service, configured := c.notes.(*notes.Service)
+	processing, supportsProcessing := c.data.(noteDocumentProcessingWriter)
+	wantProcessing := supportsProcessing && configured && c.noteProcessingAllowed(service)
 	c.memoryStartMu.Lock()
 	c.memoryChangeMu.Lock()
 	if c.memoryMutationDepth != 0 {
 		c.memoryChangeMu.Unlock()
 		c.memoryStartMu.Unlock()
+		c.aiPolicyMu.RUnlock()
 		return notes.Document{}, ErrMemoryChanging
 	}
-	d, err := writer.UpdateNoteDocument(ctx, id, expected, text, at)
+	var d notes.Document
+	if wantProcessing {
+		d, err = processing.UpdateNoteDocumentForProcessing(ctx, id, expected, text, at)
+	} else {
+		d, err = writer.UpdateNoteDocument(ctx, id, expected, text, at)
+	}
 	if err == nil {
 		c.memoryMutationEpoch++
 		if c.memoryMutationEpoch == 0 {
@@ -129,6 +165,7 @@ func (c *Client) UpdateNoteDocument(ctx context.Context, id string, expected uin
 	}
 	c.memoryChangeMu.Unlock()
 	c.memoryStartMu.Unlock()
+	c.aiPolicyMu.RUnlock()
 	if err != nil {
 		return notes.Document{}, err
 	}
@@ -140,12 +177,18 @@ func (c *Client) UpdateNoteDocument(ctx context.Context, id string, expected uin
 	if service, ok := c.notes.(*notes.Service); ok {
 		if receipt, e := service.ProcessSavedNoteReceipt(ctx, d.SourceID); e == nil {
 			result = receipt
+		} else {
+			result.Processing = notes.ProcessingSuggestionsUnavailable
 		}
 	}
+	result.DurableWork = wantProcessing && result.SaveDay != ""
 	d.SuggestionCapacity = result.Processing == notes.ProcessingSuggestionCapacity
 	epoch, stable := c.BeginMemoryRead()
-	if stable {
+	if stable && wantProcessing {
 		c.queueNoteProcessing(ctx, result, epoch)
+	}
+	if wantProcessing {
+		c.resumeNoteProcessing()
 	}
 	return d, nil
 }

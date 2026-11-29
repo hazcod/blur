@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	time "time"
 	"unicode/utf8"
 
@@ -133,6 +134,10 @@ type Client struct {
 	noteProcessingMu          sync.Mutex
 	noteProcessing            *noteProcessingWorker
 	noteProcessingChanges     chan struct{}
+	noteWorkPending           bool
+	noteWorkPresenceSeq       uint64
+	noteWorkPresenceRunning   bool
+	noteWorkPresenceDirty     bool
 	deletion                  SourceDeleter
 	localAI                   *localAIController
 	memoryIndex               *memoryIndexController
@@ -148,6 +153,7 @@ type Client struct {
 	mcpControl                MCPPreferenceControl
 	replica                   *replicaService
 	retentionStartupFailed    bool
+	noteWorkStartupBlocked    atomic.Bool
 	captureChanges            chan struct{}
 	captureStateChanges       chan struct{}
 	captureHealth             captureHealthState
@@ -696,6 +702,7 @@ func (c *Client) NotifyMemoryStable() {
 	c.memoryChangeMu.Unlock()
 	c.memoryIndex.Wake()
 	c.localAI.WakeLibrary()
+	c.resumeNoteProcessing()
 }
 
 func (c *Client) registerAsk(cancel context.CancelFunc) (uint64, bool) {
@@ -864,7 +871,12 @@ func (c *Client) RunRetentionNow(ctx context.Context, now time.Time) (int, error
 	if c == nil || c.retention == nil {
 		return 0, ErrNotConfigured
 	}
-	return c.retention.RunNow(ctx, now)
+	removed, err := c.retention.RunNow(ctx, now)
+	if err == nil {
+		c.noteWorkStartupBlocked.Store(false)
+		c.resumeNoteProcessing()
+	}
+	return removed, err
 }
 
 func (c *Client) WithLocalAI(controller *localAIController) *Client {
@@ -1112,17 +1124,31 @@ func (c *Client) addNoteWithEpoch(parent context.Context, text string, epoch *ui
 	// Desktop save acknowledges the durable receipt. Optional task extraction
 	// and Library inference have separate bounded background lifecycles.
 	var result notes.Result
-	if receipt, ok := c.notes.(interface {
-		AddReceipt(context.Context, string) (notes.Result, error)
-	}); ok {
-		result, err = receipt.AddReceipt(ctx, text)
+	c.aiPolicyMu.RLock()
+	service, configured := c.notes.(*notes.Service)
+	wantProcessing := configured && c.noteProcessingAllowed(service)
+	if wantProcessing {
+		result, err = service.AddReceiptForProcessing(ctx, text)
+		c.aiPolicyMu.RUnlock()
 	} else {
-		result, err = c.notes.Add(ctx, text)
+		c.aiPolicyMu.RUnlock()
+		if receipt, ok := c.notes.(interface {
+			AddReceipt(context.Context, string) (notes.Result, error)
+		}); ok {
+			result, err = receipt.AddReceipt(ctx, text)
+		} else {
+			result, err = c.notes.Add(ctx, text)
+		}
 	}
 	if err == nil {
 		c.memoryIndex.NotifySource(result.SourceID)
 		c.localAI.NotifyLibrarySource(result.SourceID)
-		result.Processing = c.queueNoteProcessing(ctx, result, *epoch)
+		if wantProcessing {
+			result.Processing = c.queueNoteProcessing(ctx, result, *epoch)
+		}
+		if result.DurableWork {
+			c.resumeNoteProcessing()
+		}
 	}
 	return result, err
 }
@@ -1154,6 +1180,7 @@ func (c *Client) ConfirmProposal(date, proposalID string) error {
 		return err
 	}
 	c.notifyTasksChanged()
+	c.retryCapacityNoteWork()
 	if wasFull || c.suggestionRecoveryFailed(date) || c.suggestionProjectionAtLeast(ctx, date, today.MaxTodos-1) {
 		c.queueSuggestionRecovery(date, epoch)
 	}

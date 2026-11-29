@@ -29,10 +29,21 @@ func (s *Store) SaveNote(ctx context.Context, observation capture.SanitizedObser
 	state := s.state
 	state.noteMu.Lock()
 	defer state.noteMu.Unlock()
-	return s.saveNoteLocked(ctx, observation, at)
+	return s.saveNoteLocked(ctx, observation, at, false)
 }
 
-func (s *Store) saveNoteLocked(ctx context.Context, observation capture.SanitizedObservation, at time.Time) error {
+// SaveNoteForProcessing atomically saves a note and accepts background work.
+// The caller must have checked the current model and note-processing consent.
+func (s *Store) SaveNoteForProcessing(ctx context.Context, observation capture.SanitizedObservation, at time.Time) error {
+	if s == nil || s.state == nil || ctx == nil || ctx.Err() != nil || observation.Validate() != nil || observation.AppID() != "sh.blur.notes" || observation.Domain() != "local" || len(observation.Text()) == 0 || len(observation.Text()) > notes.MaxNoteBytes || at.IsZero() {
+		return ErrInvalidNote
+	}
+	s.state.noteMu.Lock()
+	defer s.state.noteMu.Unlock()
+	return s.saveNoteLocked(ctx, observation, at, true)
+}
+
+func (s *Store) saveNoteLocked(ctx context.Context, observation capture.SanitizedObservation, at time.Time, processing bool) error {
 	date, zone := localDate(at)
 	snapshot, err := s.noteSnapshot(ctx, date, zone, at, observation.ContentID(), observation.Text())
 	if err != nil {
@@ -72,7 +83,15 @@ func (s *Store) saveNoteLocked(ctx context.Context, observation capture.Sanitize
 		if err != nil {
 			return err
 		}
-		return tx.putTodaySnapshot(snapshot)
+		if err := tx.putTodaySnapshot(snapshot); err != nil {
+			return err
+		}
+		if processing && window.date != "" && hasSource(snapshot.SourceIDs, observation.ContentID()) {
+			tx.mu.Lock()
+			defer tx.mu.Unlock()
+			return tx.queueNoteWorkLocked(observation.ContentID(), at, window)
+		}
+		return nil
 	})
 }
 

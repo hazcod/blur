@@ -149,6 +149,9 @@ func (tx *Tx) removeNoteDocumentHeadLocked(d notes.Document) error {
 // Individual retention/source erasure also removes its exact metadata edge.
 // It never deletes a newer head just because an older revision has expired.
 func (tx *Tx) removeNoteDocumentSourceLocked(sourceID string) error {
+	if err := tx.removeNoteWorkLocked(sourceID); err != nil {
+		return err
+	}
 	ref, found, err := tx.store.noteDocumentSourceReader(tx.writer, sourceID)
 	if err != nil || !found {
 		return err

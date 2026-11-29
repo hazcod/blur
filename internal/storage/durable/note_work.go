@@ -1,0 +1,218 @@
+package durable
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"sort"
+	"time"
+
+	"github.com/hazcod/blur/internal/notes"
+	"github.com/hazcod/blur/internal/storage/physical/bolt"
+)
+
+const (
+	noteWorkGroup     byte = 0x42
+	noteWorkKind      byte = 0x01
+	noteWorkNamespace      = "note-work-v1"
+	maxNoteWorkBytes       = 16 << 10
+)
+
+type noteWorkEntry struct {
+	Date  string `json:"d"`
+	At    int64  `json:"a"`
+	Start int64  `json:"s"`
+	End   int64  `json:"e"`
+}
+
+type noteWorkRecord struct {
+	SourceID string          `json:"source_id"`
+	Items    []noteWorkEntry `json:"items"`
+}
+
+func (s *Store) noteWorkKey(sourceID string) []byte {
+	return s.logicalKey(noteWorkGroup, noteWorkKind, noteWorkNamespace, sourceID)
+}
+
+func validNoteWorkEntry(item noteWorkEntry) bool {
+	if !validTodayDate(item.Date) || item.End <= item.Start || uint64(item.End)-uint64(item.Start) > uint64((48*time.Hour)/time.Second) {
+		return false
+	}
+	midnight, err := time.Parse("2006-01-02", item.Date)
+	offset := midnight.Unix() - item.Start
+	if err != nil || offset < -24*60*60 || offset > 24*60*60 {
+		return false
+	}
+	at := time.Unix(0, item.At)
+	return !at.Before(time.Unix(item.Start, 0)) && at.Before(time.Unix(item.End, 0))
+}
+
+func decodeNoteWork(data []byte, sourceID string) (noteWorkRecord, error) {
+	var record noteWorkRecord
+	if len(data) > maxNoteWorkBytes || json.Unmarshal(data, &record) != nil || !validHash(record.SourceID) || sourceID != "" && record.SourceID != sourceID || len(record.Items) == 0 || len(record.Items) > maxTodaySourceDates {
+		return noteWorkRecord{}, ErrCorrupt
+	}
+	for i, item := range record.Items {
+		if !validNoteWorkEntry(item) || i > 0 && record.Items[i-1].Date >= item.Date {
+			return noteWorkRecord{}, ErrCorrupt
+		}
+	}
+	return record, nil
+}
+
+func (tx *Tx) queueNoteWorkLocked(sourceID string, at time.Time, window noteSourceDay) error {
+	if !validHash(sourceID) || !validCaptureTime(at) || window.date == "" || at.Before(window.start) || !at.Before(window.end) {
+		return notes.ErrInvalid
+	}
+	key := tx.store.noteWorkKey(sourceID)
+	defer clear(key)
+	encoded, found, err := tx.searchIndexPlainLocked(key, noteWorkNamespace)
+	if err != nil {
+		return err
+	}
+	var record noteWorkRecord
+	if found {
+		record, err = decodeNoteWork(encoded, sourceID)
+		clear(encoded)
+		if err != nil {
+			return err
+		}
+	} else {
+		record.SourceID = sourceID
+	}
+	i := sort.Search(len(record.Items), func(i int) bool { return record.Items[i].Date >= window.date })
+	if i < len(record.Items) && record.Items[i].Date == window.date {
+		return nil // Same-day saves share one pending interpretation.
+	}
+	if len(record.Items) >= maxTodaySourceDates {
+		return notes.ErrSuggestionCapacity
+	}
+	item := noteWorkEntry{Date: window.date, At: at.UnixNano(), Start: window.start.Unix(), End: window.end.Unix()}
+	if !validNoteWorkEntry(item) {
+		return notes.ErrInvalid
+	}
+	record.Items = append(record.Items, noteWorkEntry{})
+	copy(record.Items[i+1:], record.Items[i:])
+	record.Items[i] = item
+	encoded, err = json.Marshal(record)
+	if err != nil || len(encoded) > maxNoteWorkBytes {
+		clear(encoded)
+		return notes.ErrInvalid
+	}
+	defer clear(encoded)
+	return tx.putSearchIndexValueLocked(key, noteWorkNamespace, encoded, true)
+}
+
+func (tx *Tx) removeNoteWorkLocked(sourceID string) error {
+	key := tx.store.noteWorkKey(sourceID)
+	defer clear(key)
+	found, err := tx.writer.Has(key)
+	if err != nil {
+		return mapStorePhysicalError(err)
+	}
+	if !found {
+		return nil
+	}
+	return tx.deleteEntryLocked(key)
+}
+
+// AcknowledgeNoteWork removes only the exact completed receipt. A stale
+// completion cannot consume a newer save or recreate erased work.
+func (s *Store) AcknowledgeNoteWork(ctx context.Context, item notes.PendingWork) error {
+	if ctx == nil || !validHash(item.SourceID) || !validTodayDate(item.Date) || !validCaptureTime(item.At) || item.Start.IsZero() || !item.End.After(item.Start) || item.Start.Format("2006-01-02") != item.Date {
+		return notes.ErrInvalid
+	}
+	return s.Update(ctx, func(tx *Tx) error {
+		tx.mu.Lock()
+		defer tx.mu.Unlock()
+		key := s.noteWorkKey(item.SourceID)
+		defer clear(key)
+		encoded, found, err := tx.searchIndexPlainLocked(key, noteWorkNamespace)
+		if err != nil || !found {
+			clear(encoded)
+			return err
+		}
+		record, err := decodeNoteWork(encoded, item.SourceID)
+		clear(encoded)
+		if err != nil {
+			return err
+		}
+		i := sort.Search(len(record.Items), func(i int) bool { return record.Items[i].Date >= item.Date })
+		if i == len(record.Items) || record.Items[i].Date != item.Date {
+			return nil
+		}
+		row := record.Items[i]
+		if row.At != item.At.UnixNano() || row.Start != item.Start.Unix() || row.End != item.End.Unix() {
+			return nil
+		}
+		record.Items = append(record.Items[:i], record.Items[i+1:]...)
+		if len(record.Items) == 0 {
+			return tx.deleteEntryLocked(key)
+		}
+		encoded, err = json.Marshal(record)
+		if err != nil || len(encoded) > maxNoteWorkBytes {
+			clear(encoded)
+			return ErrCorrupt
+		}
+		defer clear(encoded)
+		return tx.putSearchIndexValueLocked(key, noteWorkNamespace, encoded, true)
+	})
+}
+
+// PendingNoteWork reads at most limit source records. Next is an opaque
+// physical-key cursor; source IDs and day receipts remain encrypted at rest.
+func (s *Store) PendingNoteWork(ctx context.Context, after string, limit int) (notes.PendingWorkPage, error) {
+	if ctx == nil || limit < 1 || limit > 8 {
+		return notes.PendingWorkPage{}, notes.ErrInvalid
+	}
+	var cursor []byte
+	if after != "" {
+		var err error
+		cursor, err = hex.DecodeString(after)
+		if err != nil || len(cursor) != physicalKeyBytes || cursor[0] != noteWorkGroup || cursor[1] != noteWorkKind {
+			return notes.PendingWorkPage{}, notes.ErrInvalid
+		}
+	}
+	var page notes.PendingWorkPage
+	err := s.view(ctx, func(reader bolt.Reader) error {
+		entries, more, err := reader.Scan([]byte{noteWorkGroup, noteWorkKind}, cursor, limit, limit*(maxNoteWorkBytes+1024))
+		if err != nil {
+			return mapStorePhysicalError(err)
+		}
+		defer clearBoltEntries(entries)
+		if more && len(entries) == 0 {
+			return ErrCorrupt
+		}
+		for _, entry := range entries {
+			plain, err := s.open(entry.Key, noteWorkNamespace, entry.Value)
+			if err != nil {
+				return ErrCorrupt
+			}
+			record, err := decodeNoteWork(plain, "")
+			clear(plain)
+			if err != nil {
+				return err
+			}
+			expected := s.noteWorkKey(record.SourceID)
+			matches := bytes.Equal(expected, entry.Key)
+			clear(expected)
+			if !matches {
+				return ErrCorrupt
+			}
+			for _, item := range record.Items {
+				midnight, _ := time.Parse("2006-01-02", item.Date)
+				zone := time.FixedZone("Recorded local day", int(midnight.Unix()-item.Start))
+				page.Items = append(page.Items, notes.PendingWork{SourceID: record.SourceID, Date: item.Date, At: time.Unix(0, item.At).UTC(), Start: time.Unix(item.Start, 0).In(zone), End: time.Unix(item.End, 0).In(zone)})
+			}
+		}
+		if more {
+			page.Next = hex.EncodeToString(entries[len(entries)-1].Key)
+		}
+		return nil
+	})
+	if err != nil {
+		return notes.PendingWorkPage{}, err
+	}
+	return page, nil
+}

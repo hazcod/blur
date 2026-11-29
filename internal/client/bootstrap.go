@@ -210,6 +210,8 @@ func openLocalAppAt(ctx context.Context, directory string, secrets platform.Secr
 	}
 	feed := newChronicleFeed()
 	client := NewClient(store).WithNotes(noteService).WithDeletion(deleteService).WithLocalAI(localAI).WithRetention(retentionService).WithPower(powerController).WithPreferences(preferencesStore)
+	// Pending note work cannot run until the startup retention sweep succeeds.
+	client.noteWorkStartupBlocked.Store(true)
 	reminderPort, opened := newReminderPort()
 	reminderService, err := reminders.NewService(store, reminderPort, reminders.Options{OnChange: client.notifyTasksChanged})
 	if err != nil {
@@ -241,6 +243,10 @@ func openLocalAppAt(ctx context.Context, directory string, secrets platform.Secr
 		slog.Error("startup retention sweep failed", "result", "failed")
 	}
 	client.retentionStartupFailed = sweepErr != nil
+	if sweepErr == nil {
+		client.noteWorkStartupBlocked.Store(false)
+		client.resumeNoteProcessing()
+	}
 	// Normal recall uses the one selected AI model on demand. Leave legacy
 	// embedding settings and persisted vectors untouched for compatibility.
 	localAI.SetLibraryRuntime(store, store, enrich.Options{Policy: powerController, Fence: client, OnChange: client.notifyMemoryIndexChanged})

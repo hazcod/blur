@@ -13,6 +13,7 @@ import (
 
 const maxNoteProcessingJobs = 8 // Includes the one actual in-flight extractor.
 const maxCompletedNoteJobs = 256
+const maxFailedNoteJobs = 256 // Pauses scans; encrypted receipts remain intact.
 
 type NoteProcessingStatus struct {
 	State     string
@@ -31,6 +32,12 @@ type noteProcessingJob struct {
 	at      time.Time
 	start   time.Time
 	end     time.Time
+	durable bool
+}
+
+type durableNoteWorkRepository interface {
+	PendingNoteWork(context.Context, string, int) (notes.PendingWorkPage, error)
+	AcknowledgeNoteWork(context.Context, notes.PendingWork) error
 }
 type noteProcessingWorker struct {
 	client       *Client
@@ -42,7 +49,12 @@ type noteProcessingWorker struct {
 	active       *noteProcessingJob
 	activeCancel context.CancelFunc
 	completed    map[noteProcessingKey]bool
+	failed       map[noteProcessingKey]bool
+	capacity     map[noteProcessingKey]bool
+	failedLimit  bool
 	order        []noteProcessingKey
+	scanAfter    string
+	scanWrapped  bool
 	status       NoteProcessingStatus
 	work         noteWorkTelemetry
 }
@@ -59,6 +71,7 @@ func (c *Client) NoteProcessingStatus() NoteProcessingStatus {
 	}
 	c.noteProcessingMu.Lock()
 	w := c.noteProcessing
+	pending := c.noteWorkPending
 	c.noteProcessingMu.Unlock()
 	status := NoteProcessingStatus{State: "idle"}
 	if w != nil {
@@ -69,6 +82,9 @@ func (c *Client) NoteProcessingStatus() NoteProcessingStatus {
 			status.Pending++
 		}
 		w.mu.Unlock()
+	}
+	if pending && status.Pending == 0 && status.State != "unavailable" {
+		status.State, status.Pending = "queued", 1
 	}
 	c.suggestionRecoveryMu.Lock()
 	if c.suggestionRecoveryRunning {
@@ -115,6 +131,12 @@ func (c *Client) queueNoteProcessing(ctx context.Context, result notes.Result, e
 	if result.Processing != notes.ProcessingDeterministic {
 		return result.Processing
 	}
+	if c.noteWorkStartupBlocked.Load() {
+		if result.DurableWork {
+			return notes.ProcessingQueued
+		}
+		return notes.ProcessingSuggestionsUnavailable
+	}
 	service, ok := c.notes.(*notes.Service)
 	if !ok {
 		return result.Processing
@@ -136,28 +158,39 @@ func (c *Client) queueNoteProcessing(ctx context.Context, result notes.Result, e
 	w := c.noteProcessing
 	if w == nil {
 		life, cancel := context.WithCancel(c.lifeCtx)
-		w = &noteProcessingWorker{client: c, ctx: life, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), completed: make(map[noteProcessingKey]bool), status: NoteProcessingStatus{State: "idle"}}
+		w = &noteProcessingWorker{client: c, ctx: life, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), completed: make(map[noteProcessingKey]bool), failed: make(map[noteProcessingKey]bool), status: NoteProcessingStatus{State: "idle"}}
 		c.noteProcessing = w
 		go w.run()
 	}
 	c.noteProcessingMu.Unlock()
 	c.lifeMu.Unlock()
-	job := noteProcessingJob{key: noteProcessingKey{sourceID: result.SourceID, day: result.SaveDay, memoryEpoch: epoch, policyEpoch: c.aiPolicyEpoch}, service: service, at: result.CreatedAt, start: result.SaveStart, end: result.SaveEnd}
+	job := noteProcessingJob{key: noteProcessingKey{sourceID: result.SourceID, day: result.SaveDay, memoryEpoch: epoch, policyEpoch: c.aiPolicyEpoch}, service: service, at: result.CreatedAt, start: result.SaveStart, end: result.SaveEnd, durable: result.DurableWork}
 	state := notes.ProcessingSuggestionsUnavailable
 	changed := false
 	if err := c.CommitDerivedMemory(epoch, func() error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		state, changed = w.enqueue(job, result.Processing)
+		state, changed = w.enqueue(job, result.Processing, false)
 		return nil
 	}); err != nil {
 		return notes.ProcessingSuggestionsUnavailable
 	}
+	if job.durable && state == notes.ProcessingSuggestionsUnavailable {
+		// The bounded hot queue is full; the encrypted receipt remains queued.
+		state = notes.ProcessingQueued
+		w.mu.Lock()
+		w.status = NoteProcessingStatus{State: "queued"}
+		if w.active != nil {
+			w.status.State = "processing"
+		}
+		w.mu.Unlock()
+		changed = true
+	}
 	if changed {
 		c.noteProcessingChanged()
 	}
-	if state == notes.ProcessingQueued {
+	if state == notes.ProcessingQueued || job.durable {
 		select {
 		case w.wake <- struct{}{}:
 		default:
@@ -166,11 +199,16 @@ func (c *Client) queueNoteProcessing(ctx context.Context, result notes.Result, e
 	return state
 }
 
-func (w *noteProcessingWorker) enqueue(job noteProcessingJob, receiptState notes.ProcessingState) (notes.ProcessingState, bool) {
+func (w *noteProcessingWorker) enqueue(job noteProcessingJob, receiptState notes.ProcessingState, fromScan bool) (notes.ProcessingState, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.ctx.Err() != nil {
 		return notes.ProcessingSuggestionsUnavailable, false
+	}
+	delete(w.failed, job.key)
+	delete(w.capacity, job.key)
+	if len(w.failed) < maxFailedNoteJobs {
+		w.failedLimit = false
 	}
 	if w.completed[job.key] {
 		return receiptState, false
@@ -187,7 +225,15 @@ func (w *noteProcessingWorker) enqueue(job noteProcessingJob, receiptState notes
 	if w.active != nil {
 		count++
 	}
+	// Keep the slot released between jobs available to older persisted work.
+	if job.durable && !fromScan && w.active == nil && count >= maxNoteProcessingJobs-1 {
+		return notes.ProcessingQueued, false
+	}
 	if count >= maxNoteProcessingJobs {
+		if job.durable {
+			// Accepted work stays encrypted until a hot slot is free.
+			return notes.ProcessingQueued, false
+		}
 		w.status = NoteProcessingStatus{State: "unavailable", ErrorCode: "queue_full"}
 		w.work.lastErrorCode, w.work.lastErrorAt = "queue_full", time.Now().UTC()
 		return notes.ProcessingSuggestionsUnavailable, true
@@ -203,15 +249,23 @@ func (w *noteProcessingWorker) enqueue(job noteProcessingJob, receiptState notes
 func (c *Client) invalidateNoteProcessing() {
 	c.noteProcessingMu.Lock()
 	w := c.noteProcessing
+	c.noteWorkPresenceSeq++
+	c.noteWorkPending = false
 	c.noteProcessingMu.Unlock()
 	if w == nil {
+		c.noteProcessingChanged()
 		return
 	}
 	w.mu.Lock()
 	w.jobs = nil
 	w.work.deferred = false
 	clear(w.completed)
+	clear(w.failed)
+	clear(w.capacity)
+	w.failedLimit = false
 	w.order = nil
+	w.scanAfter = ""
+	w.scanWrapped = false
 	cancel := w.activeCancel
 	w.status = NoteProcessingStatus{State: "idle"}
 	w.mu.Unlock()
@@ -219,6 +273,87 @@ func (c *Client) invalidateNoteProcessing() {
 		cancel()
 	}
 	c.noteProcessingChanged()
+}
+
+// A task review can free projection capacity. Retry only work deferred for
+// that reason; provider errors are not retried on unrelated user actions.
+func (c *Client) retryCapacityNoteWork() {
+	if c == nil {
+		return
+	}
+	c.noteProcessingMu.Lock()
+	w := c.noteProcessing
+	c.noteProcessingMu.Unlock()
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	changed := len(w.capacity) > 0
+	for key := range w.capacity {
+		delete(w.failed, key)
+	}
+	clear(w.capacity)
+	if len(w.failed) < maxFailedNoteJobs {
+		w.failedLimit = false
+	}
+	w.mu.Unlock()
+	if changed {
+		c.resumeNoteProcessing()
+	}
+}
+
+// refreshNoteWorkPresence keeps the UI's content-free pending indicator
+// current even when model consent is off. It never starts model work.
+func (c *Client) refreshNoteWorkPresence() {
+	if c == nil || c.noteWorkStartupBlocked.Load() {
+		return
+	}
+	repo, ok := c.data.(durableNoteWorkRepository)
+	if !ok {
+		return
+	}
+	c.noteProcessingMu.Lock()
+	c.noteWorkPresenceSeq++
+	seq := c.noteWorkPresenceSeq
+	if c.noteWorkPresenceRunning {
+		c.noteWorkPresenceDirty = true
+		c.noteProcessingMu.Unlock()
+		return
+	}
+	c.noteWorkPresenceRunning = true
+	c.noteProcessingMu.Unlock()
+	ctx, done, err := c.beginOperation(context.Background(), shortOperationTimeout)
+	if err != nil {
+		c.noteProcessingMu.Lock()
+		c.noteWorkPresenceRunning, c.noteWorkPresenceDirty = false, false
+		c.noteProcessingMu.Unlock()
+		return
+	}
+	go func() {
+		defer done()
+		for {
+			page, err := repo.PendingNoteWork(ctx, "", 1)
+			c.noteProcessingMu.Lock()
+			changed := err == nil && c.noteWorkPresenceSeq == seq && c.noteWorkPending != (len(page.Items) > 0)
+			if err == nil && c.noteWorkPresenceSeq == seq {
+				c.noteWorkPending = len(page.Items) > 0
+			}
+			retry := c.noteWorkPresenceDirty && ctx.Err() == nil
+			if retry {
+				c.noteWorkPresenceDirty = false
+				seq = c.noteWorkPresenceSeq
+			} else {
+				c.noteWorkPresenceRunning, c.noteWorkPresenceDirty = false, false
+			}
+			c.noteProcessingMu.Unlock()
+			if changed {
+				c.noteProcessingChanged()
+			}
+			if !retry {
+				return
+			}
+		}
+	}()
 }
 func (c *Client) closeNoteProcessing() {
 	c.noteProcessingMu.Lock()
@@ -232,6 +367,171 @@ func (c *Client) closeNoteProcessing() {
 	<-w.done // Keep the actual extractor slot owned until its call has exited.
 }
 
+// resumeNoteProcessing wakes accepted encrypted work only when the current
+// model configuration still permits note interpretation.
+func (c *Client) resumeNoteProcessing() {
+	if c == nil || c.noteWorkStartupBlocked.Load() {
+		return
+	}
+	c.refreshNoteWorkPresence()
+	if _, ok := c.data.(durableNoteWorkRepository); !ok {
+		return
+	}
+	service, ok := c.notes.(*notes.Service)
+	if !ok {
+		return
+	}
+	c.aiPolicyMu.RLock()
+	if !c.noteProcessingAllowed(service) {
+		c.aiPolicyMu.RUnlock()
+		return
+	}
+	c.lifeMu.Lock()
+	if c.lifeClosed {
+		c.lifeMu.Unlock()
+		c.aiPolicyMu.RUnlock()
+		return
+	}
+	c.noteProcessingMu.Lock()
+	w := c.noteProcessing
+	if w == nil {
+		life, cancel := context.WithCancel(c.lifeCtx)
+		w = &noteProcessingWorker{client: c, ctx: life, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), completed: make(map[noteProcessingKey]bool), failed: make(map[noteProcessingKey]bool), status: NoteProcessingStatus{State: "idle"}}
+		c.noteProcessing = w
+		go w.run()
+	}
+	c.noteProcessingMu.Unlock()
+	c.lifeMu.Unlock()
+	c.aiPolicyMu.RUnlock()
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+// fillDurable admits one pending receipt to the hot queue. Bounded scans skip
+// jobs that already failed this session, so one failure cannot starve others.
+func (w *noteProcessingWorker) fillDurable() bool {
+	c := w.client
+	if c.noteWorkStartupBlocked.Load() {
+		return false
+	}
+	repo, ok := c.data.(durableNoteWorkRepository)
+	if !ok || w.ctx.Err() != nil {
+		return false
+	}
+	service, ok := c.notes.(*notes.Service)
+	if !ok {
+		return false
+	}
+	c.aiPolicyMu.RLock()
+	allowed := c.noteProcessingAllowed(service)
+	policy := c.aiPolicyEpoch
+	epoch, stable := c.BeginMemoryRead()
+	c.aiPolicyMu.RUnlock()
+	if !allowed || !stable {
+		return false
+	}
+	w.mu.Lock()
+	if len(w.jobs) >= maxNoteProcessingJobs {
+		w.mu.Unlock()
+		return false
+	}
+	after := w.scanAfter
+	wrapped := w.scanWrapped
+	limited := w.failedLimit
+	w.mu.Unlock()
+	if limited {
+		return false
+	}
+	for pages := 0; pages < 64; pages++ {
+		ctx, cancel := context.WithTimeout(w.ctx, shortOperationTimeout)
+		page, err := repo.PendingNoteWork(ctx, after, 1)
+		cancel()
+		if err != nil {
+			if w.ctx.Err() == nil {
+				w.mu.Lock()
+				w.status = NoteProcessingStatus{State: "unavailable", ErrorCode: "suggestions_unavailable"}
+				w.work.lastErrorCode, w.work.lastErrorAt = "suggestions_unavailable", time.Now().UTC()
+				w.mu.Unlock()
+				c.noteProcessingChanged()
+			}
+			return false
+		}
+		for _, item := range page.Items {
+			key := noteProcessingKey{sourceID: item.SourceID, day: item.Date, memoryEpoch: epoch, policyEpoch: policy}
+			w.mu.Lock()
+			failed, completed := w.failed[key], w.completed[key]
+			w.mu.Unlock()
+			if failed {
+				continue
+			}
+			if completed {
+				if err := w.ackDurable(repo, item, key); err != nil {
+					if w.ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, ErrMemoryChanging) {
+						w.mu.Lock()
+						w.status = NoteProcessingStatus{State: "unavailable", ErrorCode: "suggestions_unavailable"}
+						w.work.lastErrorCode, w.work.lastErrorAt = "suggestions_unavailable", time.Now().UTC()
+						w.mu.Unlock()
+						c.noteProcessingChanged()
+					}
+					return false
+				}
+				continue
+			}
+			job := noteProcessingJob{key: key, service: service, at: item.At, start: item.Start, end: item.End, durable: true}
+			changed := false
+			c.aiPolicyMu.RLock()
+			if c.aiPolicyEpoch == policy && c.noteProcessingAllowed(service) {
+				_ = c.CommitDerivedMemory(epoch, func() error { _, changed = w.enqueue(job, notes.ProcessingDeterministic, true); return nil })
+			}
+			c.aiPolicyMu.RUnlock()
+			if changed {
+				w.mu.Lock()
+				w.scanAfter = page.Next
+				w.scanWrapped = false
+				w.mu.Unlock()
+				c.noteProcessingChanged()
+				return true
+			}
+		}
+		if page.Next == "" {
+			if after != "" && !wrapped {
+				after, wrapped = "", true
+				continue
+			}
+			w.mu.Lock()
+			w.scanAfter = ""
+			w.scanWrapped = false
+			w.mu.Unlock()
+			return false
+		}
+		after = page.Next
+	}
+	w.mu.Lock()
+	w.scanAfter = after
+	w.scanWrapped = wrapped
+	w.mu.Unlock()
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+	return false
+}
+
+func (w *noteProcessingWorker) ackDurable(repo durableNoteWorkRepository, item notes.PendingWork, key noteProcessingKey) error {
+	c := w.client
+	ctx, cancel := context.WithTimeout(w.ctx, shortOperationTimeout)
+	defer cancel()
+	c.aiPolicyMu.RLock()
+	defer c.aiPolicyMu.RUnlock()
+	service, ok := c.notes.(*notes.Service)
+	if !ok || c.aiPolicyEpoch != key.policyEpoch || !c.noteProcessingAllowed(service) {
+		return context.Canceled
+	}
+	return c.CommitDerivedMemory(key.memoryEpoch, func() error { return repo.AcknowledgeNoteWork(ctx, item) })
+}
+
 func (w *noteProcessingWorker) run() {
 	defer close(w.done)
 	for {
@@ -242,8 +542,15 @@ func (w *noteProcessingWorker) run() {
 		}
 		for {
 			w.mu.Lock()
-			if w.ctx.Err() != nil || len(w.jobs) == 0 {
+			if w.ctx.Err() != nil {
 				w.mu.Unlock()
+				break
+			}
+			if len(w.jobs) == 0 {
+				w.mu.Unlock()
+				if w.fillDurable() {
+					continue
+				}
 				break
 			}
 			job := w.jobs[0]
@@ -254,6 +561,7 @@ func (w *noteProcessingWorker) run() {
 			w.mu.Unlock()
 			w.client.noteProcessingChanged()
 			w.process(job)
+			w.fillDurable()
 		}
 	}
 }
@@ -332,13 +640,32 @@ func (w *noteProcessingWorker) process(job noteProcessingJob) {
 	c.aiPolicyMu.RLock()
 	published := false
 	if w.ctx.Err() == nil && c.aiPolicyEpoch == job.key.policyEpoch && c.noteProcessingAllowed(job.service) {
-		_ = c.CommitDerivedMemory(job.key.memoryEpoch, func() error { w.finish(job, code, true); published = true; return nil })
+		_ = c.CommitDerivedMemory(job.key.memoryEpoch, func() error {
+			if code == "" && job.durable {
+				if repo, ok := c.data.(durableNoteWorkRepository); ok {
+					ackCtx, cancelAck := context.WithTimeout(w.ctx, shortOperationTimeout)
+					err := repo.AcknowledgeNoteWork(ackCtx, notes.PendingWork{SourceID: job.key.sourceID, Date: job.key.day, At: job.at, Start: job.start, End: job.end})
+					cancelAck()
+					if err != nil {
+						code = "suggestions_unavailable"
+					}
+				} else {
+					code = "suggestions_unavailable"
+				}
+			}
+			w.finish(job, code, true)
+			published = true
+			return nil
+		})
 	}
 	c.aiPolicyMu.RUnlock()
 	if !published {
 		w.finish(job, "", false)
 	} else {
 		c.noteProcessingChanged()
+		if job.durable {
+			c.refreshNoteWorkPresence()
+		}
 	}
 }
 
@@ -355,6 +682,22 @@ func (w *noteProcessingWorker) finish(job noteProcessingJob, code string, publis
 	if publish {
 		w.status = NoteProcessingStatus{State: "ready"}
 		if code != "" {
+			if job.durable {
+				if w.failed == nil {
+					w.failed = make(map[noteProcessingKey]bool)
+				}
+				if !w.failed[job.key] && len(w.failed) >= maxFailedNoteJobs {
+					w.failedLimit = true
+				} else {
+					w.failed[job.key] = true
+				}
+				if code == "capacity" && w.failed[job.key] {
+					if w.capacity == nil {
+						w.capacity = make(map[noteProcessingKey]bool)
+					}
+					w.capacity[job.key] = true
+				}
+			}
 			w.work.lastErrorCode, w.work.lastErrorAt = code, time.Now().UTC()
 			w.status = NoteProcessingStatus{State: "unavailable", ErrorCode: code}
 		} else {
@@ -370,6 +713,8 @@ func (w *noteProcessingWorker) finish(job noteProcessingJob, code string, publis
 			}
 			if len(w.jobs) > 0 {
 				w.status.State = "queued"
+			} else if len(w.failed) > 0 {
+				w.status = NoteProcessingStatus{State: "unavailable", ErrorCode: w.work.lastErrorCode}
 			}
 		}
 	}

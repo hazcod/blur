@@ -156,6 +156,13 @@ func formatBackgroundWorkGroup(group BackgroundWorkGroup) backgroundWorkRow {
 			row.Detail += " " + declined
 		}
 	}
+	if group.ID == "notes" && group.DurablePending {
+		if group.Enabled {
+			row.Detail += " Saved note work is retained."
+		} else {
+			row.Detail += " Saved note work is waiting until processing is enabled."
+		}
+	}
 	if group.Queued > 0 {
 		if group.ID == "library" {
 			unit := "sources"

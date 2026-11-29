@@ -86,6 +86,7 @@ type Result struct {
 	SaveDay            string    `json:"-"`
 	SaveStart          time.Time `json:"-"`
 	SaveEnd            time.Time `json:"-"`
+	DurableWork        bool      `json:"-"`
 	deterministicCount int
 	deterministicValid bool
 }
@@ -136,7 +137,7 @@ func (s *Service) AIConfigured() bool {
 }
 
 func (s *Service) Add(ctx context.Context, text string) (Result, error) {
-	return s.add(ctx, text, true)
+	return s.add(ctx, text, true, false)
 }
 
 // AddReceipt acknowledges encrypted source persistence and deterministic
@@ -144,10 +145,16 @@ func (s *Service) Add(ctx context.Context, text string) (Result, error) {
 // after returning. Callers may notify consent-gated background task/Library
 // workers using the returned SourceID; Add remains the synchronous extraction API.
 func (s *Service) AddReceipt(ctx context.Context, text string) (Result, error) {
-	return s.add(ctx, text, false)
+	return s.add(ctx, text, false, false)
 }
 
-func (s *Service) add(ctx context.Context, text string, extract bool) (Result, error) {
+// AddReceiptForProcessing atomically accepts optional background processing
+// when the repository supports durable work. Callers must check consent first.
+func (s *Service) AddReceiptForProcessing(ctx context.Context, text string) (Result, error) {
+	return s.add(ctx, text, false, true)
+}
+
+func (s *Service) add(ctx context.Context, text string, extract, processing bool) (Result, error) {
 	if s == nil || s.repository == nil || ctx == nil || ctx.Err() != nil || len(text) == 0 || len(text) > MaxNoteBytes || !utf8.ValidString(text) || strings.TrimSpace(text) == "" || strings.ContainsRune(text, 0) {
 		return Result{}, ErrInvalid
 	}
@@ -159,7 +166,16 @@ func (s *Service) add(ctx context.Context, text string, extract bool) (Result, e
 	if err != nil || observation.Truncated() {
 		return Result{}, ErrInvalid
 	}
+	durableWork := false
 	if documents, ok := s.repository.(interface {
+		SaveNoteDocumentForProcessing(context.Context, capture.SanitizedObservation, time.Time) (capture.SanitizedObservation, error)
+	}); ok && processing {
+		observation, err = documents.SaveNoteDocumentForProcessing(ctx, observation, at)
+		durableWork = err == nil
+		if err != nil {
+			return Result{}, err
+		}
+	} else if documents, ok := s.repository.(interface {
 		SaveNoteDocument(context.Context, capture.SanitizedObservation, time.Time) (capture.SanitizedObservation, error)
 	}); ok {
 		observation, err = documents.SaveNoteDocument(ctx, observation, at)
@@ -175,6 +191,7 @@ func (s *Service) add(ctx context.Context, text string, extract bool) (Result, e
 	result, generation, _ := s.prepare(ctx, observation, at, extract)
 	if !saveStart.IsZero() {
 		result.SaveDay, result.SaveStart, result.SaveEnd = saveStart.Format("2006-01-02"), saveStart, saveEnd
+		result.DurableWork = durableWork
 	}
 	if extract {
 		// Cancellation alone cannot retire an uncooperative provider. Serialize

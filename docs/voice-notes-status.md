@@ -184,9 +184,13 @@ processing use those boundaries after a time-zone change. Older revisions use an
 unambiguous source-linked save event when one remains; otherwise their day is
 reported unavailable. Synchronous addition resolves the save day before model
 work, and repeated identical notes use their authenticated save occurrence;
-background processing coalesces duplicates per source and day. A repeat whose
-bounded save event is no longer present reports unavailable, and the background
-queue still has no durable restart continuation.
+background processing coalesces duplicates per source and day. With processing
+consent, an encrypted work receipt commits with the saved source and resumes
+after restart, subject to current consent and the startup retention sweep. A
+repeat whose bounded save event is no longer present reports unavailable.
+Inference is at-least-once after interruption, with no per-chunk checkpoint;
+after 256 tracked failures, an additional failure pauses scanning until a retry
+trigger or restart. The existing per-source 64-day Today index limit remains.
 A note can now be saved or edited when that calendar date already has a Today
 view from another zone. The view adopts the current zone and retains its notes;
 recorded per-source day boundaries keep delayed interpretation and overflow

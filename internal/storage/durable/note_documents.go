@@ -156,22 +156,37 @@ func sanitizeDocument(id string, revision uint64, text string) (capture.Sanitize
 }
 
 func (s *Store) CreateNoteDocument(ctx context.Context, text string, at time.Time) (notes.Document, error) {
+	return s.createNoteDocument(ctx, text, at, false)
+}
+
+func (s *Store) CreateNoteDocumentForProcessing(ctx context.Context, text string, at time.Time) (notes.Document, error) {
+	return s.createNoteDocument(ctx, text, at, true)
+}
+
+func (s *Store) createNoteDocument(ctx context.Context, text string, at time.Time, processing bool) (notes.Document, error) {
 	var random [32]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return notes.Document{}, err
 	}
 	id := hex.EncodeToString(random[:])
 	clear(random[:])
-	return s.saveNoteDocument(ctx, id, 0, text, at)
+	return s.saveNoteDocument(ctx, id, 0, text, at, processing)
 }
 func (s *Store) UpdateNoteDocument(ctx context.Context, id string, expected uint64, text string, at time.Time) (notes.Document, error) {
 	if expected == 0 {
 		return notes.Document{}, notes.ErrInvalid
 	}
-	return s.saveNoteDocument(ctx, id, expected, text, at)
+	return s.saveNoteDocument(ctx, id, expected, text, at, false)
 }
 
-func (s *Store) saveNoteDocument(ctx context.Context, id string, expected uint64, text string, at time.Time) (notes.Document, error) {
+func (s *Store) UpdateNoteDocumentForProcessing(ctx context.Context, id string, expected uint64, text string, at time.Time) (notes.Document, error) {
+	if expected == 0 {
+		return notes.Document{}, notes.ErrInvalid
+	}
+	return s.saveNoteDocument(ctx, id, expected, text, at, true)
+}
+
+func (s *Store) saveNoteDocument(ctx context.Context, id string, expected uint64, text string, at time.Time, processing bool) (notes.Document, error) {
 	if ctx == nil || s == nil || s.state == nil || !validHash(id) || !validCaptureTime(at) || expected >= (1<<48)-1 {
 		return notes.Document{}, notes.ErrInvalid
 	}
@@ -217,6 +232,14 @@ func (s *Store) saveNoteDocument(ctx context.Context, id string, expected uint64
 		if found && text == "" {
 			return notes.ErrInvalid
 		}
+		if found {
+			tx.mu.Lock()
+			err = tx.removeNoteWorkLocked(old.SourceID)
+			tx.mu.Unlock()
+			if err != nil {
+				return err
+			}
+		}
 		if err := tx.PutObservationAt(o, at); err != nil {
 			return err
 		}
@@ -230,7 +253,15 @@ func (s *Store) saveNoteDocument(ctx context.Context, id string, expected uint64
 		if err != nil {
 			return err
 		}
-		return tx.putTodaySnapshot(snapshot)
+		if err := tx.putTodaySnapshot(snapshot); err != nil {
+			return err
+		}
+		if processing && window.date != "" && hasSource(snapshot.SourceIDs, o.ContentID()) {
+			tx.mu.Lock()
+			defer tx.mu.Unlock()
+			return tx.queueNoteWorkLocked(o.ContentID(), at, window)
+		}
+		return nil
 	})
 	if err != nil {
 		return notes.Document{}, err
@@ -242,6 +273,14 @@ func (s *Store) saveNoteDocument(ctx context.Context, id string, expected uint64
 // source has been edited or deleted, saving its text again creates a new note;
 // it never presents an older revision as the new document's current content.
 func (s *Store) SaveNoteDocument(ctx context.Context, o capture.SanitizedObservation, at time.Time) (capture.SanitizedObservation, error) {
+	return s.saveNoteDocumentObservation(ctx, o, at, false)
+}
+
+func (s *Store) SaveNoteDocumentForProcessing(ctx context.Context, o capture.SanitizedObservation, at time.Time) (capture.SanitizedObservation, error) {
+	return s.saveNoteDocumentObservation(ctx, o, at, true)
+}
+
+func (s *Store) saveNoteDocumentObservation(ctx context.Context, o capture.SanitizedObservation, at time.Time, processing bool) (capture.SanitizedObservation, error) {
 	if ctx == nil || s == nil || s.state == nil || o.Validate() != nil || o.AppID() != "sh.blur.notes" || o.Domain() != "local" || !validCaptureTime(at) {
 		return capture.SanitizedObservation{}, notes.ErrInvalid
 	}
@@ -267,7 +306,7 @@ func (s *Store) SaveNoteDocument(ctx context.Context, o capture.SanitizedObserva
 		return mapStorePhysicalError(err)
 	})
 	if err == nil && !newDocument {
-		err = s.saveNoteLocked(ctx, o, at)
+		err = s.saveNoteLocked(ctx, o, at, processing)
 	}
 	s.state.noteMu.Unlock()
 	if err != nil {
@@ -276,7 +315,7 @@ func (s *Store) SaveNoteDocument(ctx context.Context, o capture.SanitizedObserva
 	if !newDocument {
 		return o, nil
 	}
-	d, err := s.CreateNoteDocument(ctx, o.Text(), at)
+	d, err := s.createNoteDocument(ctx, o.Text(), at, processing)
 	if err != nil {
 		return capture.SanitizedObservation{}, err
 	}
