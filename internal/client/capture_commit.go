@@ -113,6 +113,27 @@ func (s *nativeCaptureCommitSink) PublishDocumentCapture(ctx context.Context, su
 	})
 	return receipt, err
 }
+func (s *nativeCaptureCommitSink) PublishDocumentCaptureWithChronicleOrigin(ctx context.Context, summary capture.CaptureSummary, origin chronicle.AcquisitionReceipt) (receipt ingest.DocumentPublication, err error) {
+	err = s.admit(ctx, summary.Header().AppID(), summary.Header().Domain(), func(ctx context.Context) error {
+		store, ok := s.store.(interface {
+			PublishCaptureWithChronicleOrigin(context.Context, capture.CaptureSummary, chronicle.AcquisitionReceipt) (durable.CapturePublicationReceipt, error)
+		})
+		if ok {
+			committed, err := store.PublishCaptureWithChronicleOrigin(ctx, summary, origin)
+			receipt = ingest.DocumentPublication{Committed: committed.Committed, New: committed.New, SourceID: committed.SourceID, OriginEligible: committed.OriginEligible}
+			return err
+		}
+		legacy, ok := s.store.(nativeDocumentStore)
+		if !ok {
+			return ErrNotConfigured
+		}
+		committed, err := legacy.PublishCaptureWithSourceReceipt(ctx, summary)
+		receipt = ingest.DocumentPublication{Committed: committed.Committed, New: committed.New, SourceID: committed.SourceID}
+		return err
+	})
+	return receipt, err
+}
+
 func (s *nativeCaptureCommitSink) DiscardCaptureStage(ctx context.Context, captureID string) error {
 	// Cleanup must also run after capture was paused or its target excluded.
 	if s == nil || s.store == nil || ctx == nil {

@@ -356,7 +356,8 @@ func (a *LocalApp) CaptureController(source *darwin.Adapter) *ingest.Controller 
 		service.SetChronicleObservationNotify(a.notifyAcquiredChronicleEvidence)
 		service.SetCaptureCycleNotify(a.Client.NotifyCaptureStateChanged)
 		service.SetHealthNotify(a.Client.setCaptureHealth)
-		service.SetDocumentNotify(a.notifyDocumentEvidence)
+		service.SetDocumentNotify(a.notifyCapturedDocument)
+		service.SetChronicleDocumentNotify(a.notifyAcquiredChronicleDocument)
 		service.SetPeriodicRefresh(6 * time.Second)
 		return func(ctx context.Context) error {
 			defer func() { _ = visual.Close() }()

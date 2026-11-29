@@ -109,6 +109,12 @@ func (s *Store) ListSourceEvidenceWindow(ctx context.Context, request storage.Ob
 }
 
 func (s *Store) captureWindowItems(ctx context.Context, request storage.ObservationWindowRequest, cursorGroup string, cursorPart int64) ([]sourceWindowItem, bool, bool, error) {
+	return s.captureWindowItemsForChronicle(ctx, request, cursorGroup, cursorPart, nil)
+}
+
+// The optional origin is applied before documents compete for the bounded
+// candidate list. Ordinary source recall passes nil and remains unchanged.
+func (s *Store) captureWindowItemsForChronicle(ctx context.Context, request storage.ObservationWindowRequest, cursorGroup string, cursorPart int64, origin *chronicleRecoveryEpochs) ([]sourceWindowItem, bool, bool, error) {
 	var items []sourceWindowItem
 	var pending, more bool
 	start, end := request.Start.UTC(), request.End.UTC()
@@ -159,15 +165,26 @@ func (s *Store) captureWindowItems(ctx context.Context, request storage.Observat
 					continue
 				}
 				var actual time.Time
-				var budget search.ExactPage
-				hour := row.at.Truncate(time.Hour)
-				err = s.captureSightingInWindowBudget(ctx, reader, row.id, edition, maxTime(start, hour), minTime(end, hour.Add(time.Hour)), &actual, &budget, search.MaxIndexBytes)
-				if errors.Is(err, search.ErrIndexUnavailable) {
-					pending = true
-					continue
-				}
-				if err != nil {
-					return err
+				if origin != nil {
+					var eligible bool
+					actual, eligible, err = s.captureChronicleRecoveryOriginReader(reader, row.id, edition, *origin)
+					if err != nil {
+						return err
+					}
+					if !eligible || actual.Before(start) || !actual.Before(end) {
+						continue
+					}
+				} else {
+					var budget search.ExactPage
+					hour := row.at.Truncate(time.Hour)
+					err = s.captureSightingInWindowBudget(ctx, reader, row.id, edition, maxTime(start, hour), minTime(end, hour.Add(time.Hour)), &actual, &budget, search.MaxIndexBytes)
+					if errors.Is(err, search.ErrIndexUnavailable) {
+						pending = true
+						continue
+					}
+					if err != nil {
+						return err
+					}
 				}
 				if actual.IsZero() {
 					continue

@@ -61,9 +61,14 @@ type captureReceipt struct {
 	EditionID, FamilyID string
 	At, Index           int64
 }
+type captureVisitOrigin struct {
+	Global uint64 `json:"global"`
+	Hour   uint64 `json:"hour"`
+}
 type captureVisitRow struct {
 	CaptureID string
 	At        int64
+	Origin    *captureVisitOrigin `json:"origin,omitempty"`
 }
 type captureVisitRecord struct {
 	Version int

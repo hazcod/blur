@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -540,5 +541,140 @@ func TestChronicleCaptureRecoveryRotatesAndRejectsDeletedQueuedJobs(t *testing.T
 	}
 	if len(f.captures) != 0 {
 		t.Fatalf("jobs left queued: %+v", f.captures)
+	}
+}
+
+func TestChronicleCaptureAcquiredPreservesVisitFenceInLiveHour(t *testing.T) {
+	at := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Hour).Add(time.Minute)
+	summary, sources := makeCaptureFeedSource(t, at)
+	origin := chronicle.AcquisitionReceipt{Generation: chronicle.GenerationReceipt{HourID: "hour:" + at.Format("20060102T15Z"), Hour: 1}, ExplicitHour: 1, NotBefore: at.Add(-time.Second)}
+	reader := &captureFeedFixture{sources: sources}
+	w := newTestWorker()
+	defer w.Close()
+	f := &chronicleFeed{ctx: context.Background(), worker: w, generation: 1, captureWake: make(chan struct{}, 1)}
+	defer f.Purge()
+	f.AddCaptureAcquired(summary, &origin, sources[0].SourceID(), reader)
+	f.processCapture()
+	hour, ok := f.CurrentHour()
+	if !ok || hour.Generation == nil || *hour.Generation != origin.Generation || len(hour.Evidence) != 1 || hour.Evidence[0].SourceID() != sources[0].SourceID() {
+		t.Fatalf("acquired capture lost fence: %+v", hour)
+	}
+}
+
+func TestChronicleCaptureAcquiredClosedRecoveryCannotAdoptNewerFence(t *testing.T) {
+	at := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour).Add(time.Minute)
+	summary, sources := makeCaptureFeedSource(t, at)
+	old := chronicle.GenerationReceipt{HourID: "hour:" + at.Format("20060102T15Z"), Hour: 1}
+	newer := old
+	newer.Hour++
+	origin := chronicle.AcquisitionReceipt{Generation: old, ExplicitHour: 1, NotBefore: at.Add(-time.Second)}
+	reader := &captureFeedFixture{sources: sources, hour: chronicle.Hour{Start: at.Truncate(time.Hour), End: at.Truncate(time.Hour).Add(time.Hour), Generation: &newer, Evidence: []chronicle.Evidence{workerEvidence(at.Truncate(time.Hour))}}}
+	repo := &feedRepo{rows: map[string]chronicle.Summary{}, notify: make(chan struct{}, 1)}
+	w := chronicle.NewWorker(repo, feedPolicy{}, feedModel{}, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+	defer w.Close()
+	f := &chronicleFeed{ctx: context.Background(), worker: w, generation: 1, captureWake: make(chan struct{}, 1)}
+	defer f.Purge()
+	f.AddCaptureAcquired(summary, &origin, sources[0].SourceID(), reader)
+	f.processCapture()
+	if len(f.captures) != 0 || f.limitedStart.IsZero() {
+		t.Fatalf("stale acquired job survived: %+v", f.captures)
+	}
+	if _, found, _ := repo.GetChronicle(context.Background(), old.HourID); found {
+		t.Fatal("stale capture was scheduled")
+	}
+}
+
+func (r *captureFeedFixture) ListCaptureSourceIDsForPublication(ctx context.Context, id, firstSource string, after int64, limit int) ([]string, bool, error) {
+	if len(r.sources) > 0 && r.sources[0].SourceID() != firstSource {
+		return nil, false, errors.New("publication changed")
+	}
+	return r.ListCaptureSourceIDs(ctx, id, after, limit)
+}
+
+func TestChronicleCaptureQueueKeepsDistinctVisitsAtSameClockTime(t *testing.T) {
+	at := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Hour).Add(time.Minute)
+	first, sources := makeCaptureFeedSource(t, at)
+	second, _ := makeCaptureFeedSource(t, at)
+	if first.ContentID() != second.ContentID() || first.Header().CaptureID() == second.Header().CaptureID() {
+		t.Fatal("fixture does not represent distinct identical visits")
+	}
+	old := chronicle.AcquisitionReceipt{Generation: chronicle.GenerationReceipt{HourID: "hour:" + at.Format("20060102T15Z"), Hour: 1}, ExplicitHour: 1, NotBefore: at.Add(-time.Second)}
+	newer := old
+	newer.Generation.Hour++
+	newer.ExplicitHour++
+	for _, reverse := range []bool{false, true} {
+		t.Run(fmt.Sprint(reverse), func(t *testing.T) {
+			reader := &captureFeedFixture{sources: sources}
+			w := newTestWorker()
+			defer w.Close()
+			f := &chronicleFeed{ctx: context.Background(), worker: w, generation: 1, captureWake: make(chan struct{}, 1)}
+			defer f.Purge()
+			if reverse {
+				f.AddCaptureAcquired(second, &newer, sources[0].SourceID(), reader)
+				f.AddCaptureAcquired(first, &old, sources[0].SourceID(), reader)
+			} else {
+				f.AddCaptureAcquired(first, &old, sources[0].SourceID(), reader)
+				f.AddCaptureAcquired(second, &newer, sources[0].SourceID(), reader)
+			}
+			if len(f.captures) != 2 {
+				t.Fatalf("distinct same-time visits coalesced: %+v", f.captures)
+			}
+		})
+	}
+}
+
+type replacingAcquiredFeedReader struct {
+	*captureFeedFixture
+	entered, release chan struct{}
+	replaced         atomic.Bool
+}
+
+func (r *replacingAcquiredFeedReader) CaptureHourEvidence(ctx context.Context, start time.Time) (chronicle.Hour, error) {
+	hour, err := r.captureFeedFixture.CaptureHourEvidence(ctx, start)
+	close(r.entered)
+	select {
+	case <-r.release:
+		return hour, err
+	case <-ctx.Done():
+		return chronicle.Hour{}, ctx.Err()
+	}
+}
+func (r *replacingAcquiredFeedReader) ListCaptureSourceIDsForPublication(ctx context.Context, id, first string, after int64, limit int) ([]string, bool, error) {
+	if r.replaced.Load() {
+		return nil, false, errors.New("publication replaced")
+	}
+	return r.captureFeedFixture.ListCaptureSourceIDsForPublication(ctx, id, first, after, limit)
+}
+func TestChronicleCaptureClosedRecoveryRejectsReplacementDuringScan(t *testing.T) {
+	at := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour).Add(time.Minute)
+	summary, sources := makeCaptureFeedSource(t, at)
+	receipt := chronicle.GenerationReceipt{HourID: "hour:" + at.Format("20060102T15Z"), Hour: 1}
+	origin := chronicle.AcquisitionReceipt{Generation: receipt, ExplicitHour: 1, NotBefore: at.Add(-time.Second)}
+	reader := &replacingAcquiredFeedReader{captureFeedFixture: &captureFeedFixture{sources: sources, hour: chronicle.Hour{Start: at.Truncate(time.Hour), End: at.Truncate(time.Hour).Add(time.Hour), Generation: &receipt, Evidence: []chronicle.Evidence{workerEvidence(at.Truncate(time.Hour))}}}, entered: make(chan struct{}), release: make(chan struct{})}
+	repo := &feedRepo{rows: map[string]chronicle.Summary{}, notify: make(chan struct{}, 1)}
+	w := chronicle.NewWorker(repo, feedPolicy{}, feedModel{}, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+	defer w.Close()
+	f := &chronicleFeed{ctx: context.Background(), worker: w, generation: 1, captureWake: make(chan struct{}, 1)}
+	defer f.Purge()
+	f.AddCaptureAcquired(summary, &origin, sources[0].SourceID(), reader)
+	done := make(chan struct{})
+	go func() { f.processCapture(); close(done) }()
+	select {
+	case <-reader.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("recovery did not start")
+	}
+	reader.replaced.Store(true)
+	close(reader.release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("recovery did not finish")
+	}
+	if len(f.captures) != 0 || f.limitedStart.IsZero() {
+		t.Fatalf("replaced job survived: %+v", f.captures)
+	}
+	if _, found, _ := repo.GetChronicle(context.Background(), receipt.HourID); found {
+		t.Fatal("replaced publication scheduled")
 	}
 }

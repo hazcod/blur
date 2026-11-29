@@ -16,19 +16,33 @@ type chronicleCaptureReader interface {
 	GetSourceEvidenceWithCaptureTime(context.Context, string) (capture.Evidence, time.Time, bool, error)
 }
 type chronicleCaptureJob struct {
-	edition string
-	at      time.Time
-	after   int64
-	reader  chronicleCaptureReader
+	edition   string
+	captureID string
+	at        time.Time
+	after     int64
+	reader    chronicleCaptureReader
 	// Busy retries may refresh the evidence, but cannot adopt a new epoch.
 	retrying        bool
 	retryGeneration *chronicle.GenerationReceipt
+	acquired        *chronicle.GenerationReceipt
+	protected       bool
+	firstSource     string
 }
 
 // AddCapture queues only bounded source-free publication metadata. Both new
 // editions and unchanged-source revisits retain the supplied real capture clock.
 // Index readiness wakes the existing joined feed worker; it creates no goroutine.
 func (f *chronicleFeed) AddCapture(summary capture.CaptureSummary, _ bool, sources any) {
+	f.addCapture(summary, sources, nil, "", false)
+}
+
+// AddCaptureAcquired retains the fence from before a native document read.
+// Unverified documents stay searchable and mark recap coverage limited.
+func (f *chronicleFeed) AddCaptureAcquired(summary capture.CaptureSummary, origin *chronicle.AcquisitionReceipt, firstSource string, sources any) {
+	f.addCapture(summary, sources, origin, firstSource, true)
+}
+
+func (f *chronicleFeed) addCapture(summary capture.CaptureSummary, sources any, origin *chronicle.AcquisitionReceipt, firstSource string, requireOrigin bool) {
 	if f == nil || summary.Validate() != nil {
 		return
 	}
@@ -42,8 +56,23 @@ func (f *chronicleFeed) AddCapture(summary capture.CaptureSummary, _ bool, sourc
 	if f.worker == nil || f.ctx.Err() != nil {
 		return
 	}
+	var acquired *chronicle.GenerationReceipt
+	protected := false
+	if requireOrigin {
+		start := at.Truncate(time.Hour)
+		_, publicationAware := sources.(interface {
+			ListCaptureSourceIDsForPublication(context.Context, string, string, int64, int) ([]string, bool, error)
+		})
+		if !publicationAware || !validRecapSourceID(firstSource) || origin == nil || origin.Generation.HourID != "hour:"+start.Format("20060102T15Z") || origin.NotBefore.IsZero() || at.Before(origin.NotBefore) || !origin.NotBefore.UTC().Truncate(time.Hour).Equal(start) {
+			f.markLimitedLocked(at)
+			return
+		}
+		copy := origin.Generation
+		acquired = &copy
+		protected = origin.ExplicitGlobal != 0 || origin.ExplicitHour != 0
+	}
 	for _, job := range f.captures {
-		if job.edition == summary.ContentID() && job.at.Equal(at) {
+		if job.captureID == summary.Header().CaptureID() {
 			return
 		}
 	}
@@ -52,7 +81,7 @@ func (f *chronicleFeed) AddCapture(summary capture.CaptureSummary, _ bool, sourc
 		slog.Debug("chronicle capture skipped", "result", "bounded_queue_full")
 		return
 	}
-	f.captures = append(f.captures, chronicleCaptureJob{edition: summary.ContentID(), at: at, after: -1, reader: reader})
+	f.captures = append(f.captures, chronicleCaptureJob{edition: summary.ContentID(), captureID: summary.Header().CaptureID(), at: at, after: -1, reader: reader, acquired: acquired, protected: protected, firstSource: firstSource})
 	f.wakeCapturesLocked()
 }
 
@@ -145,7 +174,17 @@ func (f *chronicleFeed) processCapture() {
 	var more, found bool
 	var source capture.Evidence
 	if err == nil && !pending {
-		ids, more, err = job.reader.ListCaptureSourceIDs(ctx, job.edition, job.after, 1)
+		if job.acquired != nil {
+			if bound, ok := job.reader.(interface {
+				ListCaptureSourceIDsForPublication(context.Context, string, string, int64, int) ([]string, bool, error)
+			}); ok {
+				ids, more, err = bound.ListCaptureSourceIDsForPublication(ctx, job.edition, job.firstSource, job.after, 1)
+			} else {
+				err = chronicle.ErrGenerationSuperseded
+			}
+		} else {
+			ids, more, err = job.reader.ListCaptureSourceIDs(ctx, job.edition, job.after, 1)
+		}
 		if err == nil && len(ids) == 1 {
 			source, _, found, err = job.reader.GetSourceEvidenceWithCaptureTime(ctx, ids[0])
 		}
@@ -187,7 +226,7 @@ func (f *chronicleFeed) processCapture() {
 	}
 	f.wakeCapturesLocked()
 	f.mu.Unlock()
-	f.accept(capturedEvidence{evidence: projected, at: job.at, generation: generation})
+	f.accept(capturedEvidence{evidence: projected, at: job.at, generation: generation, acquired: job.acquired, protected: job.protected})
 }
 
 func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCaptureJob, generation uint64) {
@@ -209,7 +248,21 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 	if ok {
 		hour, err = reader.CaptureHourEvidence(ctx, job.at.Truncate(time.Hour))
 	}
-	if (err == nil || errors.Is(err, chronicle.ErrEvidenceChanged)) && job.retrying && !sameChronicleGeneration(job.retryGeneration, hour.Generation) {
+	if err == nil && job.acquired != nil {
+		if bound, ok := job.reader.(interface {
+			ListCaptureSourceIDsForPublication(context.Context, string, string, int64, int) ([]string, bool, error)
+		}); ok {
+			ids, _, checkErr := bound.ListCaptureSourceIDsForPublication(ctx, job.edition, job.firstSource, -1, 1)
+			if checkErr != nil {
+				err = checkErr
+			} else if len(ids) != 1 || ids[0] != job.firstSource {
+				err = chronicle.ErrGenerationSuperseded
+			}
+		} else {
+			err = chronicle.ErrGenerationSuperseded
+		}
+	}
+	if (err == nil || errors.Is(err, chronicle.ErrEvidenceChanged)) && ((job.retrying && !sameChronicleGeneration(job.retryGeneration, hour.Generation)) || (job.acquired != nil && !sameChronicleGeneration(job.acquired, hour.Generation))) {
 		err = chronicle.ErrGenerationSuperseded
 	}
 	f.mu.Lock()
@@ -284,7 +337,7 @@ func (f *chronicleFeed) recoverCaptureHour(ctx context.Context, job chronicleCap
 }
 
 func sameCaptureJob(a, b chronicleCaptureJob) bool {
-	return a.edition == b.edition && a.at.Equal(b.at) && a.after == b.after
+	return a.edition == b.edition && a.captureID == b.captureID && a.at.Equal(b.at) && a.after == b.after
 }
 
 func sameChronicleGeneration(a, b *chronicle.GenerationReceipt) bool {

@@ -27,7 +27,7 @@ func (s *Store) captureVisitReader(reader bolt.Reader, id string, page int64) (c
 	}
 	return r, true, nil
 }
-func (tx *Tx) captureAppendVisitLocked(id string, header capture.CaptureHeader, edition *captureEditionRecord) error {
+func (tx *Tx) captureAppendVisitLocked(id string, header capture.CaptureHeader, edition *captureEditionRecord, origin *captureVisitOrigin) error {
 	if edition.Visits == math.MaxInt64 {
 		return ErrCorrupt
 	}
@@ -45,7 +45,7 @@ func (tx *Tx) captureAppendVisitLocked(id string, header capture.CaptureHeader, 
 	if len(page.Rows) != slot {
 		return ErrCorrupt
 	}
-	page.Rows = append(page.Rows, captureVisitRow{CaptureID: header.CaptureID(), At: header.CapturedAt().UnixNano()})
+	page.Rows = append(page.Rows, captureVisitRow{CaptureID: header.CaptureID(), At: header.CapturedAt().UnixNano(), Origin: origin})
 	receipt := captureReceipt{Version: 1, EditionID: id, FamilyID: header.FamilyID(), At: header.CapturedAt().UnixNano(), Index: edition.Visits}
 	if err := tx.capturePutJSONLocked(captureVisitKey(id, pageIndex), page, captureMetaBytes); err != nil {
 		return err

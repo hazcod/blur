@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
@@ -48,6 +49,18 @@ func (s *Store) resolveCaptureSourceReader(r bolt.Reader, id string) (string, bo
 // starts at part zero; indexes are stable within the authenticated publication.
 // No part payload is loaded, so native cleanup need not allocate the document.
 func (s *Store) ListCaptureSourceIDs(ctx context.Context, id string, afterPart int64, limit int) ([]string, bool, error) {
+	return s.listCaptureSourceIDsForPublication(ctx, id, "", afterPart, limit)
+}
+
+// Bind each bounded page to the first source of the committed publication.
+func (s *Store) ListCaptureSourceIDsForPublication(ctx context.Context, id, firstSource string, afterPart int64, limit int) ([]string, bool, error) {
+	if !validHash(firstSource) {
+		return nil, false, &storage.StoreError{Code: storage.Invalid}
+	}
+	return s.listCaptureSourceIDsForPublication(ctx, id, firstSource, afterPart, limit)
+}
+
+func (s *Store) listCaptureSourceIDsForPublication(ctx context.Context, id, firstSource string, afterPart int64, limit int) ([]string, bool, error) {
 	if ctx == nil || !validHash(id) || afterPart < -1 || limit < 1 || limit > 64 {
 		return nil, false, &storage.StoreError{Code: storage.Invalid}
 	}
@@ -58,9 +71,19 @@ func (s *Store) ListCaptureSourceIDs(ctx context.Context, id string, afterPart i
 		if err != nil {
 			return err
 		}
-		edition, summary, found, err := s.captureEditionReader(reader, resolved)
+		var edition captureEditionRecord
+		var summary capture.CaptureSummary
+		var found bool
+		if firstSource != "" {
+			edition, summary, found, err = s.captureLiveReader(reader, resolved)
+		} else {
+			edition, summary, found, err = s.captureEditionReader(reader, resolved)
+		}
 		if err != nil || !found {
 			return err
+		}
+		if firstSource != "" && capturePartSourceID(resolved, edition.Publication, 0) != firstSource {
+			return ErrCaptureCursorChanged
 		}
 		if afterPart >= summary.PartCount() {
 			return &storage.StoreError{Code: storage.Invalid}

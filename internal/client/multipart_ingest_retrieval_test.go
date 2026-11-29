@@ -12,7 +12,9 @@ import (
 
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/capture"
+	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/deletion"
+	"github.com/hazcod/blur/internal/power"
 	"github.com/hazcod/blur/internal/preferences"
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/securestore"
@@ -243,5 +245,77 @@ func TestNativeMultipartTailReachesPublicSearchAndAskThenWholeSourceDeletion(t *
 	}
 	if after, err := client.SearchMemoryContext(ctx, "mira"); err != nil || len(after) != 0 {
 		t.Fatal("deleted tail still searchable", after, err)
+	}
+}
+
+func TestNativeMultipartAcquiredRevisitReachesLiveRecapAfterDeletion(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := durable.OpenDurable(filepath.Join(dir, "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	prefs, err := preferences.NewStore(filepath.Join(dir, "preferences.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := preferences.DefaultConfig()
+	cfg.CaptureEnabled = true
+	if err := prefs.Save(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	sink := &nativeCaptureCommitSink{store: store, preferences: prefs}
+	at := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Hour).Add(time.Minute)
+	if err := store.DeleteChronicle(ctx, "hour:"+at.Format("20060102T15Z")); err != nil {
+		t.Fatal(err)
+	}
+	origin, err := store.BeginChronicleAcquisition(ctx, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	builder, err := capture.NewCaptureBuilder("editor.app", "example.test", strings.Repeat("a", 64), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer builder.Abort()
+	if err := sink.BeginCapture(ctx, builder.Header()); err != nil {
+		t.Fatal(err)
+	}
+	emit := func(ctx context.Context, parts []capture.CapturePart) error {
+		return sink.AppendCaptureParts(ctx, builder.Header(), parts)
+	}
+	if err := builder.Write(ctx, "Synthetic document with a verified fresh visit after deletion.", emit); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := builder.Finish(ctx, capture.CaptureComplete, emit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := sink.PublishDocumentCaptureWithChronicleOrigin(ctx, summary, origin)
+	if err != nil || !receipt.Committed || !receipt.OriginEligible {
+		t.Fatalf("publication: %+v %v", receipt, err)
+	}
+	for i := 0; i < 128; i++ {
+		pending, err := store.IndexPendingCaptures(ctx, 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !pending {
+			break
+		}
+		if i == 127 {
+			t.Fatal("capture indexing did not finish")
+		}
+	}
+	w := chronicle.NewWorker(store, feedPolicy{}, feedModel{}, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
+	defer w.Close()
+	f := &chronicleFeed{ctx: ctx, worker: w, generation: 1, captureWake: make(chan struct{}, 1)}
+	defer f.Purge()
+	f.AddCaptureAcquired(summary, &origin, receipt.SourceID, store)
+	f.processCapture()
+	hour, ok := f.CurrentHour()
+	if !ok || hour.Generation == nil || *hour.Generation != origin.Generation || len(hour.Evidence) != 1 || hour.Evidence[0].SourceID() != receipt.SourceID {
+		t.Fatalf("fresh native document missing: %+v", hour)
 	}
 }

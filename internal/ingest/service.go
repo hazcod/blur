@@ -58,7 +58,9 @@ type Service struct {
 	source                 platform.CaptureSource
 	capture                Capturer
 	document               capture.DocumentJob
+	documentOrigin         chronicle.AcquisitionReceipt
 	onDocument             func(capture.CaptureSummary, bool)
+	onChronicleDocument    func(capture.CaptureSummary, bool, string, *chronicle.AcquisitionReceipt)
 	sink                   ObservationSink
 	logger                 *slog.Logger
 	activity               *activity.Engine

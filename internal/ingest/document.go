@@ -7,6 +7,7 @@ import (
 
 	"github.com/hazcod/blur/internal/activity"
 	"github.com/hazcod/blur/internal/capture"
+	"github.com/hazcod/blur/internal/chronicle"
 )
 
 type DocumentCapturer interface {
@@ -14,6 +15,7 @@ type DocumentCapturer interface {
 }
 type DocumentPublication struct {
 	Committed, New bool
+	OriginEligible bool
 	// SourceID is the canonical first-part identity, from the committed durable
 	// receipt. On duplicate publication it must use the original publication.
 	SourceID string
@@ -26,6 +28,19 @@ type DocumentSink interface {
 	DiscardCaptureStage(context.Context, string) error
 }
 
+type chronicleDocumentSink interface {
+	PublishDocumentCaptureWithChronicleOrigin(context.Context, capture.CaptureSummary, chronicle.AcquisitionReceipt) (DocumentPublication, error)
+}
+
+// Configure before Run. The receipt is nil when the committed visit has no
+// verified pre-read authority; this callback must not block capture.
+func (s *Service) SetChronicleDocumentNotify(notify func(capture.CaptureSummary, bool, string, *chronicle.AcquisitionReceipt)) {
+	if s == nil || s.started.Load() {
+		return
+	}
+	s.onChronicleDocument = notify
+}
+
 func (s *Service) SetDocumentNotify(notify func(capture.CaptureSummary, bool)) {
 	if s == nil || s.started.Load() {
 		return
@@ -34,6 +49,7 @@ func (s *Service) SetDocumentNotify(notify func(capture.CaptureSummary, bool)) {
 }
 
 func (s *Service) closeDocument() {
+	s.documentOrigin = chronicle.AcquisitionReceipt{}
 	if s.document == nil {
 		return
 	}
@@ -62,7 +78,16 @@ func (s *Service) captureDocumentCurrent(ctx context.Context) (bool, HealthState
 		return false, "", false, nil
 	}
 	if s.document == nil {
-		job, err := capturer.OpenDocument(ctx, time.Now().UTC())
+		at := time.Now().UTC()
+		var origin chronicle.AcquisitionReceipt
+		if _, canPublish := s.sink.(chronicleDocumentSink); canPublish {
+			if originSink, ok := s.sink.(chronicleOriginSink); ok {
+				if candidate, available := originSink.TryChronicleAcquisition(at); available {
+					origin = candidate
+				}
+			}
+		}
+		job, err := capturer.OpenDocument(ctx, at)
 		if errors.Is(err, capture.ErrDocumentUnsupported) {
 			return false, "", false, nil
 		}
@@ -76,6 +101,7 @@ func (s *Service) captureDocumentCurrent(ctx context.Context) (bool, HealthState
 			return true, "", false, ErrCaptureFailed
 		}
 		s.document = job
+		s.documentOrigin = origin
 		if err := sink.BeginCapture(ctx, job.Header()); err != nil {
 			s.closeDocument()
 			return true, "", false, documentWriteError(err)
@@ -105,7 +131,12 @@ func (s *Service) captureDocumentCurrent(ctx context.Context) (bool, HealthState
 		s.closeDocument()
 		return true, "", false, ErrCaptureFailed
 	}
-	receipt, err := sink.PublishDocumentCapture(ctx, summary)
+	var receipt DocumentPublication
+	if originSink, ok := s.sink.(chronicleDocumentSink); ok {
+		receipt, err = originSink.PublishDocumentCaptureWithChronicleOrigin(ctx, summary, s.documentOrigin)
+	} else {
+		receipt, err = sink.PublishDocumentCapture(ctx, summary)
+	}
 	if err != nil && !receipt.Committed {
 		s.closeDocument()
 		return true, "", false, documentWriteError(err)
@@ -143,6 +174,14 @@ func (s *Service) captureDocumentCurrent(ctx context.Context) (bool, HealthState
 	}
 	if s.onDocument != nil {
 		s.onDocument(summary, receipt.New)
+	}
+	if s.onChronicleDocument != nil {
+		var origin *chronicle.AcquisitionReceipt
+		if receipt.OriginEligible {
+			copy := s.documentOrigin
+			origin = &copy
+		}
+		s.onChronicleDocument(summary, receipt.New, receipt.SourceID, origin)
 	}
 	return true, state, summary.Coverage() != capture.CaptureComplete, nil
 }

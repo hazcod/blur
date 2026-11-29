@@ -166,5 +166,15 @@ func (tx *Tx) removeCaptureTimelineLocked(id string, at time.Time) error {
 	if err := tx.putIndexValueLocked(captureTimelineNS, hourID, encodeObservationTimelineMeta(meta)); err != nil {
 		return err
 	}
+	marker, markerFound, err := tx.readIndexValueLocked(captureChronicleOriginNS, refID, 1024)
+	clear(marker)
+	if err != nil {
+		return err
+	}
+	if markerFound {
+		if err := tx.deleteIndexValueLocked(captureChronicleOriginNS, refID); err != nil {
+			return err
+		}
+	}
 	return tx.deleteIndexValueLocked(captureTimelineRefNS, refID)
 }

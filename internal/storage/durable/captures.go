@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"github.com/hazcod/blur/internal/capture"
+	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
 	"math"
@@ -18,12 +19,13 @@ var ErrCaptureCursorChanged = storage.ErrCaptureCursorChanged
 var ErrCaptureClosed = errors.New("durable store: capture closed")
 
 type CaptureEdition struct {
-	Summary       capture.CaptureSummary
-	Publication   string
-	LastSeen      time.Time
-	Visits        int64
-	firstSourceID string
-	created       bool
+	Summary        capture.CaptureSummary
+	Publication    string
+	LastSeen       time.Time
+	Visits         int64
+	firstSourceID  string
+	created        bool
+	originEligible bool
 }
 type CapturePartPage struct {
 	Parts   []capture.CapturePart
@@ -205,7 +207,13 @@ func (s *Store) PublishCaptureWithPublication(ctx context.Context, summary captu
 }
 
 func (s *Store) publishCaptureWithPublicationHook(ctx context.Context, summary capture.CaptureSummary, publication string, afterWrites func() error) (CaptureEdition, error) {
+	return s.publishCaptureWithOrigin(ctx, summary, publication, nil, afterWrites)
+}
+
+func (s *Store) publishCaptureWithOrigin(ctx context.Context, summary capture.CaptureSummary, publication string, origin *chronicle.AcquisitionReceipt, afterWrites func() error) (CaptureEdition, error) {
 	var result CaptureEdition
+	var warm chronicle.AcquisitionReceipt
+	var warmSequence uint64
 	if summary.ValidateForAdmission() != nil || publication != "" && !validHash(publication) {
 		return result, &storage.StoreError{Code: storage.Invalid}
 	}
@@ -218,6 +226,22 @@ func (s *Store) publishCaptureWithPublicationHook(ctx context.Context, summary c
 		}
 		if err := tx.checkSourceAdmissionLocked(summary.ContentID(), header.CapturedAt()); err != nil {
 			return err
+		}
+		var visitOrigin *captureVisitOrigin
+		if origin != nil {
+			eligible, err := tx.captureChronicleOriginEligibleLocked(header.CapturedAt(), *origin)
+			if err != nil {
+				return err
+			}
+			if eligible {
+				visitOrigin = &captureVisitOrigin{Global: origin.ExplicitGlobal, Hour: origin.ExplicitHour}
+			}
+			// This cache entry is only for a later acquisition.
+			next, err := s.chronicleAcquisitionReceiptReader(tx.writer, time.Now().UTC().Round(0))
+			if err == nil {
+				warm = next
+				warmSequence = s.state.chronicleOriginSequence.Add(1)
+			}
 		}
 		if receipt, found, err := s.captureReceiptReader(tx.writer, header.CaptureID()); err != nil {
 			return err
@@ -239,6 +263,8 @@ func (s *Store) publishCaptureWithPublicationHook(ctx context.Context, summary c
 				return err
 			}
 			result = captureEditionValue(r, stored)
+			// A replay cannot prove when the supplied receipt was obtained.
+			// Keep the stored visit unchanged and never reauthorize it here.
 			return nil
 		}
 		stage, _, found, err := s.captureStageReader(tx.writer, header.CaptureID())
@@ -278,8 +304,13 @@ func (s *Store) publishCaptureWithPublicationHook(ctx context.Context, summary c
 		if publication != "" && r.Publication != publication {
 			return ErrCaptureConflict
 		}
-		if err := tx.captureAppendVisitLocked(summary.ContentID(), header, &r); err != nil {
+		if err := tx.captureAppendVisitLocked(summary.ContentID(), header, &r, visitOrigin); err != nil {
 			return err
+		}
+		if visitOrigin != nil {
+			if err := tx.putCaptureChronicleOriginLocked(summary.ContentID(), r.Publication, header, *visitOrigin); err != nil {
+				return err
+			}
 		}
 		if err := tx.queueCaptureIndexLocked(summary.ContentID(), &r, summary.PartCount()); err != nil {
 			return err
@@ -307,10 +338,14 @@ func (s *Store) publishCaptureWithPublicationHook(ctx context.Context, summary c
 		}
 		result = captureEditionValue(r, stored)
 		result.created = !exists
+		result.originEligible = visitOrigin != nil
 		return nil
 	})
 	if err != nil {
 		return CaptureEdition{}, err
+	}
+	if warmSequence != 0 {
+		s.publishChronicleAcquisition(warm, warmSequence)
 	}
 	return result, nil
 }

@@ -52,15 +52,20 @@ func (s *Store) captureHourEvidence(ctx context.Context, start time.Time, afterS
 	}
 	var page storage.SourceEvidenceWindow
 	if origin.required() {
-		// Multipart visits do not yet have origin authority. Keep their source
-		// data available to ordinary recall, but do not guess its eligibility.
+		// Filter observations and document visits before either group competes
+		// for bounded ranking; unverified sources remain searchable normally.
 		var legacy storage.ObservationWindow
+		var documents []sourceWindowItem
+		var pending bool
 		for attempt := 0; ; attempt++ {
 			s.state.publicationMu.RLock()
 			version := s.state.publicationEpoch
 			s.state.publicationMu.RUnlock()
 			var readErr error
 			legacy, readErr = s.listObservationWindowForChronicle(ctx, request, &origin)
+			if readErr == nil {
+				documents, pending, _, readErr = s.captureWindowItemsForChronicle(ctx, request, "", -1, &origin)
+			}
 			if afterScan != nil {
 				afterScan()
 			}
@@ -87,15 +92,35 @@ func (s *Store) captureHourEvidence(ctx context.Context, start time.Time, afterS
 				return chronicle.Hour{Start: start, End: start.Add(time.Hour), Generation: &receipt}, chronicle.ErrEvidenceChanged
 			}
 		}
+		items := make([]sourceWindowItem, 0, len(legacy.Observations)+len(documents))
 		for i, observation := range legacy.Observations {
 			evidence, err := capture.ObservationEvidence(observation)
 			if err != nil {
 				return chronicle.Hour{}, ErrCorrupt
 			}
-			page.Sources = append(page.Sources, evidence)
-			page.CapturedAt = append(page.CapturedAt, legacy.CapturedAt[i])
+			items = append(items, sourceWindowItem{evidence, legacy.CapturedAt[i], evidence.SourceID(), -1})
 		}
-		// Untagged and multipart inputs may exist even if none were selected.
+		items = append(items, documents...)
+		sort.Slice(items, func(i, j int) bool {
+			if !items[i].at.Equal(items[j].at) {
+				return items[i].at.After(items[j].at)
+			}
+			if items[i].group != items[j].group {
+				return items[i].group > items[j].group
+			}
+			return items[i].part < items[j].part
+		})
+		for _, item := range items {
+			size := len(item.source.Text()) + len(item.source.AppID()) + len(item.source.Domain())
+			if len(page.Sources) >= request.Limit || size > request.MaxBytes-page.Bytes {
+				break
+			}
+			page.Sources = append(page.Sources, item.source)
+			page.CapturedAt = append(page.CapturedAt, item.at)
+			page.Bytes += size
+		}
+		page.Pending = pending
+		// Unverified inputs may exist even when every selected item fit.
 		page.HasMore = true
 	} else {
 		page, err = s.ListSourceEvidenceWindow(ctx, request)

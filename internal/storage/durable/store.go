@@ -36,7 +36,7 @@ const (
 	// Schema 19 adds visit-level recap authority. Older readers cannot preserve
 	// that authority, so reject them before recovery or mutation.
 	// Existing primary and derivative payload ciphertext remains unchanged.
-	OpenSchemaVersion = 19
+	OpenSchemaVersion = 20
 	valueVersion      = 1
 	recordRevision    = 1
 	storedValueHeader = 1 + 4
@@ -409,7 +409,7 @@ func (s *Store) validateAndMigrate(ctx context.Context, migrationHook func() err
 	}
 	for version < OpenSchemaVersion {
 		switch version {
-		case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18:
+		case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19:
 			if err := s.migrateSchema(ctx, version, OpenSchemaVersion, migrationHook); err != nil {
 				return err
 			}

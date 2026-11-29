@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hazcod/blur/internal/capture"
+	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/preferences"
 	"github.com/hazcod/blur/internal/storage/durable"
 )
@@ -73,6 +74,10 @@ func TestNativeDocumentCommitRechecksPolicyAndPreservesCanonicalReceipt(t *testi
 	if err != nil || !receipt.Committed || receipt.New || receipt.SourceID != strings.Repeat("b", 64) {
 		t.Fatal("canonical duplicate identity changed", receipt, err)
 	}
+	fallback, err := sink.PublishDocumentCaptureWithChronicleOrigin(ctx, summary, chronicle.AcquisitionReceipt{})
+	if err != nil || !fallback.Committed || fallback.OriginEligible || fallback.SourceID != receipt.SourceID {
+		t.Fatalf("legacy publication fallback: %+v %v", fallback, err)
+	}
 	config.CaptureEnabled = false
 	if err = prefs.Save(ctx, config); err != nil {
 		t.Fatal(err)
@@ -87,7 +92,7 @@ func TestNativeDocumentCommitRechecksPolicyAndPreservesCanonicalReceipt(t *testi
 	if err = sink.DiscardCaptureStage(ctx, h.CaptureID()); err != nil {
 		t.Fatal(err)
 	}
-	if spy.begins != 1 || spy.appends != 1 || spy.publishes != 1 || spy.discards != 1 {
+	if spy.begins != 1 || spy.appends != 1 || spy.publishes != 2 || spy.discards != 1 {
 		t.Fatal("document policy/cleanup mismatch", spy)
 	}
 }

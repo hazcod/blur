@@ -77,7 +77,7 @@ func TestChronicleOriginSchema18UpgradePreservesIntentAndHistory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if s.state.schemaVer != 19 {
+			if s.state.schemaVer != OpenSchemaVersion {
 				t.Fatalf("schema = %d", s.state.schemaVer)
 			}
 			assertProcessingSchemaHistory(t, s, fixture)
@@ -117,5 +117,51 @@ func TestChronicleOriginSchema18UpgradePreservesIntentAndHistory(t *testing.T) {
 				t.Fatalf("schema-18 reader accepted new format: %v", err)
 			}
 		})
+	}
+}
+
+func TestCaptureChronicleOriginSchema19UpgradePreservesHistoryAndRejectsOldReaders(t *testing.T) {
+	ctx := context.Background()
+	path, key := durableTestPath(t), durableTestKey(t, 0x4b)
+	fixture := writeProcessingSchemaVersion(t, path, key, 19)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloads := processingSchemaPayloads(t, path)
+	interrupted, err := openDurableWithHook(path, key, OpenExisting, func() error { return context.Canceled })
+	if interrupted != nil || !errors.Is(err, ErrMigration) {
+		t.Fatalf("interruption: %v", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("interrupted migration modified store")
+	}
+	s, err := OpenDurable(path, key, OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.state.schemaVer != OpenSchemaVersion || OpenSchemaVersion < 20 {
+		t.Fatalf("wrong schema: %d", s.state.schemaVer)
+	}
+	assertProcessingSchemaHistory(t, s, fixture)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := processingSchemaPayloads(t, path); !reflect.DeepEqual(got, payloads) {
+		t.Fatal("retained history was rewritten")
+	}
+	state, err := newStoreState(key, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.db, err = bolt.OpenExisting(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &Store{state: state}
+	defer old.Close()
+	if err := old.readIdentityWithSchemaLimit(ctx, 19); !errors.Is(err, ErrUnsupportedSchema) {
+		t.Fatalf("schema-19 reader accepted store: %v", err)
 	}
 }

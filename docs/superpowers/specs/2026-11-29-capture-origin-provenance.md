@@ -45,8 +45,10 @@ erasure journals, source erasure, count and month indexes, replay and concurrent
 deletion, duplicate sightings, and corrupted or oversized nodes.
 
 Multipart captures need provenance on each actual visit, not on the shared
-edition or its original timestamp. Their separate visit indexes and source
-erasure must carry that authority. Safari DOM captures need an extension-side
+edition or its original timestamp. Schema 20 records the explicit epochs on
+the exact source-owned visit row and maintains a per-edition/hour projection,
+which is validated against the publication and visit receipt before use. Source
+erasure removes the projection through the existing hour directory cleanup. Safari DOM captures need an extension-side
 pre-acquisition handshake; the arrival of already-read DOM is not proof.
 Imported observations require their own cross-device causality or remain
 unknown. A recap-generation receipt does not by itself fence source deletion
@@ -77,11 +79,13 @@ recovery retries a bounded number of times before skipping that hour. Bounded na
 including repeat visits. Missing or stale origin leaves capture searchable but
 marks the recap limited. The live feed checks known explicit deletion intent
 before allowing an unverified item to start an hour, and never combines such
-an item with a protected post-deletion buffer. Multipart and Safari capture
-do not yet attach origin, so both filtered recovery and post-deletion live
-hours withhold them. Exact acquisition identities still need to accompany all
-model inputs and be validated atomically at publication; a source ID or
-timestamp alone is insufficient.
-Already-recreated recaps and derived rollups need cleanup, older schema-19
-readers can bypass the new selection behavior, and pre-schema-18 deletion
-intent is unknown. Source-deletion ordering during acquisition is also open.
+an item with a protected post-deletion buffer. Native multipart capture now
+takes its receipt before opening the document, records it with the committed
+visit, and binds live paging to the committed publication. Filtered recovery
+selects proven multipart visits before ranking. Safari extension captures still
+lack pre-read authority and remain withheld in affected hours. Exact acquisition
+identities still need to accompany all model inputs and be validated atomically
+at recap publication; a source ID or timestamp alone is insufficient.
+Already-recreated recaps and derived rollups need cleanup, direct recap writes
+can bypass this selection behavior, and pre-schema-18 deletion intent is
+unknown. Schema-19 readers reject the schema-20 store. Source-deletion ordering during acquisition is also open.

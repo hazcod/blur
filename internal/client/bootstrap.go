@@ -308,7 +308,7 @@ func (a *LocalApp) notifyAcquiredChronicleEvidence(observation capture.Sanitized
 	}
 }
 
-func (a *LocalApp) notifyDocumentEvidence(summary capture.CaptureSummary, fresh bool) {
+func (a *LocalApp) notifyCapturedDocument(summary capture.CaptureSummary, fresh bool) {
 	if a == nil {
 		return
 	}
@@ -316,13 +316,21 @@ func (a *LocalApp) notifyDocumentEvidence(summary capture.CaptureSummary, fresh 
 		a.Client.RememberCapturedDocument(summary)
 	}
 	a.exactIndex.Wake()
-	if a.chronicleFeed != nil {
-		a.chronicleFeed.AddCapture(summary, fresh, a.store)
-	}
-	// The directory contains only indexed, published canonical part IDs. Never
-	// send an edition ID through APIs that expect a readable source identity.
 	a.localAI.WakeLibraryCaptures()
 	a.memoryIndex.WakeCaptures()
+}
+
+func (a *LocalApp) notifyDocumentEvidence(summary capture.CaptureSummary, fresh bool) {
+	a.notifyCapturedDocument(summary, fresh)
+	if a != nil && a.chronicleFeed != nil {
+		a.chronicleFeed.AddCapture(summary, fresh, a.store)
+	}
+}
+
+func (a *LocalApp) notifyAcquiredChronicleDocument(summary capture.CaptureSummary, _ bool, sourceID string, origin *chronicle.AcquisitionReceipt) {
+	if a != nil && a.chronicleFeed != nil {
+		a.chronicleFeed.AddCaptureAcquired(summary, origin, sourceID, a.store)
+	}
 }
 
 func (a *LocalApp) notifyCaptureIndexReady() {
