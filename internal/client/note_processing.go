@@ -56,16 +56,31 @@ func (c *Client) NoteProcessingStatus() NoteProcessingStatus {
 	c.noteProcessingMu.Lock()
 	w := c.noteProcessing
 	c.noteProcessingMu.Unlock()
-	if w == nil {
-		return NoteProcessingStatus{State: "idle"}
+	status := NoteProcessingStatus{State: "idle"}
+	if w != nil {
+		w.mu.Lock()
+		status = w.status
+		status.Pending = len(w.jobs)
+		if w.active != nil {
+			status.Pending++
+		}
+		w.mu.Unlock()
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	status := w.status
-	status.Pending = len(w.jobs)
-	if w.active != nil {
-		status.Pending++
+	c.suggestionRecoveryMu.Lock()
+	if c.suggestionRecoveryRunning {
+		status.Pending += len(c.suggestionRecoveryPending)
+		if c.suggestionRecoveryActive {
+			status.State = "processing"
+			status.ErrorCode = ""
+			status.Pending++
+		} else if status.State != "processing" {
+			status.State = "queued"
+			status.ErrorCode = ""
+		}
+	} else if len(c.suggestionRecoveryErrors) > 0 && status.State != "processing" && status.State != "queued" {
+		status.State, status.ErrorCode = "unavailable", "suggestions_unavailable"
 	}
+	c.suggestionRecoveryMu.Unlock()
 	return status
 }
 func (c *Client) noteProcessingChanged() {

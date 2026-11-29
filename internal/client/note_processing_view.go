@@ -15,7 +15,7 @@ func noteProcessingCopy(state string) string {
 	case "ready":
 		return "Note processing finished. Review any suggestions in Today."
 	case "unavailable":
-		return "Your note is saved. Suggestions could not be prepared; review AI settings and try again."
+		return "Your note is saved. Some suggestions could not be prepared; review the saved note."
 	default:
 		return ""
 	}

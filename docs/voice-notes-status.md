@@ -170,8 +170,13 @@ the optional review runs out of work budget, saved partial suggestions report
 incomplete coverage. This heuristic does not detect every form of commitment,
 can produce paraphrased duplicates, and is not durably resumable. Explicit TODOs
 are now saved in bounded batches, with a capacity warning if the current Today
-projection fills. That projection still has no durable overflow continuation, so
-the full original note remains the recovery source. Library derivation uses
+projection fills. Reviewing a task can trigger a bounded background rescan of
+saved notes to fill newly available space with explicit suggestions; the source
+note remains the recovery authority. Successive refills rotate their starting
+source while the process runs; memory changes and restart reset that rotation.
+The projection still has bounded decision
+receipts and no durable overflow checkpoint, and model-only omissions are not
+recovered by this pass. Library derivation uses
 resumable overlapping chunks. Source text or evidence omitted from an answer's
 model input triggers a coverage notice.
 

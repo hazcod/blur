@@ -9,6 +9,7 @@ import (
 )
 
 var ErrSourceUnavailable = errors.New("notes: saved source unavailable")
+var ErrSourceTimeUnknown = errors.New("notes: saved source time unknown")
 
 // SavedNoteReader reads the exact immutable sanitized evidence and its original
 // durable timestamp. A processor never recreates evidence with SaveNote.

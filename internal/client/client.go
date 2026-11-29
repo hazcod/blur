@@ -126,57 +126,63 @@ type AllSourceDeleter interface {
 }
 
 type Client struct {
-	data                   Data
-	meetings               *meetingController
-	chronicles             storage.ChronicleStore
-	notes                  NoteAdder
-	noteProcessingMu       sync.Mutex
-	noteProcessing         *noteProcessingWorker
-	noteProcessingChanges  chan struct{}
-	deletion               SourceDeleter
-	localAI                *localAIController
-	memoryIndex            *memoryIndexController
-	exactIndex             *exactIndexController
-	memoryIndexChanges     chan struct{}
-	reminders              *reminders.Service
-	taskChanges            chan struct{}
-	taskOpened             <-chan string
-	retention              *retention.Service
-	power                  *power.Controller
-	preferences            *preferences.Store
-	preferencesConfigMu    sync.Mutex
-	mcpControl             MCPPreferenceControl
-	replica                *replicaService
-	retentionStartupFailed bool
-	captureChanges         chan struct{}
-	captureStateChanges    chan struct{}
-	captureHealth          captureHealthState
-	safariCaptureMu        sync.Mutex
-	safariCaptureStatus    string
-	safariCaptureChanges   chan struct{}
-	memoryChangeMu         sync.RWMutex
-	memoryStartMu          sync.Mutex
-	aiPolicyMu             sync.RWMutex
-	aiPolicyEpoch          uint64
-	asksMu                 sync.Mutex
-	activeAsks             map[uint64]context.CancelFunc
-	nextAskID              uint64
-	memoryChanges          chan struct{}
-	memoryMutationDepth    int
-	memoryMutationEpoch    uint64
-	memoryInvalidator      func()
-	retentionInvalidator   func(time.Time)
-	memoryFullyInvalidated bool
-	memoryHooks            []func()
-	appsMu                 sync.Mutex
-	apps                   appsCache
-	captureState           func() (bool, time.Time)
-	askNow                 func() time.Time
-	lifeMu                 sync.RWMutex
-	lifeCtx                context.Context
-	lifeCancel             context.CancelFunc
-	lifeClosed             bool
-	inflight               sync.WaitGroup
+	data                      Data
+	meetings                  *meetingController
+	chronicles                storage.ChronicleStore
+	notes                     NoteAdder
+	noteProcessingMu          sync.Mutex
+	noteProcessing            *noteProcessingWorker
+	noteProcessingChanges     chan struct{}
+	deletion                  SourceDeleter
+	localAI                   *localAIController
+	memoryIndex               *memoryIndexController
+	exactIndex                *exactIndexController
+	memoryIndexChanges        chan struct{}
+	reminders                 *reminders.Service
+	taskChanges               chan struct{}
+	taskOpened                <-chan string
+	retention                 *retention.Service
+	power                     *power.Controller
+	preferences               *preferences.Store
+	preferencesConfigMu       sync.Mutex
+	mcpControl                MCPPreferenceControl
+	replica                   *replicaService
+	retentionStartupFailed    bool
+	captureChanges            chan struct{}
+	captureStateChanges       chan struct{}
+	captureHealth             captureHealthState
+	safariCaptureMu           sync.Mutex
+	safariCaptureStatus       string
+	safariCaptureChanges      chan struct{}
+	memoryChangeMu            sync.RWMutex
+	memoryStartMu             sync.Mutex
+	aiPolicyMu                sync.RWMutex
+	aiPolicyEpoch             uint64
+	asksMu                    sync.Mutex
+	activeAsks                map[uint64]context.CancelFunc
+	nextAskID                 uint64
+	memoryChanges             chan struct{}
+	memoryMutationDepth       int
+	memoryMutationEpoch       uint64
+	memoryInvalidator         func()
+	retentionInvalidator      func(time.Time)
+	memoryFullyInvalidated    bool
+	memoryHooks               []func()
+	appsMu                    sync.Mutex
+	apps                      appsCache
+	captureState              func() (bool, time.Time)
+	askNow                    func() time.Time
+	lifeMu                    sync.RWMutex
+	lifeCtx                   context.Context
+	lifeCancel                context.CancelFunc
+	lifeClosed                bool
+	inflight                  sync.WaitGroup
+	suggestionRecoveryMu      sync.Mutex
+	suggestionRecoveryPending map[string]uint64
+	suggestionRecoveryAfter   map[string]string
+	suggestionRecoveryRunning bool
+	suggestionRecoveryActive  bool
+	suggestionRecoveryErrors  map[string]bool
 }
 
 const (
@@ -245,6 +251,7 @@ func NewClient(data Data) *Client {
 	client.lifeCtx, client.lifeCancel = context.WithCancel(context.Background())
 	client.addMemoryChangingHook(client.invalidateKnownApps)
 	client.addMemoryChangingHook(client.invalidateNoteProcessing)
+	client.addMemoryChangingHook(client.invalidateSuggestionRecovery)
 	client.configureMeetings()
 	if repository, ok := data.(storage.ChronicleStore); ok {
 		client.chronicles = repository
@@ -1141,10 +1148,15 @@ func (c *Client) ConfirmProposal(date, proposalID string) error {
 		return ErrMemoryChanging
 	}
 	defer func() { cancel(); c.unregisterAsk(id) }()
+	epoch, stable := c.BeginMemoryRead()
+	wasFull := stable && c.suggestionProjectionFull(ctx, date)
 	if err := c.data.ConfirmProposal(ctx, date, proposalID); err != nil {
 		return err
 	}
 	c.notifyTasksChanged()
+	if wasFull || c.suggestionRecoveryFailed(date) || c.suggestionProjectionAtLeast(ctx, date, today.MaxTodos-1) {
+		c.queueSuggestionRecovery(date, epoch)
+	}
 	return nil
 }
 

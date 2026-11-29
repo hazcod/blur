@@ -159,10 +159,27 @@ func (c *Client) BackgroundWorkStatus() BackgroundWorkSnapshot {
 		}
 		notes.mu.Unlock()
 	}
+	c.suggestionRecoveryMu.Lock()
+	recoveryRunning := c.suggestionRecoveryRunning
+	if c.suggestionRecoveryRunning {
+		group := &out.Groups[2]
+		group.Enabled, group.Reason = true, ""
+		if c.suggestionRecoveryActive {
+			group.State = "running"
+			group.Running++
+		} else if group.State != "running" {
+			group.State = "queued"
+		}
+		group.Queued += len(c.suggestionRecoveryPending)
+	} else if len(c.suggestionRecoveryErrors) > 0 && out.Groups[2].State != "running" && out.Groups[2].State != "queued" {
+		group := &out.Groups[2]
+		group.Enabled, group.State, group.Reason = true, "unavailable", "suggestions_unavailable"
+	}
+	c.suggestionRecoveryMu.Unlock()
 	if effectiveProvider(settings) == ProviderApple {
 		for i := range out.Groups {
 			group := &out.Groups[i]
-			if !group.Enabled || repair || group.ID == "notes" && !notesAvailable {
+			if !group.Enabled || repair || group.ID == "notes" && (!notesAvailable || recoveryRunning) {
 				continue
 			}
 			retiring := out.Apple.Active == "background" && out.Apple.Group == group.ID && out.Apple.Retiring

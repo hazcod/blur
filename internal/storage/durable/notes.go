@@ -114,8 +114,7 @@ func (s *Store) SaveProposals(ctx context.Context, sourceID string, proposals []
 	if !found || !hasSource(snapshot.SourceIDs, sourceID) {
 		return ErrInvalidNote
 	}
-	snapshot.GeneratedAt = at
-	snapshot.GenerationID = "note-" + sourceID
+	changed := false
 	for _, proposal := range proposals {
 		if hasTodo(snapshot.ConfirmedTodos, proposal.ID) {
 			continue
@@ -128,6 +127,7 @@ func (s *Store) SaveProposals(ctx context.Context, sourceID string, proposals []
 					return notes.ErrSuggestionCapacity
 				}
 				snapshot.Questions = append(snapshot.Questions, today.Question{ID: proposal.ID, Text: proposal.Text, Reason: "Possible missing follow-up after this meeting.", SourceIDs: []string{sourceID}, CreatedAt: proposal.CreatedAt})
+				changed = true
 			}
 			continue
 		case notes.Reminder:
@@ -146,8 +146,16 @@ func (s *Store) SaveProposals(ctx context.Context, sourceID string, proposals []
 				return notes.ErrSuggestionCapacity
 			}
 			snapshot.TodoCandidates = append(snapshot.TodoCandidates, today.Todo{ID: proposal.ID, Text: text, SourceIDs: []string{sourceID}})
+			changed = true
 		}
 	}
+	if !changed {
+		return nil
+	}
+	if at.After(snapshot.GeneratedAt) {
+		snapshot.GeneratedAt = at
+	}
+	snapshot.GenerationID = "note-" + sourceID
 	if !found || snapshot.Validate() != nil {
 		return ErrInvalidNote
 	}

@@ -18,36 +18,46 @@ func suggestionSaveState(err error) ProcessingState {
 
 // Explicit markers take precedence over model-derived suggestions when the
 // current projection fills. Both remain unconfirmed and source-linked.
-func (s *Service) savePreparedSuggestions(ctx context.Context, source capture.SanitizedObservation, at time.Time, result *Result) error {
+func (s *Service) savePreparedSuggestions(ctx context.Context, source capture.SanitizedObservation, at time.Time, result *Result, guards ...CommitGuard) error {
 	count := result.deterministicCount
 	if count < 0 || count > len(result.Proposals) {
 		return ErrInvalid
 	}
-	if err := s.saveProposalBatches(ctx, source.ContentID(), result.Proposals[:count]); err != nil {
+	if err := s.saveProposalBatches(ctx, source.ContentID(), result.Proposals[:count], guards...); err != nil {
 		return err
 	}
 	// With fewer than a page of explicit markers, deterministic() already
 	// scanned the complete note; avoid a second pass over large plain notes.
 	if count == MaxProposals {
-		paged, err := s.saveDeterministicOverflow(ctx, source, at)
+		paged, err := s.saveDeterministicOverflow(ctx, source, at, guards...)
 		result.ProposalsPaged = paged
 		if err != nil {
 			return err
 		}
 	}
-	return s.saveProposalBatches(ctx, source.ContentID(), result.Proposals[count:])
+	return s.saveProposalBatches(ctx, source.ContentID(), result.Proposals[count:], guards...)
 }
 
 // Each write is bounded. If the projection cannot admit an entire page,
 // retain candidates that still fit and report the first unadmitted item.
-func (s *Service) saveProposalBatches(ctx context.Context, sourceID string, proposals []Proposal) error {
+func (s *Service) saveProposalBatches(ctx context.Context, sourceID string, proposals []Proposal, guards ...CommitGuard) error {
+	write := func(page []Proposal) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		apply := func() error { return s.repository.SaveProposals(ctx, sourceID, page) }
+		if len(guards) == 1 {
+			return guards[0](apply)
+		}
+		return apply()
+	}
 	for start := 0; start < len(proposals); start += MaxProposals {
 		end := min(start+MaxProposals, len(proposals))
 		page := proposals[start:end]
-		err := s.repository.SaveProposals(ctx, sourceID, page)
+		err := write(page)
 		if errors.Is(err, ErrSuggestionCapacity) && len(page) > 1 {
 			for i := range page {
-				if err := s.repository.SaveProposals(ctx, sourceID, page[i:i+1]); err != nil {
+				if err := write(page[i : i+1]); err != nil {
 					return err
 				}
 			}
@@ -63,7 +73,7 @@ func (s *Service) saveProposalBatches(ctx context.Context, sourceID string, prop
 // saveDeterministicOverflow continues through the original source in bounded
 // proposal batches. The ordinary receipt already saved the first page. The
 // saved source itself remains the authority if a later page cannot be admitted.
-func (s *Service) saveDeterministicOverflow(ctx context.Context, source capture.SanitizedObservation, at time.Time) (bool, error) {
+func (s *Service) saveDeterministicOverflow(ctx context.Context, source capture.SanitizedObservation, at time.Time, guards ...CommitGuard) (bool, error) {
 	text := source.Text()
 	seen := 0
 	paged := false
@@ -72,7 +82,7 @@ func (s *Service) saveDeterministicOverflow(ctx context.Context, source capture.
 		if len(page) == 0 {
 			return nil
 		}
-		err := s.saveProposalBatches(ctx, source.ContentID(), page)
+		err := s.saveProposalBatches(ctx, source.ContentID(), page, guards...)
 		page = page[:0]
 		return err
 	}

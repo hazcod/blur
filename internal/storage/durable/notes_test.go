@@ -158,3 +158,45 @@ func containsSource(ids []string, want string) bool {
 	}
 	return false
 }
+
+func TestReplayedNoteSuggestionsDoNotRewindTodayGeneration(t *testing.T) {
+	ctx := context.Background()
+	store, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x84), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	at := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	first, _ := capture.SanitizeObservation("sh.blur.notes", "local", "TODO: Review the draft", 4096)
+	if err := store.SaveNote(ctx, first, at); err != nil {
+		t.Fatal(err)
+	}
+	proposal := notes.Proposal{ID: "review-draft", Kind: notes.Task, Text: "Review the draft", SourceID: first.ContentID(), CreatedAt: at}
+	if err := store.SaveProposals(ctx, first.ContentID(), []notes.Proposal{proposal}); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := capture.SanitizeObservation("sh.blur.notes", "local", "A newer note", 4096)
+	if err := store.SaveNote(ctx, second, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	date, _ := localDate(at)
+	before, found, err := store.GetTodaySnapshot(ctx, date)
+	if err != nil || !found {
+		t.Fatal(found, err)
+	}
+	if err := store.SaveProposals(ctx, first.ContentID(), []notes.Proposal{proposal}); err != nil {
+		t.Fatal(err)
+	}
+	after, found, err := store.GetTodaySnapshot(ctx, date)
+	if err != nil || !found || !after.GeneratedAt.Equal(before.GeneratedAt) || after.GenerationID != before.GenerationID || len(after.TodoCandidates) != 1 {
+		t.Fatalf("idempotent replay rewound newer Today metadata: before=%+v after=%+v err=%v", before, after, err)
+	}
+	secondProposal := notes.Proposal{ID: "send-draft", Kind: notes.Task, Text: "Send the draft", SourceID: first.ContentID(), CreatedAt: at}
+	if err := store.SaveProposals(ctx, first.ContentID(), []notes.Proposal{secondProposal}); err != nil {
+		t.Fatal(err)
+	}
+	after, found, err = store.GetTodaySnapshot(ctx, date)
+	if err != nil || !found || !after.GeneratedAt.Equal(before.GeneratedAt) || len(after.TodoCandidates) != 2 {
+		t.Fatalf("recovering an older note rewound Today time: before=%+v after=%+v err=%v", before, after, err)
+	}
+}

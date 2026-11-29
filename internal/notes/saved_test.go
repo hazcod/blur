@@ -3,6 +3,8 @@ package notes
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -157,4 +159,75 @@ type preemptedSavedExtractor struct{}
 
 func (preemptedSavedExtractor) Extract(context.Context, capture.SanitizedObservation) ([]Proposal, error) {
 	return nil, model.ErrBackgroundPreempted
+}
+
+func TestSavedNoteReceiptGuardsEachSuggestionPage(t *testing.T) {
+	repo := &savedRepository{}
+	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	var text strings.Builder
+	for i := 0; i < 16; i++ {
+		fmt.Fprintf(&text, "TODO: Complete item %02d\n", i)
+	}
+	source, err := capture.SanitizeObservation("sh.blur.notes", "local", text.String(), MaxNoteBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveNote(context.Background(), source, at); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(repo, nil, nil)
+	invalidated := errors.New("memory changed")
+	guards := 0
+	result, err := service.ProcessSavedNoteReceipt(context.Background(), source.ContentID(), func(write func() error) error {
+		guards++
+		if guards == 2 {
+			return invalidated
+		}
+		return write()
+	})
+	if !errors.Is(err, invalidated) || result.Processing != ProcessingSuggestionsUnavailable || guards != 2 || repo.proposalWrites != 1 || len(repo.proposals) != 8 {
+		t.Fatalf("a later page crossed its publication guard: result=%+v guards=%d writes=%d err=%v", result, guards, repo.proposalWrites, err)
+	}
+}
+
+func TestSavedNoteReceiptWindowUsesOriginalCaptureTime(t *testing.T) {
+	zone, err := time.LoadLocation("Europe/Brussels")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 3, 29, 0, 0, 0, 0, zone)
+	end := start.AddDate(0, 0, 1)
+	if end.Sub(start) != 23*time.Hour {
+		t.Fatal("fixture does not cross the daylight-saving boundary")
+	}
+	repo := &savedRepository{}
+	source, _ := capture.SanitizeObservation("sh.blur.notes", "local", "TODO: Review the release", MaxNoteBytes)
+	if err := repo.SaveNote(context.Background(), source, start.Add(90*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(repo, nil, nil)
+	if _, err := service.ProcessSavedNoteReceiptInWindow(context.Background(), source.ContentID(), end, end.AddDate(0, 0, 1)); !errors.Is(err, ErrSourceUnavailable) || repo.proposalWrites != 0 {
+		t.Fatalf("out-of-day source was processed: writes=%d err=%v", repo.proposalWrites, err)
+	}
+	result, err := service.ProcessSavedNoteReceiptInWindow(context.Background(), source.ContentID(), start, end)
+	if err != nil || len(result.Proposals) != 1 || result.Proposals[0].SourceID != source.ContentID() || repo.proposalWrites != 1 {
+		t.Fatalf("in-day source was not processed: %+v writes=%d err=%v", result, repo.proposalWrites, err)
+	}
+}
+
+type unknownTimeSavedRepository struct{ *savedRepository }
+
+func (*unknownTimeSavedRepository) IsObservationTimeKnown(time.Time) bool { return false }
+
+func TestSavedNoteReceiptWindowRejectsUnknownMigratedTime(t *testing.T) {
+	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	repo := &unknownTimeSavedRepository{savedRepository: &savedRepository{}}
+	source, _ := capture.SanitizeObservation("sh.blur.notes", "local", "TODO: Review the release", MaxNoteBytes)
+	if err := repo.SaveNote(context.Background(), source, at); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(repo, nil, nil)
+	if _, err := service.ProcessSavedNoteReceiptInWindow(context.Background(), source.ContentID(), at.Add(-time.Hour), at.Add(time.Hour)); err == nil || repo.proposalWrites != 0 {
+		t.Fatalf("unknown capture time was treated as observed: writes=%d err=%v", repo.proposalWrites, err)
+	}
 }

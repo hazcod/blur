@@ -247,6 +247,8 @@ func backgroundWorkProblem(code string) string {
 		return "The request exceeded the model’s input limit. Saved text remains available in Search."
 	case "suggestions_incomplete":
 		return "Some note suggestions may be missing. Open the saved note to review it."
+	case "suggestions_unavailable":
+		return "Some note suggestions could not be prepared. The saved notes remain available."
 	case "capacity":
 		return "Processing reached a limit. Coverage is incomplete; saved sources remain available in Search."
 	case "timeout":

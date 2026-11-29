@@ -72,9 +72,13 @@ func (c *Client) dismissTodayTaskAtEpoch(parent context.Context, accepted tasks.
 		return ErrMemoryChanging
 	}
 	defer func() { cancel(); c.unregisterAsk(id) }()
+	wasFull := c.suggestionProjectionFull(ctx, accepted.Date)
 	err = c.CommitDerivedMemory(epoch, func() error { return repository.DismissTodayTask(ctx, accepted) })
 	if err == nil {
 		c.notifyTasksChanged()
+		if wasFull || c.suggestionRecoveryFailed(accepted.Date) || c.suggestionProjectionAtLeast(ctx, accepted.Date, today.MaxTodos-1) {
+			c.queueSuggestionRecovery(accepted.Date, epoch)
+		}
 	}
 	return err
 }
@@ -102,9 +106,13 @@ func (c *Client) confirmTodayTaskAtEpoch(parent context.Context, accepted tasks.
 		return tasks.Item{}, ErrMemoryChanging
 	}
 	defer func() { cancel(); c.unregisterAsk(id) }()
+	wasFull := c.suggestionProjectionFull(ctx, accepted.Date)
 	item, err := repository.ConfirmTodayTask(ctx, accepted, c.askClock())
 	if err == nil {
 		c.notifyTasksChanged()
+		if wasFull || c.suggestionRecoveryFailed(accepted.Date) || c.suggestionProjectionAtLeast(ctx, accepted.Date, today.MaxTodos-1) {
+			c.queueSuggestionRecovery(accepted.Date, epoch)
+		}
 	}
 	return item, err
 }
