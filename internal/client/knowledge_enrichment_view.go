@@ -393,6 +393,10 @@ func (d *desktop) loadMoreInferredFacts(id string) {
 	if d.client == nil || entity == nil || entity.ID != id || !entity.FactsHasMore || entity.FactsNext == "" || d.libraryInspectLoading {
 		return
 	}
+	epoch, stable := d.client.BeginMemoryRead()
+	if !stable {
+		return
+	}
 	d.libraryInspectLoading = true
 	d.libraryInspectRequest++
 	request, after := d.libraryInspectRequest, entity.FactsNext
@@ -405,13 +409,21 @@ func (d *desktop) loadMoreInferredFacts(id string) {
 			if request != d.libraryInspectRequest {
 				return
 			}
-			d.libraryInspectLoading = false
-			if err != nil || d.libraryInspect == nil || d.libraryInspect.ID != id {
-				d.status = "More Library details could not be loaded. Refresh the entry and retry."
-			} else {
-				d.libraryInspect.Facts = append(d.libraryInspect.Facts, page.Facts...)
-				d.libraryInspect.FactsNext = page.Next
-				d.libraryInspect.FactsHasMore = page.HasMore
+			if !d.client.PublishMemoryRead(epoch, func() {
+				d.libraryInspectLoading = false
+				if err != nil || d.libraryInspect == nil || d.libraryInspect.ID != id {
+					d.status = "More Library details could not be loaded. Refresh the entry and retry."
+				} else {
+					d.libraryInspect.Facts = append(d.libraryInspect.Facts, page.Facts...)
+					d.libraryInspect.FactsNext = page.Next
+					d.libraryInspect.FactsHasMore = page.HasMore
+				}
+			}) {
+				d.libraryInspectLoading = false
+				d.libraryInspect = nil
+				d.librarySource = nil
+				d.libraryRelated = nil
+				d.status = "Memory changed. Refresh Library to see current details."
 			}
 			d.app.RequestUpdate()
 		})
