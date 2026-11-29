@@ -112,7 +112,7 @@ const workingMemoryOutputSchema = `{"type":"object","additionalProperties":false
 
 const wikiInputSchema = `{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1,"maxLength":512,"description":"Person, project, topic, workflow or place; aliases and saved facts are searched."},"limit":{"type":"integer","minimum":1,"maximum":8,"default":5}},"required":["query"]}`
 
-const wikiOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"entities":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":128},"kind":{"type":"string","enum":["person","project","topic","place","workflow"]},"name":{"type":"string","maxLength":4096},"aliases":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":4096}},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"details_truncated":{"type":"boolean"},"facts":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","maxLength":1200},"text_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"sources_truncated":{"type":"boolean"},"sources":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"user_authored":{"type":"boolean"}}}}},"required":["text","state"]}},"open_loops":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","maxLength":1200},"text_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"sources_truncated":{"type":"boolean"},"sources":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"user_authored":{"type":"boolean"}}}}},"required":["text","state"]}},"facts_next":{"type":"string","maxLength":4096},"facts_has_more":{"type":"boolean"}},"required":["id","kind","name","state"]}},"truncated":{"type":"boolean"}},"required":["entities","truncated"]}`
+const wikiOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"entities":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":128},"kind":{"type":"string","enum":["person","project","topic","place","workflow"]},"name":{"type":"string","maxLength":4096},"aliases":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":4096}},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"details_truncated":{"type":"boolean"},"facts":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","maxLength":1200},"text_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"sources_truncated":{"type":"boolean"},"sources":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"user_authored":{"type":"boolean"}}}}},"required":["text","state"]}},"open_loops":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","maxLength":1200},"text_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"sources_truncated":{"type":"boolean"},"sources":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"user_authored":{"type":"boolean"}}}}},"required":["text","state"]}},"facts_next":{"type":"string","maxLength":4096},"facts_has_more":{"type":"boolean"},"matching_facts":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"text":{"type":"string","maxLength":1200},"text_truncated":{"type":"boolean"},"state":{"type":"string","enum":["confirmed","deterministic","proposed","dismissed","merged"]},"sources_truncated":{"type":"boolean"},"sources":{"type":"array","maxItems":4,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"user_authored":{"type":"boolean"}}}}},"required":["text","state"]},"description":"Search matches, separate from the ordered facts window and its continuation."}},"required":["id","kind","name","state"]}},"truncated":{"type":"boolean"}},"required":["entities","truncated"]}`
 
 const taskInputSchema = `{"type":"object","additionalProperties":false,"properties":{"state":{"type":"string","enum":["open","completed","cancelled","all"],"default":"open"},"limit":{"type":"integer","minimum":1,"maximum":8,"default":5},"after":{"type":"string","pattern":"^[0-9a-f]{32}$","description":"Cursor returned by the previous page."}}}`
 
@@ -350,6 +350,7 @@ type wikiEntity struct {
 	Aliases          []string   `json:"aliases,omitempty"`
 	State            string     `json:"state"`
 	Facts            []wikiFact `json:"facts,omitempty"`
+	MatchingFacts    []wikiFact `json:"matching_facts,omitempty"`
 	FactsNext        string     `json:"facts_next,omitempty"`
 	FactsHasMore     bool       `json:"facts_has_more,omitempty"`
 	OpenLoops        []wikiLoop `json:"open_loops,omitempty"`
@@ -533,7 +534,7 @@ func boundWikiOutput(output wikiOutput, limit int) bool {
 		return false
 	}
 	for _, entity := range output.Entities {
-		if !validOpaqueMemoryID(entity.ID) || !validWikiKind(entity.Kind) || !validOutputText(entity.Name, 4096) || !validWikiState(entity.State) || len(entity.Aliases) > 8 || len(entity.Facts) > 6 || len(entity.OpenLoops) > 6 || entity.FactsHasMore != (entity.FactsNext != "") || len(entity.FactsNext) > 4096 || !utf8.ValidString(entity.FactsNext) || strings.ContainsRune(entity.FactsNext, 0) {
+		if !validOpaqueMemoryID(entity.ID) || !validWikiKind(entity.Kind) || !validOutputText(entity.Name, 4096) || !validWikiState(entity.State) || len(entity.Aliases) > 8 || len(entity.Facts) > 6 || len(entity.MatchingFacts) > 4 || len(entity.OpenLoops) > 6 || entity.FactsHasMore != (entity.FactsNext != "") || len(entity.FactsNext) > 4096 || !utf8.ValidString(entity.FactsNext) || strings.ContainsRune(entity.FactsNext, 0) {
 			return false
 		}
 		for _, alias := range entity.Aliases {
@@ -542,6 +543,11 @@ func boundWikiOutput(output wikiOutput, limit int) bool {
 			}
 		}
 		for _, fact := range entity.Facts {
+			if !validOutputText(fact.Text, 1200) || !validWikiState(fact.State) || !boundWikiSources(fact.Sources) {
+				return false
+			}
+		}
+		for _, fact := range entity.MatchingFacts {
 			if !validOutputText(fact.Text, 1200) || !validWikiState(fact.State) || !boundWikiSources(fact.Sources) {
 				return false
 			}

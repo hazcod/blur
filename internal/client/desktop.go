@@ -2572,8 +2572,12 @@ func (d *desktop) libraryView() ui.View {
 		}
 		if index < len(d.libraryGroups) && len(d.libraryGroups[index]) > 1 {
 			rows = append(rows, d.librarySubjectGroupCard(d.libraryGroups[index]))
+			for _, member := range d.libraryGroups[index] {
+				rows = append(rows, d.librarySearchMatchViews(member)...)
+			}
 		} else {
 			rows = append(rows, d.knowledgeEntityCard(entity))
+			rows = append(rows, d.librarySearchMatchViews(entity)...)
 		}
 	}
 	if d.libraryBrowser.active {
@@ -3748,6 +3752,8 @@ func (d *desktop) invalidateMemoryViews() {
 	d.searchComplete, d.searchFailed, d.searchCoverageLimited = false, false, false
 	d.expandedSourceID = ""
 	d.library = knowledge.Page{}
+	d.libraryBrowser.matchingFacts = nil
+	d.libraryBrowser.incompleteSubjects = nil
 	d.libraryLoaded = false
 	d.libraryLoading = false
 	d.libraryInspect = nil

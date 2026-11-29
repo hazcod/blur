@@ -212,6 +212,7 @@ type mcpWikiEntity struct {
 	Aliases          []string        `json:"aliases,omitempty"`
 	State            knowledge.State `json:"state"`
 	Facts            []mcpWikiFact   `json:"facts,omitempty"`
+	MatchingFacts    []mcpWikiFact   `json:"matching_facts,omitempty"`
 	FactsNext        string          `json:"facts_next,omitempty"`
 	FactsHasMore     bool            `json:"facts_has_more,omitempty"`
 	OpenLoops        []mcpWikiLoop   `json:"open_loops,omitempty"`
@@ -879,6 +880,15 @@ func (c *Client) searchMCPWiki(ctx context.Context, epoch uint64, params mcpWiki
 			return nil, ErrInvalidRequest
 		}
 		item := boundMCPWikiEntity(entity)
+		item.DetailsTruncated = item.DetailsTruncated || page.incompleteSubjects[entity.ID]
+		matching := page.matchingFacts[entity.ID]
+		item.DetailsTruncated = item.DetailsTruncated || len(matching) > maxSnapshotSearchMatches
+		for _, fact := range matching[:min(len(matching), maxSnapshotSearchMatches)] {
+			text := truncateUTF8Bytes(fact.Text, 1200)
+			sources := boundMCPWikiSources(fact.Sources)
+			item.DetailsTruncated = item.DetailsTruncated || text != fact.Text || sources.truncated
+			item.MatchingFacts = append(item.MatchingFacts, mcpWikiFact{Text: text, State: fact.State, Sources: sources.items, SourcesTruncated: sources.truncated})
+		}
 		response.Truncated = response.Truncated || item.DetailsTruncated
 		response.Entities = append(response.Entities, item)
 		encoded, err := json.Marshal(response)

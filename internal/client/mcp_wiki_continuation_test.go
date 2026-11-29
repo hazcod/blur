@@ -50,8 +50,8 @@ func TestMCPWikiReportsAndContinuesUncheckedFacts(t *testing.T) {
 	}
 	raw, err = client.searchMCPWiki(ctx, epoch, mcpWikiParams{Query: "Atlas", Limit: 5})
 	search = mcpWikiResponse{}
-	if err != nil || json.Unmarshal(raw, &search) != nil || len(search.Entities) != 1 || !search.Entities[0].FactsHasMore || search.Entities[0].FactsNext != entity.FactsNext {
-		t.Fatalf("subject continuation: %s %v", raw, err)
+	if err != nil || json.Unmarshal(raw, &search) != nil || len(search.Entities) != 0 || !search.Truncated {
+		t.Fatalf("unchecked subject search: %s %v", raw, err)
 	}
 	raw, err = client.getMCPWikiPage(ctx, epoch, mcpWikiPageParams{ID: id, Limit: 4})
 	var first mcpWikiPageResponse

@@ -288,7 +288,11 @@ func (d *desktop) librarySubjectGroupCard(entities []knowledge.Entity) ui.View {
 			rows = append(rows, ui.VBox(wrapLabel(text), wrapLabel(strings.Join(item.contexts, " · ")).Style(styleMeta)).Spacing(3))
 		}
 	}
-	if shownFacts == 0 && shownLoops == 0 {
+	incomplete := slices.ContainsFunc(entities, func(entity knowledge.Entity) bool { return d.libraryBrowser.incompleteSubjects[entity.ID] })
+	if incomplete {
+		rows = append(rows, wrapLabel("Some saved details could not be checked for this search.").Style(modern.MutedText))
+	}
+	if shownFacts == 0 && shownLoops == 0 && !incomplete {
 		if slices.ContainsFunc(entities, func(entity knowledge.Entity) bool { return entity.FactsHasMore }) {
 			rows = append(rows, wrapLabel("This subject and its details have not been fully checked yet.").Style(modern.MutedText))
 		} else {

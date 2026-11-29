@@ -612,7 +612,7 @@ func TestMCPWikiPassesFactContinuationAndCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = session.Close() }()
-	reader.result, _ = json.Marshal(map[string]any{"entities": []any{map[string]any{"id": id, "kind": "project", "name": "Atlas", "state": "proposed", "facts_next": cursor, "facts_has_more": true}}, "truncated": true})
+	reader.result, _ = json.Marshal(map[string]any{"entities": []any{map[string]any{"id": id, "kind": "project", "name": "Atlas", "state": "proposed", "facts_next": cursor, "facts_has_more": true, "matching_facts": []any{map[string]any{"text": "Atlas uses Go", "state": "proposed", "sources": []any{map[string]any{"user_authored": true}}}}}}, "truncated": true})
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "search_wiki", Arguments: map[string]any{"query": "Atlas"}})
 	if err != nil || result.IsError || result.StructuredContent == nil {
 		t.Fatalf("search failed: %+v %v", result, err)

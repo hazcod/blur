@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -25,14 +26,18 @@ type libraryBrowserState struct {
 	refreshing          bool
 	updatesAvailable    bool
 	searchIncomplete    bool
+	matchingFacts       map[string][]knowledge.Fact
+	incompleteSubjects  map[string]bool
 	cancel              context.CancelFunc
 }
 
 type libraryDirectoryPage struct {
 	knowledge.Page
-	number, total    int
-	groups           [][]knowledge.Entity
-	searchIncomplete bool
+	number, total      int
+	groups             [][]knowledge.Entity
+	searchIncomplete   bool
+	matchingFacts      map[string][]knowledge.Fact
+	incompleteSubjects map[string]bool
 }
 
 func librarySubjectKey(entity knowledge.Entity) string {
@@ -243,6 +248,9 @@ func (c *Client) libraryDirectoryPage(ctx context.Context, query string, kind kn
 	groupIndex := map[string]int{}
 	after := ""
 	seen := map[string]bool{}
+	matchedFacts := map[string][]knowledge.Fact{}
+	incompleteSubjects := map[string]bool{}
+	budget := librarySnapshotSearchBudget{pages: maxSnapshotSearchPages, sources: maxSnapshotSearchSourceReads, receipts: map[string]librarySnapshotReceipt{}}
 	for {
 		if err := ctx.Err(); err != nil {
 			return libraryDirectoryPage{}, err
@@ -255,10 +263,26 @@ func (c *Client) libraryDirectoryPage(ctx context.Context, query string, kind kn
 			return libraryDirectoryPage{}, errKnowledgePage
 		}
 		for _, entity := range page.Entities {
-			if query != "" && (kind == "" || entity.Kind == kind) && entity.FactsHasMore {
-				result.searchIncomplete = true
+			if kind != "" && entity.Kind != kind {
+				continue
 			}
-			if !matchesLibraryEntity(entity, query, kind) {
+			matches := matchesLibraryEntity(entity, query, kind)
+			if query != "" && entity.FactsHasMore {
+				var preview []knowledge.Fact
+				var incomplete bool
+				entity, preview, matches, incomplete, err = c.searchSnapshotFacts(ctx, entity, query, &budget)
+				if err != nil {
+					return libraryDirectoryPage{}, err
+				}
+				result.searchIncomplete = result.searchIncomplete || incomplete
+				if matches && incomplete {
+					incompleteSubjects[entity.ID] = true
+				}
+				if matches && len(preview) > 0 {
+					matchedFacts[entity.ID] = preview
+				}
+			}
+			if !matches {
 				continue
 			}
 			key := librarySubjectKey(entity)
@@ -302,6 +326,20 @@ func (c *Client) libraryDirectoryPage(ctx context.Context, query string, kind kn
 	start, end := number*libraryPageSize, min((number+1)*libraryPageSize, len(allGroups))
 	result.groups = allGroups[start:end]
 	for _, group := range result.groups {
+		for _, entity := range group {
+			if incompleteSubjects[entity.ID] {
+				if result.incompleteSubjects == nil {
+					result.incompleteSubjects = map[string]bool{}
+				}
+				result.incompleteSubjects[entity.ID] = true
+			}
+			if facts := matchedFacts[entity.ID]; len(facts) > 0 {
+				if result.matchingFacts == nil {
+					result.matchingFacts = map[string][]knowledge.Fact{}
+				}
+				result.matchingFacts[entity.ID] = facts
+			}
+		}
 		if len(group) > 0 {
 			result.Entities = append(result.Entities, group[0])
 		}
@@ -375,11 +413,13 @@ func (d *desktop) loadLibraryBrowserPage(number int, refreshing bool) {
 					d.status = status
 					return
 				}
-				if !sameKnowledgePage(d.library, result.Page) || !sameLibraryGroups(d.libraryGroups, result.groups) || d.libraryBrowser.total != result.total || d.libraryBrowser.page != result.number || d.libraryBrowser.searchIncomplete != result.searchIncomplete {
+				if !sameKnowledgePage(d.library, result.Page) || !sameLibraryGroups(d.libraryGroups, result.groups) || d.libraryBrowser.total != result.total || d.libraryBrowser.page != result.number || d.libraryBrowser.searchIncomplete != result.searchIncomplete || !reflect.DeepEqual(d.libraryBrowser.matchingFacts, result.matchingFacts) || !reflect.DeepEqual(d.libraryBrowser.incompleteSubjects, result.incompleteSubjects) {
 					d.library = result.Page
 					d.libraryGroups = result.groups
 					d.libraryBrowser.total, d.libraryBrowser.page = result.total, result.number
 					d.libraryBrowser.searchIncomplete = result.searchIncomplete
+					d.libraryBrowser.matchingFacts = result.matchingFacts
+					d.libraryBrowser.incompleteSubjects = result.incompleteSubjects
 					updated = true
 				}
 				d.libraryBrowser.updatesAvailable = false

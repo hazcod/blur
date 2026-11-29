@@ -134,3 +134,18 @@ func TestLibraryMountedSubjectDetailShowsFullAccountAndCapturedEvidence(t *testi
 		t.Errorf("manual subject was given inferred-memory mutation controls:\n%s", text)
 	}
 }
+
+func TestLibraryMountedIncompleteSearchSubjectsExplainWithheldDetails(t *testing.T) {
+	c, _, _ := todayTaskClient(t)
+	entities := []knowledge.Entity{
+		{ID: "atlas-a", Name: "Atlas", Kind: knowledge.Project, State: knowledge.Confirmed},
+		{ID: "atlas-b", Name: "Atlas", Kind: knowledge.Project, State: knowledge.Confirmed},
+	}
+	d := &desktop{client: c, libraryBrowser: libraryBrowserState{incompleteSubjects: map[string]bool{"atlas-a": true}}}
+	for _, view := range []ui.View{ui.VBox(d.librarySubjectAccount(entities[0], false)...), d.librarySubjectGroupCard(entities)} {
+		text := mountedLibraryText(t, view)
+		if !strings.Contains(text, "Some saved details could not be checked for this search.") || strings.Contains(text, "Only the subject name has been saved.") || strings.Contains(text, "No learned details yet.") {
+			t.Fatalf("misleading incomplete subject: %s", text)
+		}
+	}
+}

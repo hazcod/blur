@@ -70,8 +70,13 @@ func (d *desktop) librarySubjectAccount(entity knowledge.Entity, detailed bool) 
 		}
 		rows = append(rows, ui.VBox(groupRows...).Spacing(8))
 	}
+	if !detailed && d.libraryBrowser.incompleteSubjects[entity.ID] {
+		rows = append(rows, wrapLabel("Some saved details could not be checked for this search.").Style(modern.MutedText))
+	}
 	if total == 0 {
-		if entity.FactsHasMore {
+		if !detailed && d.libraryBrowser.incompleteSubjects[entity.ID] {
+			// The warning above explains why the saved details are withheld.
+		} else if entity.FactsHasMore {
 			rows = append(rows, wrapLabel("This subject and its details have not been fully checked yet.").Style(modern.MutedText))
 		} else if len(entity.ActivitySourceIDs) == 0 {
 			rows = append(rows, wrapLabel("No learned details about "+entity.Name+" yet.").Style(modern.MutedText))
@@ -131,6 +136,26 @@ func (d *desktop) libraryFactSources(entity knowledge.Entity, fact knowledge.Fac
 		rows = append(rows, flatButton(label).Enabled(d.client != nil && d.client.CanViewChronicles() && !d.loading && !d.libraryInspectLoading).OnClick(func() { d.openLibrarySubject(entity, id) }))
 	}
 	return rows
+}
+
+func (d *desktop) librarySearchMatchViews(entity knowledge.Entity) []ui.View {
+	facts := d.libraryBrowser.matchingFacts[entity.ID]
+	if len(facts) == 0 {
+		return nil
+	}
+	rows := []ui.View{recapSectionTitle("Matching saved details")}
+	for _, fact := range facts[:min(len(facts), maxSnapshotSearchMatches)] {
+		content := []ui.View{wrapLabel(fact.Text)}
+		if fact.State == knowledge.Proposed {
+			content = append(content, wrapLabel("Inferred from saved sources; not confirmed.").Style(styleMeta))
+		}
+		content = append(content, d.libraryFactSources(entity, fact, false)...)
+		rows = append(rows, ui.VBox(content...).Spacing(4))
+	}
+	if len(facts) > maxSnapshotSearchMatches {
+		rows = append(rows, wrapLabel("More matches are available in this subject.").Style(modern.MutedText))
+	}
+	return []ui.View{surfaceBox(14, 8, rows...)}
 }
 
 func (d *desktop) libraryFactControls(entityID string, fact knowledge.Fact) ui.View {
