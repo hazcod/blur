@@ -9,15 +9,73 @@ import (
 
 	"github.com/hazcod/blur/internal/activity"
 	"github.com/hazcod/blur/internal/capture"
+	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/preferences"
 )
 
 type nativePolicyStore struct{ writes, visits, segments int }
 
+type nativeOriginPolicyStore struct {
+	nativePolicyStore
+	receipt chronicle.AcquisitionReceipt
+}
+
+func (s *nativeOriginPolicyStore) TryChronicleAcquisition(time.Time) (chronicle.AcquisitionReceipt, bool) {
+	return s.receipt, true
+}
+func (s *nativeOriginPolicyStore) PutObservationAtWithChronicleOrigin(_ context.Context, _ capture.SanitizedObservation, _ time.Time, receipt chronicle.AcquisitionReceipt) (bool, error) {
+	s.writes++
+	return receipt == s.receipt, nil
+}
+func (s *nativeOriginPolicyStore) RecordObservationSightingWithChronicleOrigin(_ context.Context, _ capture.SanitizedObservation, _ time.Time, receipt chronicle.AcquisitionReceipt) (bool, error) {
+	s.visits++
+	return receipt == s.receipt, nil
+}
+
 func (*nativePolicyStore) EncryptedAtRest() bool { return true }
 func (s *nativePolicyStore) PutObservation(context.Context, capture.SanitizedObservation) error {
 	s.writes++
 	return nil
+}
+
+func TestNativeCaptureOriginKeepsPolicyGateAndReceipt(t *testing.T) {
+	ctx := context.Background()
+	prefs, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := preferences.DefaultConfig()
+	config.CaptureEnabled = true
+	if err := prefs.Save(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	spy := &nativeOriginPolicyStore{receipt: chronicle.AcquisitionReceipt{NotBefore: at}}
+	sink := &nativeCaptureCommitSink{store: spy, preferences: prefs}
+	o, _ := capture.SanitizeObservation("editor.app", "example.com", "Synthetic visible page content", 1024)
+	receipt, available := sink.TryChronicleAcquisition(at)
+	if !available || receipt != spy.receipt {
+		t.Fatal("receipt was not forwarded")
+	}
+	if ok, err := sink.PutObservationAtWithChronicleOrigin(ctx, o, at, receipt); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := sink.RecordObservationSightingWithChronicleOrigin(ctx, o, at, receipt); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	config.CaptureEnabled = false
+	if err := prefs.Save(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sink.PutObservationAtWithChronicleOrigin(ctx, o, at, receipt); err == nil {
+		t.Fatal("disabled capture reached provenance writer")
+	}
+	if _, err := sink.RecordObservationSightingWithChronicleOrigin(ctx, o, at, receipt); err == nil {
+		t.Fatal("disabled sighting reached provenance writer")
+	}
+	if spy.writes != 1 || spy.visits != 1 {
+		t.Fatalf("policy allowed extra writes: %d %d", spy.writes, spy.visits)
+	}
 }
 func (s *nativePolicyStore) PutObservationAt(context.Context, capture.SanitizedObservation, time.Time) error {
 	s.writes++
@@ -76,6 +134,14 @@ func TestNativeCaptureCommitRechecksLatestPreferencesForEveryWrite(t *testing.T)
 				func() error { return sink.PutObservation(context.Background(), observation) },
 				func() error { return sink.PutObservationAt(context.Background(), observation, time.Now()) },
 				func() error { return sink.RecordObservationSighting(context.Background(), observation, time.Now()) },
+				func() error {
+					_, err := sink.PutObservationAtWithChronicleOrigin(context.Background(), observation, time.Now(), chronicle.AcquisitionReceipt{})
+					return err
+				},
+				func() error {
+					_, err := sink.RecordObservationSightingWithChronicleOrigin(context.Background(), observation, time.Now(), chronicle.AcquisitionReceipt{})
+					return err
+				},
 			} {
 				var rejected *capture.CaptureError
 				if err := write(); !errors.As(err, &rejected) || rejected.Code != capture.Excluded {

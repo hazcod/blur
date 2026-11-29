@@ -12,6 +12,7 @@ import (
 
 	"github.com/hazcod/blur/internal/activity"
 	"github.com/hazcod/blur/internal/capture"
+	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/platform"
 	"github.com/hazcod/blur/internal/storage"
 )
@@ -37,6 +38,12 @@ type ObservationSink interface {
 	EncryptedAtRest() bool
 	// PutObservation must honor ctx and abort an uncommitted write when canceled.
 	PutObservation(context.Context, capture.SanitizedObservation) error
+}
+
+type chronicleOriginSink interface {
+	TryChronicleAcquisition(time.Time) (chronicle.AcquisitionReceipt, bool)
+	PutObservationAtWithChronicleOrigin(context.Context, capture.SanitizedObservation, time.Time, chronicle.AcquisitionReceipt) (bool, error)
+	RecordObservationSightingWithChronicleOrigin(context.Context, capture.SanitizedObservation, time.Time, chronicle.AcquisitionReceipt) (bool, error)
 }
 
 type ActivitySink interface {
@@ -318,7 +325,18 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 		return ErrStoreWrite
 	}
 	var observation capture.SanitizedObservation
+	var origin chronicle.AcquisitionReceipt
+	originSink, originCapable := s.sink.(chronicleOriginSink)
 	if !handled {
+		if originCapable {
+			// Copy only a receipt already available before reading the content.
+			// A cold or stale cache never delays ordinary capture.
+			var available bool
+			origin, available = originSink.TryChronicleAcquisition(time.Now().UTC())
+			if !available {
+				origin = chronicle.AcquisitionReceipt{}
+			}
+		}
 		observation, err = s.capture.Capture(ctx)
 	}
 	if err != nil {
@@ -399,7 +417,9 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 		state = HealthUnchanged
 	} else {
 		var putErr error
-		if timestamped, ok := s.sink.(interface {
+		if originCapable {
+			_, putErr = originSink.PutObservationAtWithChronicleOrigin(ctx, observation, capturedAt, origin)
+		} else if timestamped, ok := s.sink.(interface {
 			PutObservationAt(context.Context, capture.SanitizedObservation, time.Time) error
 		}); ok {
 			putErr = timestamped.PutObservationAt(ctx, observation, capturedAt)
@@ -434,14 +454,23 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 	}
 	sightingSaved := false
 	if !newObservation {
-		if recorder, ok := s.sink.(interface {
+		var sightingErr error
+		var sightingSupported bool
+		if originCapable {
+			sightingSupported = true
+			_, sightingErr = originSink.RecordObservationSightingWithChronicleOrigin(ctx, observation, capturedAt, origin)
+		} else if recorder, ok := s.sink.(interface {
 			RecordObservationSighting(context.Context, capture.SanitizedObservation, time.Time) error
 		}); ok {
-			if err := recorder.RecordObservationSighting(ctx, observation, capturedAt); err != nil {
+			sightingSupported = true
+			sightingErr = recorder.RecordObservationSighting(ctx, observation, capturedAt)
+		}
+		if sightingSupported {
+			if sightingErr != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				if s.rejectPolicyCommit(ctx, err, &state) {
+				if s.rejectPolicyCommit(ctx, sightingErr, &state) {
 					if state == HealthStorageError {
 						return ErrActivityFailed
 					}

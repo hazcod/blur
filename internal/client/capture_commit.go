@@ -7,6 +7,7 @@ import (
 
 	"github.com/hazcod/blur/internal/activity"
 	"github.com/hazcod/blur/internal/capture"
+	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/ingest"
 	"github.com/hazcod/blur/internal/preferences"
 	"github.com/hazcod/blur/internal/storage"
@@ -18,6 +19,12 @@ type nativeCaptureStore interface {
 	ingest.ActivitySink
 	PutObservationAt(context.Context, capture.SanitizedObservation, time.Time) error
 	RecordObservationSighting(context.Context, capture.SanitizedObservation, time.Time) error
+}
+
+type nativeChronicleOriginStore interface {
+	TryChronicleAcquisition(time.Time) (chronicle.AcquisitionReceipt, bool)
+	PutObservationAtWithChronicleOrigin(context.Context, capture.SanitizedObservation, time.Time, chronicle.AcquisitionReceipt) (bool, error)
+	RecordObservationSightingWithChronicleOrigin(context.Context, capture.SanitizedObservation, time.Time, chronicle.AcquisitionReceipt) (bool, error)
 }
 
 type nativeActivityJournal interface {
@@ -148,6 +155,37 @@ func (s *nativeCaptureCommitSink) PutObservationAt(ctx context.Context, o captur
 }
 func (s *nativeCaptureCommitSink) RecordObservationSighting(ctx context.Context, o capture.SanitizedObservation, at time.Time) error {
 	return s.admit(ctx, o.AppID(), o.Domain(), func(ctx context.Context) error { return s.store.RecordObservationSighting(ctx, o, at) })
+}
+func (s *nativeCaptureCommitSink) TryChronicleAcquisition(at time.Time) (chronicle.AcquisitionReceipt, bool) {
+	if s == nil || s.store == nil {
+		return chronicle.AcquisitionReceipt{}, false
+	}
+	if store, ok := s.store.(nativeChronicleOriginStore); ok {
+		return store.TryChronicleAcquisition(at)
+	}
+	return chronicle.AcquisitionReceipt{}, false
+}
+func (s *nativeCaptureCommitSink) PutObservationAtWithChronicleOrigin(ctx context.Context, o capture.SanitizedObservation, at time.Time, receipt chronicle.AcquisitionReceipt) (eligible bool, err error) {
+	err = s.admit(ctx, o.AppID(), o.Domain(), func(ctx context.Context) error {
+		if store, ok := s.store.(nativeChronicleOriginStore); ok {
+			var err error
+			eligible, err = store.PutObservationAtWithChronicleOrigin(ctx, o, at, receipt)
+			return err
+		}
+		return s.store.PutObservationAt(ctx, o, at)
+	})
+	return eligible, err
+}
+func (s *nativeCaptureCommitSink) RecordObservationSightingWithChronicleOrigin(ctx context.Context, o capture.SanitizedObservation, at time.Time, receipt chronicle.AcquisitionReceipt) (eligible bool, err error) {
+	err = s.admit(ctx, o.AppID(), o.Domain(), func(ctx context.Context) error {
+		if store, ok := s.store.(nativeChronicleOriginStore); ok {
+			var err error
+			eligible, err = store.RecordObservationSightingWithChronicleOrigin(ctx, o, at, receipt)
+			return err
+		}
+		return s.store.RecordObservationSighting(ctx, o, at)
+	})
+	return eligible, err
 }
 func (s *nativeCaptureCommitSink) PutActivitySegment(ctx context.Context, segment activity.Segment) error {
 	err := s.admit(ctx, segment.AppID, segment.Domain, func(ctx context.Context) error { return s.store.PutActivitySegment(ctx, segment) })

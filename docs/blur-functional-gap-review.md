@@ -23,9 +23,10 @@ Schema 18 records explicit single-hour and bulk recap-deletion intent separately
 The deleted-recap recovery gap remains open. A new, currently unused
 pre-acquisition receipt atomically snapshots store identity, hour, generation
 epochs and explicit deletion epochs. Trusted storage APIs can now attach that
-authority to an actual observation visit in schema 19; capture and recovery do
-not yet use them, so the user-visible behavior is unchanged. The remaining
-selection and runtime work is described in
+authority to an actual observation visit in schema 19. Bounded native capture
+now attaches the receipt it had before reading when one is available; the live
+feed and recovery do not yet enforce it, so the deletion gap remains. The
+remaining selection and runtime work is described in
 [capture origin and deleted recap recovery](superpowers/specs/2026-11-29-capture-origin-provenance.md).
 
 | Priority | Gap and concrete consequence | Location | Verification / disposition |

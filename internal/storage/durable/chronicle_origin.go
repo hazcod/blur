@@ -34,7 +34,9 @@ func (s *Store) saveObservationWithOriginWriter(ctx context.Context, observation
 		// source and its visit metadata, without modifying topic authority.
 		ctx = context.WithValue(ctx, topicSafeAppendKey{}, true)
 	}
-	var eligible, originAttempted bool
+	var eligible, originAttempted, warmed bool
+	var next chronicle.AcquisitionReceipt
+	var nextSequence uint64
 	err := s.Update(ctx, func(tx *Tx) error {
 		var err error
 		if first {
@@ -47,7 +49,21 @@ func (s *Store) saveObservationWithOriginWriter(ctx context.Context, observation
 		}
 		originAttempted = true
 		eligible, err = writeOrigin(tx, observation.ContentID(), at, receipt)
-		return err
+		if err != nil {
+			return err
+		}
+		// This receipt is only for a later acquisition, never for this visit.
+		// Reuse the existing write transaction so capture and Close never wait
+		// for an additional asynchronous storage reader.
+		next, err = tx.store.chronicleAcquisitionReceiptReader(tx.writer, time.Now().UTC().Round(0))
+		if err != nil {
+			// Optional cache warming must not make an otherwise successful
+			// capture depend on unrelated recap metadata.
+			return nil
+		}
+		nextSequence = tx.store.state.chronicleOriginSequence.Add(1)
+		warmed = nextSequence != 0
+		return nil
 	})
 	if err != nil && originAttempted && errors.Is(err, ErrTransactionBudget) {
 		// The failed transaction rolled back. Preserve ordinary capture even if
@@ -61,6 +77,9 @@ func (s *Store) saveObservationWithOriginWriter(ctx context.Context, observation
 	}
 	if err != nil {
 		return false, err
+	}
+	if warmed {
+		s.publishChronicleAcquisition(next, nextSequence)
 	}
 	return eligible, nil
 }

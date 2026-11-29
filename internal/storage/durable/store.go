@@ -33,8 +33,8 @@ import (
 )
 
 const (
-	// Schema 18 records explicit recap-erasure authority. Older readers cannot
-	// preserve that authority, so reject them before recovery or mutation.
+	// Schema 19 adds visit-level recap authority. Older readers cannot preserve
+	// that authority, so reject them before recovery or mutation.
 	// Existing primary and derivative payload ciphertext remains unchanged.
 	OpenSchemaVersion = 19
 	valueVersion      = 1
@@ -136,9 +136,12 @@ type storeState struct {
 	schemaVer             uint32
 	// Immutable after OpenDurable publishes the store. This retention baseline
 	// is not proof of a historical capture at the same timestamp.
-	captureTimeBaseline time.Time
-	closed              bool
-	deletionPending     atomic.Bool
+	captureTimeBaseline     time.Time
+	closed                  bool
+	deletionPending         atomic.Bool
+	chronicleOriginCache    atomic.Pointer[chronicleAcquisitionCacheEntry]
+	chronicleOriginClosed   atomic.Bool
+	chronicleOriginSequence atomic.Uint64
 	// rollupZone names the zone that dates hour recaps into local day rollups.
 	rollupZone atomic.Pointer[func() string]
 }
@@ -242,6 +245,11 @@ func openDurableWithHooks(path string, key securestore.Key, mode OpenMode, migra
 	if err := store.ensureChronicleDependencies(context.Background(), migrationHook); err != nil {
 		_ = store.Close()
 		return nil, errors.Join(ErrMigration, err)
+	}
+	// Startup already owns the store initialization path. Failure to warm this
+	// optional cache leaves capture available without asserting provenance.
+	if receipt, err := store.BeginChronicleAcquisition(context.Background(), time.Now().UTC()); err == nil {
+		store.publishChronicleAcquisition(receipt, store.state.chronicleOriginSequence.Add(1))
 	}
 	return store, nil
 }
@@ -895,6 +903,8 @@ func (s *Store) Close() error {
 		return nil
 	}
 	state.closed = true
+	state.chronicleOriginClosed.Store(true)
+	state.chronicleOriginCache.Store(nil)
 	state.deletionPending.Store(false)
 	database := state.db
 	state.db = nil

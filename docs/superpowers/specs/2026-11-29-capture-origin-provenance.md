@@ -65,7 +65,11 @@ atomically, and concurrent compatible captures need bounded coalescing without
 silently dropping evidence.
 
 The trusted observation APIs now persist and revalidate visit-level origin in
-schema 19, including first sightings and source-owned erasure. They are not yet
-connected to capture or recovery. Eligibility filtering, multipart and Safari
-authority, runtime admission, and recovery integration remain to be implemented
-and tested before this behavior is complete.
+schema 19, including first sightings and source-owned erasure. Bounded native
+observation capture uses a nonblocking cached receipt taken before the read;
+a cold, stale or wrong-hour cache saves the source without claiming origin.
+The cache is warmed at store open and by later observation writes. Multipart and
+Safari capture do not yet attach origin, and the live feed and recovery do not
+yet filter or enforce these records. Eligibility filtering, multipart and
+Safari authority, source-deletion ordering and recovery integration remain to be
+implemented and tested before this behavior is complete.

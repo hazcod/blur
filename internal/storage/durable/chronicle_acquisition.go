@@ -18,33 +18,82 @@ func (s *Store) BeginChronicleAcquisition(ctx context.Context, notBefore time.Ti
 		return chronicle.AcquisitionReceipt{}, &storage.StoreError{Code: storage.Invalid}
 	}
 	notBefore = notBefore.UTC().Round(0)
-	hour := observationTimelineHourID(notBefore)
 	var receipt chronicle.AcquisitionReceipt
 	err := s.view(ctx, func(r bolt.Reader) error {
-		journal, pending, err := s.chronicleErasureReader(r)
-		if err != nil {
-			return err
-		}
-		if pending && journal.Hours {
-			return chronicle.ErrGenerationSuperseded
-		}
-		generation, err := s.chronicleGenerationReceiptReader(r, hour)
-		if err != nil {
-			return err
-		}
-		global, err := s.chronicleExplicitErasureEpochReader(r, "all")
-		if err != nil {
-			return err
-		}
-		local, err := s.chronicleExplicitErasureEpochReader(r, hour)
-		if err != nil {
-			return err
-		}
-		receipt = chronicle.AcquisitionReceipt{Generation: generation, ExplicitGlobal: global, ExplicitHour: local, NotBefore: notBefore}
-		return nil
+		var err error
+		receipt, err = s.chronicleAcquisitionReceiptReader(r, notBefore)
+		return err
 	})
 	if err != nil {
 		return chronicle.AcquisitionReceipt{}, err
 	}
 	return receipt, nil
+}
+
+func (s *Store) chronicleAcquisitionReceiptReader(r bolt.Reader, notBefore time.Time) (chronicle.AcquisitionReceipt, error) {
+	hour := observationTimelineHourID(notBefore)
+	journal, pending, err := s.chronicleErasureReader(r)
+	if err != nil {
+		return chronicle.AcquisitionReceipt{}, err
+	}
+	if pending && journal.Hours {
+		return chronicle.AcquisitionReceipt{}, chronicle.ErrGenerationSuperseded
+	}
+	generation, err := s.chronicleGenerationReceiptReader(r, hour)
+	if err != nil {
+		return chronicle.AcquisitionReceipt{}, err
+	}
+	global, err := s.chronicleExplicitErasureEpochReader(r, "all")
+	if err != nil {
+		return chronicle.AcquisitionReceipt{}, err
+	}
+	local, err := s.chronicleExplicitErasureEpochReader(r, hour)
+	if err != nil {
+		return chronicle.AcquisitionReceipt{}, err
+	}
+	return chronicle.AcquisitionReceipt{Generation: generation, ExplicitGlobal: global, ExplicitHour: local, NotBefore: notBefore}, nil
+}
+
+// TryChronicleAcquisition never touches storage or waits for store locks. A
+// stale cached receipt is safe only because every provenance write rechecks it
+// against current epochs in its own transaction.
+type chronicleAcquisitionCacheEntry struct {
+	receipt  chronicle.AcquisitionReceipt
+	sequence uint64
+}
+
+func (s *Store) TryChronicleAcquisition(at time.Time) (chronicle.AcquisitionReceipt, bool) {
+	if s == nil || s.state == nil || s.state.chronicleOriginClosed.Load() || !validCaptureTime(at) {
+		return chronicle.AcquisitionReceipt{}, false
+	}
+	value := s.state.chronicleOriginCache.Load()
+	if value == nil || at.Before(value.receipt.NotBefore) || observationTimelineHourID(at) != value.receipt.Generation.HourID {
+		return chronicle.AcquisitionReceipt{}, false
+	}
+	if s.state.chronicleOriginClosed.Load() {
+		return chronicle.AcquisitionReceipt{}, false
+	}
+	return value.receipt, true
+}
+
+func (s *Store) publishChronicleAcquisition(receipt chronicle.AcquisitionReceipt, sequence uint64) {
+	if s == nil || s.state == nil || s.state.chronicleOriginClosed.Load() || sequence == 0 {
+		return
+	}
+	value := &chronicleAcquisitionCacheEntry{receipt: receipt, sequence: sequence}
+	for {
+		if s.state.chronicleOriginClosed.Load() {
+			return
+		}
+		previous := s.state.chronicleOriginCache.Load()
+		if previous != nil && previous.sequence >= sequence {
+			return
+		}
+		if s.state.chronicleOriginCache.CompareAndSwap(previous, value) {
+			if s.state.chronicleOriginClosed.Load() {
+				s.state.chronicleOriginCache.CompareAndSwap(value, nil)
+			}
+			return
+		}
+	}
 }
