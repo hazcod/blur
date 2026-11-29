@@ -690,6 +690,20 @@ func (s *Store) viewWithReadLimit(ctx context.Context, operationLimit int, callb
 	}
 	state.mu.RLock()
 	defer state.mu.RUnlock()
+	return s.viewLockedWithReadLimit(ctx, operationLimit, callback)
+}
+
+// viewLockedWithReadLimit requires state.mu to be held for the lifetime of
+// the physical read. It lets a multi-quantum scan retain one lifetime lease
+// without recursively acquiring an RWMutex while Close is waiting.
+func (s *Store) viewLockedWithReadLimit(ctx context.Context, operationLimit int, callback func(bolt.Reader) error) error {
+	if ctx == nil {
+		return &storage.StoreError{Code: storage.Invalid}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	state := s.state
 	if state.closed || state.db == nil {
 		return &storage.StoreError{Code: storage.Closed}
 	}

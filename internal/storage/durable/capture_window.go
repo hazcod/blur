@@ -26,16 +26,16 @@ func (s *Store) ListSourceEvidenceWindow(ctx context.Context, request storage.Ob
 	if ctx == nil || !storage.ValidObservationWindow(request) {
 		return storage.SourceEvidenceWindow{}, &storage.StoreError{Code: storage.Invalid}
 	}
-	if s == nil || s.state == nil {
-		return storage.SourceEvidenceWindow{}, &storage.StoreError{Code: storage.Closed}
+	w, err := s.beginWindowRead(ctx)
+	if err != nil {
+		return storage.SourceEvidenceWindow{}, err
 	}
 	// Keep legacy and multipart sources in one stable publication epoch while
 	// their independently bounded read quanta are accumulated and ranked.
-	s.state.publicationMu.RLock()
-	defer s.state.publicationMu.RUnlock()
+	defer w.close()
 	group, cursorPart := request.BeforeSourceID, int64(-1)
 	if group != "" {
-		err := s.view(ctx, func(r bolt.Reader) error {
+		err := w.view(ctx, bolt.MaxTransactionOps, func(r bolt.Reader) error {
 			mapping, found, err := s.captureIndexPartReader(r, request.BeforeSourceID)
 			if err != nil {
 				return err
@@ -66,7 +66,7 @@ func (s *Store) ListSourceEvidenceWindow(ctx context.Context, request storage.Ob
 	}
 	legacyRequest := request
 	legacyRequest.BeforeSourceID = group
-	legacy, err := s.listObservationWindow(ctx, legacyRequest)
+	legacy, err := w.listObservationWindowForChronicle(ctx, legacyRequest, nil)
 	if err != nil {
 		return storage.SourceEvidenceWindow{}, err
 	}
@@ -78,7 +78,7 @@ func (s *Store) ListSourceEvidenceWindow(ctx context.Context, request storage.Ob
 		}
 		items = append(items, sourceWindowItem{e, legacy.CapturedAt[i], e.SourceID(), -1})
 	}
-	documents, pending, more, err := s.captureWindowItems(ctx, request, group, cursorPart)
+	documents, pending, more, err := w.captureWindowItemsForChronicle(ctx, request, group, cursorPart, nil)
 	if err != nil {
 		return storage.SourceEvidenceWindow{}, err
 	}
@@ -108,17 +108,18 @@ func (s *Store) ListSourceEvidenceWindow(ctx context.Context, request storage.Ob
 	return page, nil
 }
 
-func (s *Store) captureWindowItems(ctx context.Context, request storage.ObservationWindowRequest, cursorGroup string, cursorPart int64) ([]sourceWindowItem, bool, bool, error) {
-	return s.captureWindowItemsForChronicle(ctx, request, cursorGroup, cursorPart, nil)
-}
-
 // The optional origin is applied before documents compete for the bounded
 // candidate list. Ordinary source recall passes nil and remains unchanged.
 func (s *Store) captureWindowItemsForChronicle(ctx context.Context, request storage.ObservationWindowRequest, cursorGroup string, cursorPart int64, origin *chronicleRecoveryEpochs) ([]sourceWindowItem, bool, bool, error) {
+	return (windowRead{store: s}).captureWindowItemsForChronicle(ctx, request, cursorGroup, cursorPart, origin)
+}
+
+func (w windowRead) captureWindowItemsForChronicle(ctx context.Context, request storage.ObservationWindowRequest, cursorGroup string, cursorPart int64, origin *chronicleRecoveryEpochs) ([]sourceWindowItem, bool, bool, error) {
+	s := w.store
 	var items []sourceWindowItem
 	var pending, more bool
 	start, end := request.Start.UTC(), request.End.UTC()
-	if err := s.view(ctx, func(reader bolt.Reader) error {
+	if err := w.view(ctx, bolt.MaxTransactionOps, func(reader bolt.Reader) error {
 		var err error
 		pending, err = s.captureIndexPendingReader(reader)
 		return err
@@ -133,7 +134,7 @@ func (s *Store) captureWindowItemsForChronicle(ctx context.Context, request stor
 		if err := ctx.Err(); err != nil {
 			return nil, false, false, err
 		}
-		rows, next, err := s.observationTimelineQuantum(ctx, captureTimelineNS, cursor)
+		rows, next, err := w.observationTimelineQuantum(ctx, captureTimelineNS, cursor)
 		if err != nil {
 			return nil, false, false, err
 		}
@@ -141,7 +142,7 @@ func (s *Store) captureWindowItemsForChronicle(ctx context.Context, request stor
 		if len(rows) == 0 {
 			continue
 		}
-		err = s.viewWithReadLimit(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
+		err = w.view(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
 			for _, row := range rows {
 				if seen[row.id] {
 					continue
@@ -231,7 +232,7 @@ func (s *Store) captureWindowItemsForChronicle(ctx context.Context, request stor
 		}
 		return candidates[i].id > candidates[j].id
 	})
-	err := s.viewWithReadLimit(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
+	err := w.view(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
 		bytes := 0
 		for _, candidate := range candidates {
 			edition, summary, live, err := s.captureLiveReader(reader, candidate.id)

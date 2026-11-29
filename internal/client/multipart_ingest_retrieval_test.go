@@ -133,6 +133,7 @@ func TestNativeMultipartTailReachesPublicSearchAndAskThenWholeSourceDeletion(t *
 		t.Fatal(err)
 	}
 	client := NewClient(store)
+	client.askNow = func() time.Time { return summary.Header().CapturedAt().Add(time.Nanosecond) }
 	start := summary.Header().CapturedAt().Truncate(time.Hour)
 	window, err := readSourceWindow(ctx, store, storage.ObservationWindowRequest{Start: start, End: start.Add(time.Hour), Limit: 64, MaxBytes: storage.MaxObservationPageBytes})
 	if err != nil || len(window.Sources) != int(summary.PartCount()) || window.Pending {
@@ -142,7 +143,11 @@ func TestNativeMultipartTailReachesPublicSearchAndAskThenWholeSourceDeletion(t *
 	if err != nil || len(apps) == 0 {
 		t.Fatal("new capture app omitted from planner", apps, err)
 	}
-	view, err := client.Today(summary.Header().CapturedAt().In(time.Local).Format("2006-01-02"))
+	zone, err := loadZone(localZoneName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := client.Today(summary.Header().CapturedAt().In(zone).Format("2006-01-02"))
 	if err != nil || len(view.RecentCaptures) == 0 {
 		t.Fatal("native document omitted from Today", view.RecentCaptures, err)
 	}

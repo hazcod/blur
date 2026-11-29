@@ -54,15 +54,15 @@ authority. A first capture can still miss eligibility after lock contention, an
 hour rollover, source-driven generation invalidation, or an interrupted
 erasure completed through other recovery paths; those cases remain open.
 
-The ordinary observation and combined evidence-window scans hold the
-publication read lock while taking the store lifetime read lock. Writers take
-those locks in the opposite order. With an exclusive `Close` queued between
-them, the lifetime lock's writer preference can complete a three-way lock cycle.
-A temporary lock-order regression reproduces the blocked ordering using real
-store update and close operations (`/tmp/blur-lock-cycle-overlay.json`); the
-scan's lock sequence is traced in source, not driven end-to-end by that test.
-Removing the inversion without weakening the stable multi-page snapshot remains
-open. The optional cache refresh above uses try-locks and cannot add that wait.
+Observation and combined evidence-window scans could deadlock with a writer and
+store close because their lock order was reversed. Real scans reproduced the
+cycle in isolated subprocesses. The scans now take a lifetime lease before the
+publication fence and reuse that lease for bounded read transactions, retaining
+the stable scan while avoiding recursive lifetime locks. Admission yields while
+the locks are busy and honors cancellation; source erasure still stops a scan
+at its next read. Focused tests cover populated windows, multipart cursors,
+queued writers and close, cancellation, and staged source erasure. A long scan
+can still delay a writer or close while its consistent publication fence is held.
 
 | Priority | Gap and concrete consequence | Location | Verification / disposition |
 |---|---|---|---|

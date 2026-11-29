@@ -59,8 +59,13 @@ func newObservationTimelineScanCursor(start, end time.Time) observationTimelineS
 // physical read transaction. The caller carries the cursor and deduplication
 // state across quanta before publishing any ranked result.
 func (s *Store) observationTimelineQuantum(ctx context.Context, namespace string, cursor observationTimelineScanCursor) ([]captureWindowCandidate, observationTimelineScanCursor, error) {
+	return (windowRead{store: s}).observationTimelineQuantum(ctx, namespace, cursor)
+}
+
+func (w windowRead) observationTimelineQuantum(ctx context.Context, namespace string, cursor observationTimelineScanCursor) ([]captureWindowCandidate, observationTimelineScanCursor, error) {
+	s := w.store
 	var entries []captureWindowCandidate
-	err := s.viewWithReadLimit(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
+	err := w.view(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
 		for skipped := 0; skipped < maxObservationTimelineEmptyHoursPerQuantum; skipped++ {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -140,35 +145,38 @@ func (s *Store) observationTimelineQuantum(ctx context.Context, namespace string
 // summarisation. It scans authenticated directory pages in bounded read
 // quanta, carrying deduplication state until global ordering is known.
 func (s *Store) ListObservationWindow(ctx context.Context, request storage.ObservationWindowRequest) (storage.ObservationWindow, error) {
-	if s == nil || s.state == nil {
-		return storage.ObservationWindow{}, &storage.StoreError{Code: storage.Closed}
+	w, err := s.beginWindowRead(ctx)
+	if err != nil {
+		return storage.ObservationWindow{}, err
 	}
-	s.state.publicationMu.RLock()
-	defer s.state.publicationMu.RUnlock()
-	return s.listObservationWindow(ctx, request)
-}
-
-// Ordinary callers hold publicationMu.RLock across this multi-transaction scan.
-// Chronicle recovery uses its own optimistic publication fence.
-func (s *Store) listObservationWindow(ctx context.Context, request storage.ObservationWindowRequest) (storage.ObservationWindow, error) {
-	return s.listObservationWindowForChronicle(ctx, request, nil)
+	defer w.close()
+	return w.listObservationWindowForChronicle(ctx, request, nil)
 }
 
 // An origin constraint is used only by recap recovery, never ordinary recall.
 // Apply it while scanning, before candidates compete for the bounded page.
 func (s *Store) listObservationWindowForChronicle(ctx context.Context, request storage.ObservationWindowRequest, origin *chronicleRecoveryEpochs) (storage.ObservationWindow, error) {
+	return (windowRead{store: s}).listObservationWindowForChronicle(ctx, request, origin)
+}
+
+func (w windowRead) listObservationWindowForChronicle(ctx context.Context, request storage.ObservationWindowRequest, origin *chronicleRecoveryEpochs) (storage.ObservationWindow, error) {
+	s := w.store
 	if ctx == nil || !storage.ValidObservationWindow(request) {
 		return storage.ObservationWindow{}, &storage.StoreError{Code: storage.Invalid}
 	}
 	page := storage.ObservationWindow{Observations: make([]capture.SanitizedObservation, 0, request.Limit), CapturedAt: make([]time.Time, 0, request.Limit)}
-	// Close clears the key, so compute digests under the store lifetime lock.
-	// Do not hold it across view transactions or the publication fence.
+	// Close clears the key, so compute digests under the lifetime lock. Ordinary
+	// windows already own that lock; recovery acquires it for this step only.
 	if s == nil || s.state == nil {
 		return storage.ObservationWindow{}, &storage.StoreError{Code: storage.Closed}
 	}
-	s.state.mu.RLock()
+	if !w.pinned {
+		s.state.mu.RLock()
+	}
 	if s.state.closed || s.state.db == nil {
-		s.state.mu.RUnlock()
+		if !w.pinned {
+			s.state.mu.RUnlock()
+		}
 		return storage.ObservationWindow{}, &storage.StoreError{Code: storage.Closed}
 	}
 	appDigest := s.searchLookupDigest(searchIndexApp, request.AppID)
@@ -177,7 +185,9 @@ func (s *Store) listObservationWindowForChronicle(ctx context.Context, request s
 	for _, app := range request.ExcludeAppIDs {
 		excluded[s.searchLookupDigest(searchIndexApp, app)] = struct{}{}
 	}
-	s.state.mu.RUnlock()
+	if !w.pinned {
+		s.state.mu.RUnlock()
+	}
 	start, end := request.Start.UTC(), request.End.UTC()
 	cursor := newObservationTimelineScanCursor(start, end)
 	candidates := make([]captureWindowCandidate, 0, request.Limit+1)
@@ -187,7 +197,7 @@ func (s *Store) listObservationWindowForChronicle(ctx context.Context, request s
 		if err := ctx.Err(); err != nil {
 			return storage.ObservationWindow{}, err
 		}
-		entries, next, err := s.observationTimelineQuantum(ctx, observationTimelineNS, cursor)
+		entries, next, err := w.observationTimelineQuantum(ctx, observationTimelineNS, cursor)
 		if err != nil {
 			return storage.ObservationWindow{}, err
 		}
@@ -201,7 +211,7 @@ func (s *Store) listObservationWindowForChronicle(ctx context.Context, request s
 		} // each valid sighting node can be 2 MiB
 		for offset := 0; offset < len(entries); offset += batchSize {
 			batch := entries[offset:min(offset+batchSize, len(entries))]
-			err = s.viewWithReadLimit(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
+			err = w.view(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
 				for _, entry := range batch {
 					if _, duplicate := seen[entry.id]; duplicate {
 						continue
@@ -280,7 +290,7 @@ func (s *Store) listObservationWindowForChronicle(ctx context.Context, request s
 	}
 	for offset := 0; offset < len(candidates); offset += batchSize {
 		batch := candidates[offset:min(offset+batchSize, len(candidates))]
-		err := s.viewWithReadLimit(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
+		err := w.view(ctx, bolt.MaxReadTransactionOps, func(reader bolt.Reader) error {
 			for _, candidate := range batch {
 				if err := ctx.Err(); err != nil {
 					return err
