@@ -425,7 +425,8 @@ func loadCost(record inferredRecord) int {
 // FindInferredKnowledgeByNamePartsInScope finds entities whose names contain
 // every token of a query and cover at least half of the entity's distinct name
 // tokens. It never returns whole-name matches the caller already has (exclude)
-// and carries no correction authority: callers use it for recall only.
+// and carries no correction authority: callers use it for recall only. The
+// boolean reports incomplete coverage, including unread subject fact pages.
 func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, names []string, limit int, appIDs, domains []string, kinds []knowledge.Kind, exclude []string) ([]knowledge.Entity, bool, error) {
 	if ctx == nil || len(names) == 0 || len(names) > maxInferredKnowledgeNameBatch || limit < 1 || limit > maxInferredKnowledgeNameBatch {
 		return nil, false, enrich.ErrInvalid
@@ -542,6 +543,7 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 			if err := s.currentInferredRecord(reader, &record); err != nil {
 				return err
 			}
+			hasMore = hasMore || record.factWindowMore
 			if len(record.Entity.Facts) == 0 {
 				continue
 			}

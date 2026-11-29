@@ -106,3 +106,35 @@ func TestOllamaRecallCanConstrainJSONWithoutChangingSelectedModel(t *testing.T) 
 		t.Fatal(output, err)
 	}
 }
+
+func TestEmptyLibraryRecallDisclosesIncompleteDetails(t *testing.T) {
+	diagnosis := Diagnosis{LibraryRecallLimited: true}
+	text := EmptyAnswerText(Plan{Kind: KindLookup}, diagnosis)
+	if !strings.Contains(text, "details") || !strings.Contains(text, "may") {
+		t.Fatalf("empty incomplete Library lookup was not accurately described: %q", text)
+	}
+	r := taskTargetRetriever{Retrieval{Diagnosis: diagnosis}}
+	result, err := NewService(r, nil, nil, 8192).Ask(context.Background(), "What do you remember about Atlas?")
+	if err != nil || !result.CoverageLimited || !result.Answer.InsufficientEvidence {
+		t.Fatalf("empty Library recall lost coverage status: %+v err=%v", result, err)
+	}
+}
+
+func TestOutstandingWorkReportsIncompleteLibraryCoverage(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name     string
+		evidence []Evidence
+	}{
+		{name: "empty"},
+		{name: "related", evidence: []Evidence{{SourceID: id, Layer: LayerSource, Origin: OriginRelatedProject, Text: "Atlas project material."}}},
+		{name: "open", evidence: []Evidence{{SourceID: id, Layer: LayerDigest, Text: "Open: Review Atlas."}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := answerOutstandingWork(Plan{Question: "What is still open for Atlas?"}, Retrieval{Evidence: tc.evidence, Diagnosis: Diagnosis{LibraryRecallLimited: true}})
+			if err != nil || !result.CoverageLimited {
+				t.Fatalf("outstanding-work answer hid incomplete Library coverage: %+v err=%v", result, err)
+			}
+		})
+	}
+}

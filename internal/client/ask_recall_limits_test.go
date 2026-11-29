@@ -10,6 +10,8 @@ import (
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/knowledge"
+	"github.com/hazcod/blur/internal/knowledge/derive"
+	"github.com/hazcod/blur/internal/knowledge/enrich"
 	"github.com/hazcod/blur/internal/search"
 )
 
@@ -30,6 +32,39 @@ func TestAskPreservesCompleteAuthoredLibraryFact(t *testing.T) {
 	}
 	if !strings.Contains(got.Answer.Text, "Rollback owner is Mira.") && !got.CoverageLimited {
 		t.Fatalf("fact tail missing from answer without excerpt coverage: answer=%q limited=%v", got.Answer.Text, got.CoverageLimited)
+	}
+}
+
+func TestAskReportsIncompleteInferredSubjectFacts(t *testing.T) {
+	c, store, at := todayTaskClient(t)
+	ctx := context.Background()
+	for i := 0; i <= knowledge.MaxFacts; i++ {
+		text := fmt.Sprintf("Atlas has saved detail %03d.", i)
+		source, err := capture.SanitizeObservation("editor.app", "work.example", text, 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutObservationAt(ctx, source, at); err != nil {
+			t.Fatal(err)
+		}
+		chunk := enrich.Chunk{SourceID: source.ContentID(), ModelKey: enrich.ModelKey("recall-window"), End: len(text), Next: len(text), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Project, Name: "Atlas", Fact: text, SourceID: source.ContentID()}}}
+		if err := store.ApplyEnrichment(ctx, chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, question := range []string{"What do you remember about Atlas?", "What is still open for Atlas?"} {
+		plan, err := assistant.PlanQuestion(question, at, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		retrieval, err := c.RetrievePlan(ctx, plan)
+		if err != nil || !retrieval.Diagnosis.LibraryRecallLimited {
+			t.Fatalf("%q lost bounded Library coverage: diagnosis=%+v err=%v", question, retrieval.Diagnosis, err)
+		}
+		answer, err := c.AskMemory(ctx, question)
+		if err != nil || !answer.CoverageLimited {
+			t.Fatalf("%q presented incomplete evidence as complete: coverage=%t err=%v", question, answer.CoverageLimited, err)
+		}
 	}
 }
 

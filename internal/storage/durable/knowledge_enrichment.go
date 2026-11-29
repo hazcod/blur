@@ -1143,7 +1143,8 @@ const maxInferredKnowledgeNameBatch = 16
 
 // FindInferredKnowledgeByNames resolves several exact subject-name/alias keys
 // under one consistent encrypted-store read snapshot. Results follow the
-// caller's query priority, then the durable sorted ID order for each name.
+// caller's query priority, then the durable sorted ID order for each name. The
+// boolean reports incomplete coverage, including unread subject fact pages.
 func (s *Store) FindInferredKnowledgeByNames(ctx context.Context, names []string, limit int) ([]knowledge.Entity, bool, error) {
 	return s.FindInferredKnowledgeByNamesInScope(ctx, names, limit, nil, nil)
 }
@@ -1203,6 +1204,9 @@ func (s *Store) FindInferredKnowledgeByNamesInScope(ctx context.Context, names [
 			if err := s.currentInferredRecord(reader, &record); err != nil {
 				return false, err
 			}
+			// Later pages may contain current evidence or a correction even
+			// when this bounded window is empty after note filtering.
+			hasMore = hasMore || record.factWindowMore
 			if len(record.Entity.Facts) == 0 {
 				return false, nil
 			}

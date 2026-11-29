@@ -108,7 +108,7 @@ type Diagnosis struct {
 	RecapSampled               bool          // time-distributed retrieval omitted other saved candidates
 	RollupsDirty               int           // day or week recaps in scope that are waiting to be regenerated
 	TaskSearchLimited          bool          // bounded current-task recall omitted candidates
-	LibraryRecallLimited       bool          // bounded subject-name lookup omitted candidate Library entries
+	LibraryRecallLimited       bool          // bounded Library lookup omitted candidate entries or details
 	SemanticIssue              string        // closed retrieval coverage: disabled, loading, unavailable, limited
 	IndexingPending            bool          // saved sources still have exact-search work queued
 	CapturePaused              bool          // capture is off or paused right now

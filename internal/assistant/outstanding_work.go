@@ -13,6 +13,7 @@ const possibleOpenPrefix = knowledge.PossibleOpenItemPrefix
 // page captures cannot establish outstanding work and must not be quoted as a
 // fallback when the answer model declines.
 func answerOutstandingWork(plan Plan, retrieval Retrieval) (Result, error) {
+	coverageLimited := retrieval.Diagnosis.TaskSearchLimited || retrieval.Diagnosis.LibraryRecallLimited || retrieval.Diagnosis.SemanticIssue != ""
 	var confirmed, possible []string
 	var sources []Evidence
 	seenLines, seenSources := map[string]bool{}, map[string]bool{}
@@ -76,11 +77,11 @@ func answerOutstandingWork(plan Plan, retrieval Retrieval) (Result, error) {
 				},
 				Sources: related, Direct: true, Plan: plan,
 				IndexingPending: retrieval.Diagnosis.IndexingPending,
-				CoverageLimited: retrieval.Diagnosis.TaskSearchLimited || retrieval.Diagnosis.SemanticIssue != "",
+				CoverageLimited: coverageLimited,
 			}, nil
 		}
 		answer := Answer{Text: EmptyAnswerText(plan, retrieval.Diagnosis), InsufficientEvidence: true}
-		return Result{Answer: answer, Plan: plan, Direct: true, IndexingPending: retrieval.Diagnosis.IndexingPending, CoverageLimited: retrieval.Diagnosis.TaskSearchLimited || retrieval.Diagnosis.SemanticIssue != ""}, nil
+		return Result{Answer: answer, Plan: plan, Direct: true, IndexingPending: retrieval.Diagnosis.IndexingPending, CoverageLimited: coverageLimited}, nil
 	}
 	var text strings.Builder
 	if len(confirmed) > 0 {
@@ -105,7 +106,7 @@ func answerOutstandingWork(plan Plan, retrieval Retrieval) (Result, error) {
 	return Result{
 		Answer: answer, Sources: sources, Targets: citedTargets(answer.SourceIDs, retrieval.Targets),
 		Direct: true, Plan: plan, IndexingPending: retrieval.Diagnosis.IndexingPending,
-		CoverageLimited: retrieval.Diagnosis.TaskSearchLimited || retrieval.Diagnosis.SemanticIssue != "",
+		CoverageLimited: coverageLimited,
 	}, nil
 }
 

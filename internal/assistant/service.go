@@ -413,7 +413,7 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 		if grounded {
 			return Result{Answer: Answer{Text: "I can’t verify the saved sources for that earlier answer now. Name the person, project, or text you want me to check.", InsufficientEvidence: true}, Plan: plan, IndexingPending: retrieval.Diagnosis.IndexingPending, CoverageLimited: retrieval.Diagnosis.SemanticIssue != "" || retrieval.Diagnosis.VoiceRecallLimited || retrieval.Diagnosis.LibraryRecallLimited}, nil
 		}
-		return Result{Answer: Answer{Text: EmptyAnswerText(plan, retrieval.Diagnosis), InsufficientEvidence: true}, Plan: plan, IndexingPending: retrieval.Diagnosis.IndexingPending, CoverageLimited: retrieval.Diagnosis.SemanticIssue != "" || retrieval.Diagnosis.VoiceRecallLimited || plan.Kind == KindRecap && (retrieval.Diagnosis.RecapSampled || retrieval.Diagnosis.RollupsDirty > 0)}, nil
+		return Result{Answer: Answer{Text: EmptyAnswerText(plan, retrieval.Diagnosis), InsufficientEvidence: true}, Plan: plan, IndexingPending: retrieval.Diagnosis.IndexingPending, CoverageLimited: retrieval.Diagnosis.SemanticIssue != "" || retrieval.Diagnosis.VoiceRecallLimited || retrieval.Diagnosis.LibraryRecallLimited || plan.Kind == KindRecap && (retrieval.Diagnosis.RecapSampled || retrieval.Diagnosis.RollupsDirty > 0)}, nil
 	}
 	if grounded && (s.memoryGenerationDisabled || s.generator == nil || s.counter == nil) && isWhenQuestion(question) {
 		if result, ok := capturedWhenAnswer(plan, retrieval.Evidence, history[len(history)-1].SourceIDs, retrieval.Diagnosis, now.Location()); ok {
@@ -734,10 +734,10 @@ func EmptyAnswerText(plan Plan, d Diagnosis) string {
 	if plan.Kind == KindRecap && d.RecapSampled {
 		return "I found no evidence in the sampled parts of that period. Other saved activity may be outside the sample; try a shorter date range."
 	}
+	if d.LibraryRecallLimited {
+		return "I couldn’t check all Library details, so relevant information may still be missing."
+	}
 	if plan.Kind == KindLookup || plan.Kind == KindEntity {
-		if d.LibraryRecallLimited {
-			return "The Library search reached its local match limit, so other matching subjects may be missing. Try the project or person name by itself."
-		}
 		switch d.SemanticIssue {
 		case "limited":
 			return "I found no relevant matches in the bounded memory search. Other saved passages may still match; try an exact word, app, or date."

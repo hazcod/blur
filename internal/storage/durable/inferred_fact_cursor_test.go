@@ -597,3 +597,72 @@ func TestInferredFactContinuationSourceDirectoryCapacityPreservesPrefix(t *testi
 		t.Fatalf("expected explicit capacity at unresolved source: %v", err)
 	}
 }
+
+func TestNameLookupsReportIncompleteFactWindows(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x93), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
+	seedSparseInferredFacts(t, s, id, 140, 8)
+	entities, limited, err := s.FindInferredKnowledgeByNames(ctx, []string{"Atlas"}, 8)
+	if err != nil || len(entities) != 1 || !entities[0].FactsHasMore || !limited {
+		t.Fatalf("exact lookup hid incomplete fact coverage: entities=%+v limited=%t err=%v", entities, limited, err)
+	}
+	parts, limited, err := s.FindInferredKnowledgeByNamePartsInScope(ctx, []string{"Atlas"}, 8, nil, nil, nil, nil)
+	if err != nil || len(parts) != 1 || !parts[0].FactsHasMore || !limited {
+		t.Fatalf("name-part lookup hid incomplete fact coverage: entities=%+v limited=%t err=%v", parts, limited, err)
+	}
+}
+
+func TestNameLookupsReportFilteredWindowWithoutExposingObsoleteSubject(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x94), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	doc, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSource := doc.SourceID
+	if _, err := s.UpdateNoteDocument(ctx, doc.ID, doc.Revision, "Atlas revised evidence.", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
+	seedSparseInferredFacts(t, s, id, 129, 8)
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		for index := 0; index < 16; index++ {
+			page, err := s.readInferredFactPage(tx.writer, id, index)
+			if err != nil {
+				return err
+			}
+			for i := range page.Facts {
+				page.Facts[i].Sources = []knowledge.Source{{ID: oldSource}}
+			}
+			if err := tx.putIndexValueLocked(inferredFactPageNS, inferredPageID(id, index), mustJSON(page)); err != nil {
+				return err
+			}
+		}
+		record, found, err := s.readInferredRecord(tx.writer, id)
+		if err != nil || !found {
+			return fmt.Errorf("record missing: found=%t err=%v", found, err)
+		}
+		record.Sources, record.SourceCount = []string{oldSource}, 1
+		return tx.putInferredRecord(record, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	entities, limited, err := s.FindInferredKnowledgeByNames(ctx, []string{"Atlas"}, 8)
+	if err != nil || len(entities) != 0 || !limited {
+		t.Fatalf("exact lookup exposed stale subject or claimed complete recall: entities=%+v limited=%t err=%v", entities, limited, err)
+	}
+	parts, limited, err := s.FindInferredKnowledgeByNamePartsInScope(ctx, []string{"Atlas"}, 8, nil, nil, nil, nil)
+	if err != nil || len(parts) != 0 || !limited {
+		t.Fatalf("name-part lookup exposed stale subject or claimed complete recall: entities=%+v limited=%t err=%v", parts, limited, err)
+	}
+}

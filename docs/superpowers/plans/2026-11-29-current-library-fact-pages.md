@@ -32,3 +32,11 @@ Legacy layouts with more than 32 overflow pages can still hit the inline metadat
 capacity and require a restart-safe staged migration. Sparse continuations may
 need several explicit loads before reaching a fact. Do not describe this repair
 as completing the note-revision or Ask coverage work.
+
+Exact-name and name-part lookups now report limited coverage when an admitted
+subject has unread fact pages, including when note-currentness filtering removes
+its entire initial window. Ordinary Ask and outstanding-work answers propagate
+that coverage signal; an empty answer no longer asserts complete recall. The
+signal can distinguish an obsolete matching subject with unread pages from an
+absent name, even though it does not return that subject or its facts. It is not
+a replacement for finding current facts or honoring later corrections.
