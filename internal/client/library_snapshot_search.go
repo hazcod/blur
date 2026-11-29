@@ -11,11 +11,13 @@ import (
 )
 
 const (
-	maxSnapshotSearchPagesPerSubject = 16
-	maxSnapshotSearchPages           = 64
-	snapshotSearchPageSize           = 16
-	maxSnapshotSearchSourceReads     = 256
-	maxSnapshotSearchMatches         = 4
+	maxSnapshotSearchPagesPerSubject     = 16
+	maxSnapshotSearchPages               = 64
+	snapshotSearchPageSize               = 16
+	maxSnapshotSearchSourceReads         = 256
+	maxSnapshotSearchMatches             = 4
+	maxCompleteSnapshotSearchPages       = 512
+	maxCompleteSnapshotSearchSourceReads = 2048
 )
 
 type librarySnapshotSearchBudget struct {
@@ -50,14 +52,18 @@ func (c *Client) searchSnapshotFacts(ctx context.Context, entity knowledge.Entit
 	complete := false
 	for attempt := 0; attempt < maxSnapshotSearchPagesPerSubject && budget.pages > 0; attempt++ {
 		budget.pages--
-		page, err := reader.ListInferredFactSnapshot(ctx, entity.ID, enrich.FactSnapshotRequest{After: after, Revision: revision, Limit: snapshotSearchPageSize})
+		pageSize := snapshotSearchPageSize
+		if !entity.FactsHasMore {
+			pageSize = knowledge.MaxFacts
+		}
+		page, err := reader.ListInferredFactSnapshot(ctx, entity.ID, enrich.FactSnapshotRequest{After: after, Revision: revision, Limit: pageSize})
 		if errors.Is(err, enrich.ErrStale) {
 			return unchecked()
 		}
 		if err != nil {
 			return knowledge.Entity{}, nil, false, false, err
 		}
-		if len(page.Revision) == 0 || len(page.Revision) > 128 || !utf8.ValidString(page.Revision) || strings.ContainsRune(page.Revision, 0) || revision != "" && revision != page.Revision || len(page.Facts) > snapshotSearchPageSize || page.HasMore != (page.Next != "") || len(page.Next) > 4096 || !utf8.ValidString(page.Next) || strings.ContainsRune(page.Next, 0) || page.HasMore && (page.Next == after || seenCursors[page.Next]) {
+		if len(page.Revision) == 0 || len(page.Revision) > 128 || !utf8.ValidString(page.Revision) || strings.ContainsRune(page.Revision, 0) || revision != "" && revision != page.Revision || len(page.Facts) > pageSize || page.HasMore != (page.Next != "") || len(page.Next) > 4096 || !utf8.ValidString(page.Next) || strings.ContainsRune(page.Next, 0) || page.HasMore && (page.Next == after || seenCursors[page.Next]) {
 			return knowledge.Entity{}, nil, false, false, errKnowledgePage
 		}
 		revision = page.Revision
@@ -179,8 +185,10 @@ func (c *Client) searchSnapshotFacts(ctx context.Context, entity knowledge.Entit
 	base.Facts = nil
 	base.OpenLoops = nil
 	matched := make([]bool, len(terms))
+	nameMatched := make([]bool, len(terms))
 	for i, term := range terms {
-		matched[i] = matchesLibraryEntity(base, term, "")
+		nameMatched[i] = matchesLibraryEntity(base, term, "")
+		matched[i] = nameMatched[i]
 	}
 	var previews []knowledge.Fact
 	for _, fact := range checked {
@@ -188,7 +196,7 @@ func (c *Client) searchSnapshotFacts(ctx context.Context, entity knowledge.Entit
 		for i, term := range terms {
 			if libraryTextHasTerm(strings.ToLower(fact.Text), term) {
 				matched[i] = true
-				useful = true
+				useful = useful || !nameMatched[i]
 			}
 		}
 		if useful && len(previews) < maxSnapshotSearchMatches+1 {

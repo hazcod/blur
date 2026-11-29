@@ -265,3 +265,119 @@ func TestLibrarySnapshotSearchOmitsUnfinishedWindow(t *testing.T) {
 		t.Fatalf("unfinished snapshot presented as a subject: %+v %v", page, err)
 	}
 }
+
+func TestLibrarySnapshotSearchChecksCompleteEncryptedSubjectAuthority(t *testing.T) {
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	text := "Atlas uses Go. Atlas runs on Linux. Vega uses nebula."
+	source, err := capture.SanitizeObservation("chat.app", "work.example", text, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutObservationAt(ctx, source, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	proposals := []derive.Proposal{
+		{Kind: knowledge.Project, Name: "Atlas", Fact: "Atlas uses Go.", SourceID: source.ContentID()},
+		{Kind: knowledge.Project, Name: "Atlas", Fact: "Atlas runs on Linux.", SourceID: source.ContentID()},
+		{Kind: knowledge.Project, Name: "Vega", Fact: "Vega uses nebula.", SourceID: source.ContentID()},
+	}
+	if err := store.ApplyEnrichment(ctx, enrich.Chunk{SourceID: source.ContentID(), ModelKey: enrich.ModelKey("snapshot-authority"), End: len(text), Next: len(text), Complete: true, Proposals: proposals}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.ListInferredKnowledge(ctx, enrich.PageRequest{Limit: 10})
+	if err != nil || len(page.Entities) != 2 {
+		t.Fatalf("fixture: %+v %v", page, err)
+	}
+	var entity knowledge.Entity
+	for _, candidate := range page.Entities {
+		if candidate.Name == "Atlas" {
+			entity = candidate
+		}
+	}
+	if len(entity.Facts) != 2 || entity.FactsHasMore {
+		t.Fatalf("Atlas fixture: %+v", entity)
+	}
+	var factID string
+	for _, fact := range entity.Facts {
+		if strings.Contains(fact.Text, "Go") {
+			factID = fact.ID
+		}
+	}
+	if factID == "" {
+		t.Fatal("missing correction target")
+	}
+	if err := store.CorrectInferredFact(ctx, entity.ID, factID, "Atlas uses Rust."); err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(store)
+	defer c.Close()
+	result, err := c.libraryDirectoryPage(ctx, "Linux", knowledge.Project, 0)
+	if err != nil || result.total != 0 || !result.searchIncomplete {
+		t.Fatalf("unchecked suppressed fact matched: %+v %v", result, err)
+	}
+	result, err = c.libraryDirectoryPage(ctx, "nebula", knowledge.Project, 0)
+	if err != nil || result.total != 0 || !result.searchIncomplete {
+		t.Fatalf("shared suppressed source treated as authoritative: %+v %v", result, err)
+	}
+	result, err = c.libraryDirectoryPage(ctx, "Rust", knowledge.Project, 0)
+	if err != nil || result.total != 1 || !result.searchIncomplete || !result.incompleteSubjects[entity.ID] || len(result.Entities[0].Facts) != 1 || result.Entities[0].Facts[0].Text != "Atlas uses Rust." {
+		t.Fatalf("correction and authority warning: %+v %v", result, err)
+	}
+}
+
+func TestLibrarySnapshotSearchCompleteWindowRequiresSnapshotSupport(t *testing.T) {
+	source := strings.Repeat("a", 64)
+	entity := knowledge.Entity{ID: "auto-" + strings.Repeat("b", 64), Kind: knowledge.Project, Name: "Atlas", State: knowledge.Proposed, Facts: []knowledge.Fact{{ID: "old", Text: "Atlas uses Go", State: knowledge.Confirmed, Sources: []knowledge.Source{{ID: source}}}}}
+	manual := &libraryReadData{testData: &testData{}, read: func(context.Context, knowledge.PageRequest) (knowledge.Page, error) { return knowledge.Page{}, nil }}
+	data := &libraryInferredReadData{libraryReadData: manual, readInferred: func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
+		return knowledge.Page{Entities: []knowledge.Entity{entity}}, nil
+	}}
+	c := NewClient(data)
+	defer c.Close()
+	page, err := c.libraryDirectoryPage(context.Background(), "Go", knowledge.Project, 0)
+	if err != nil || page.total != 0 || !page.searchIncomplete {
+		t.Fatalf("unchecked adapter published a complete match: %+v %v", page, err)
+	}
+}
+
+func TestLibrarySnapshotSearchDoesNotPreviewNameOnlyMatches(t *testing.T) {
+	fact := knowledge.Fact{ID: "fact", Text: "Atlas uses Go", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
+	c, data, entity := snapshotSearchFixture(t, map[string]enrich.FactSnapshotPage{"": snapshotPage([]knowledge.Fact{fact}, "")}, nil)
+	entity.Facts = []knowledge.Fact{fact}
+	entity.FactsHasMore = false
+	entity.FactsNext = ""
+	data.libraryInferredReadData.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
+		return knowledge.Page{Entities: []knowledge.Entity{entity}}, nil
+	}
+	page, err := c.libraryDirectoryPage(context.Background(), "Atlas", knowledge.Project, 0)
+	if err != nil || page.total != 1 || len(page.matchingFacts[entity.ID]) != 0 {
+		t.Fatalf("name match unnecessarily repeated facts: %+v %v", page, err)
+	}
+}
+
+func TestLibrarySnapshotSearchCompleteWindowShowsMatchBeyondMCPFacts(t *testing.T) {
+	var facts []knowledge.Fact
+	for i := 0; i < 10; i++ {
+		text := fmt.Sprintf("Atlas item %d", i)
+		if i == 9 {
+			text = "Atlas uses needleterm"
+		}
+		facts = append(facts, knowledge.Fact{ID: fmt.Sprintf("fact-%d", i), Text: text, State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}})
+	}
+	c, data, entity := snapshotSearchFixture(t, map[string]enrich.FactSnapshotPage{"": snapshotPage(facts, "")}, nil)
+	entity.Facts, entity.FactsHasMore, entity.FactsNext = facts, false, ""
+	data.libraryInferredReadData.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
+		return knowledge.Page{Entities: []knowledge.Entity{entity}}, nil
+	}
+	epoch, _ := c.BeginMemoryRead()
+	raw, err := c.searchMCPWiki(context.Background(), epoch, mcpWikiParams{Query: "needleterm", Limit: 5})
+	var response mcpWikiResponse
+	if err != nil || json.Unmarshal(raw, &response) != nil || len(response.Entities) != 1 || len(response.Entities[0].Facts) != 6 || len(response.Entities[0].MatchingFacts) != 1 || response.Entities[0].MatchingFacts[0].Text != "Atlas uses needleterm" {
+		t.Fatalf("late match lost in MCP: %s %v", raw, err)
+	}
+}

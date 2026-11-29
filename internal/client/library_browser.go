@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hazcod/blur/internal/knowledge"
+	"github.com/hazcod/blur/internal/knowledge/enrich"
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 )
@@ -250,7 +251,9 @@ func (c *Client) libraryDirectoryPage(ctx context.Context, query string, kind kn
 	seen := map[string]bool{}
 	matchedFacts := map[string][]knowledge.Fact{}
 	incompleteSubjects := map[string]bool{}
-	budget := librarySnapshotSearchBudget{pages: maxSnapshotSearchPages, sources: maxSnapshotSearchSourceReads, receipts: map[string]librarySnapshotReceipt{}}
+	receipts := map[string]librarySnapshotReceipt{}
+	budget := librarySnapshotSearchBudget{pages: maxSnapshotSearchPages, sources: maxSnapshotSearchSourceReads, receipts: receipts}
+	completeBudget := librarySnapshotSearchBudget{pages: maxCompleteSnapshotSearchPages, sources: maxCompleteSnapshotSearchSourceReads, receipts: receipts}
 	for {
 		if err := ctx.Err(); err != nil {
 			return libraryDirectoryPage{}, err
@@ -267,10 +270,15 @@ func (c *Client) libraryDirectoryPage(ctx context.Context, query string, kind kn
 				continue
 			}
 			matches := matchesLibraryEntity(entity, query, kind)
-			if query != "" && entity.FactsHasMore {
+			completeCandidate := !entity.FactsHasMore && matches && enrich.IsEntityID(entity.ID)
+			if query != "" && (entity.FactsHasMore || completeCandidate) {
+				selectedBudget := &budget
+				if completeCandidate {
+					selectedBudget = &completeBudget
+				}
 				var preview []knowledge.Fact
 				var incomplete bool
-				entity, preview, matches, incomplete, err = c.searchSnapshotFacts(ctx, entity, query, &budget)
+				entity, preview, matches, incomplete, err = c.searchSnapshotFacts(ctx, entity, query, selectedBudget)
 				if err != nil {
 					return libraryDirectoryPage{}, err
 				}
