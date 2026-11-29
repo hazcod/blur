@@ -860,6 +860,8 @@ func mapStorePhysicalError(err error) error {
 		return &storage.StoreError{Code: storage.Closed}
 	case errors.Is(err, bolt.ErrBudget):
 		return ErrTransactionBudget
+	case errors.Is(err, ErrTransactionBudget):
+		return ErrTransactionBudget
 	case errors.Is(err, bolt.ErrInvalid), errors.Is(err, bolt.ErrInvalidTx):
 		return &storage.StoreError{Code: storage.Invalid}
 	case errors.Is(err, bolt.ErrCorrupt):
@@ -1651,7 +1653,11 @@ func (s *Store) getObservationReader(reader bolt.Reader, logicalID string) (capt
 		return capture.SanitizedObservation{}, false, ErrCorrupt
 	}
 	indexValue, indexed, err := reader.Get(orderKey)
-	if err != nil || !indexed {
+	if err != nil {
+		clear(indexValue)
+		return capture.SanitizedObservation{}, false, mapStorePhysicalError(err)
+	}
+	if !indexed {
 		clear(indexValue)
 		return capture.SanitizedObservation{}, false, ErrCorrupt
 	}

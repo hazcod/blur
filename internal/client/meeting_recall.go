@@ -16,6 +16,37 @@ import (
 
 const voiceRecallHorizon = 2 * time.Hour
 
+// A transcript may span a scope boundary. Preserve its original interval and
+// qualify its words whenever the saved segment lacks finer timing.
+func qualifyMeetingEvidenceInScope(item *assistant.Evidence, kind meetings.RecordKind, start, end time.Time) bool {
+	if item == nil || item.CapturedAt.IsZero() {
+		return false
+	}
+	inScope := func(at time.Time) bool {
+		return (start.IsZero() || !at.Before(start)) && (end.IsZero() || at.Before(end))
+	}
+	if kind != meetings.TranscriptFinal {
+		return inScope(item.CapturedAt)
+	}
+	begin, finish := item.CapturedAt, item.EndAt
+	if finish.IsZero() || finish.Before(begin) {
+		return false
+	}
+	beginIn, finishIn := inScope(begin), inScope(finish)
+	overlaps := (end.IsZero() || begin.Before(end)) && (start.IsZero() || finish.After(start))
+	if !beginIn && !finishIn && !overlaps {
+		return false
+	}
+	item.TimeScopeUncertain = (!start.IsZero() && begin.Before(start) && !finish.Before(start)) || (!end.IsZero() && begin.Before(end) && !finish.Before(end))
+	item.CoverageLimited = item.CoverageLimited || item.TimeScopeUncertain
+	if finishIn {
+		// Preserve the existing indexed finalization-time convention when it
+		// is in scope; the uncertainty flag prevents assigning all words to it.
+		item.CapturedAt, item.EndAt = finish, time.Time{}
+	}
+	return true
+}
+
 func recordedAnswerNeedsPublication(result assistant.Result) bool {
 	plan := result.Plan
 	if asksRecordedContent(plan) {
@@ -144,7 +175,7 @@ func voiceRecallTitleMatch(title string, topics map[string]bool) bool {
 }
 
 func asksRecordedContent(plan assistant.Plan) bool {
-	if plan.Kind != assistant.KindLookup && plan.Kind != assistant.KindRecap {
+	if plan.Kind != assistant.KindLookup && plan.Kind != assistant.KindRecap && !(plan.Kind == assistant.KindCapture && savedVoiceNoteReference(plan.Question)) {
 		return false
 	}
 	media, content := false, false
@@ -355,9 +386,10 @@ func (c *Client) readRecordedContentEvidence(ctx context.Context, plan assistant
 				if err != nil {
 					return nil, false, err
 				}
-				if item.CapturedAt.Before(start) || !item.CapturedAt.Before(end) {
+				if !qualifyMeetingEvidenceInScope(&item, row.Record.Kind, start, end) {
 					continue
 				}
+				indexedLimited = indexedLimited || item.TimeScopeUncertain
 				if !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, meeting.Title) {
 					continue
 				}
@@ -572,9 +604,10 @@ func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan,
 				if err != nil {
 					return nil, false, err
 				}
-				if item.CapturedAt.Before(start) || !item.CapturedAt.Before(end) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, current.meeting.Title) {
+				if !qualifyMeetingEvidenceInScope(&item, row.Record.Kind, start, end) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, current.meeting.Title) {
 					continue
 				}
+				limited = limited || item.TimeScopeUncertain
 				item.AppName = meetingEvidenceAppName(row.Record.Kind, current.meeting.Title)
 				admit(item, current.meeting.ID, row.Record.Kind == meetings.UserNote)
 			}
@@ -604,7 +637,7 @@ func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan,
 					if err != nil {
 						return err
 					}
-					if item.CapturedAt.Before(start) || !item.CapturedAt.Before(end) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, match.meeting.Title) {
+					if !qualifyMeetingEvidenceInScope(&item, row.Record.Kind, start, end) || !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, match.meeting.Title) {
 						continue
 					}
 					item.AppName = meetingEvidenceAppName(row.Record.Kind, match.meeting.Title)
@@ -707,11 +740,29 @@ func (c *Client) indexedMeetingTopicEvidence(ctx context.Context, plan assistant
 	}
 	var page search.ExactPage
 	var err error
+	intervalIndex, intervalCapable := c.data.(search.MeetingIntervalIndex)
+	_, hasSourceRecords := c.data.(meetings.SourceRecordReader)
+	useMeetingInterval := !start.IsZero() && intervalCapable && intervalIndex.SupportsMeetingIntervalSearch() && hasSourceRecords
 	if len(terms) == 0 {
 		// A dated archive request is a browse of saved voice sources, not the
 		// newest six sessions. Reuse the bounded shared source-window reader.
 		voicePlan := assistant.Plan{AppIDs: []string{"sh.blur.meetings"}, Scope: assistant.Scope{Start: start, End: end}}
 		page, err = c.browseSearchScope(ctx, voicePlan, planEvidenceItems)
+		if err == nil && useMeetingInterval {
+			var windows searchScopeWalk
+			windows, err = splitSearchWindows(start, end)
+			if err == nil {
+				var crossing search.ExactPage
+				crossing, err = c.searchExactWindows(ctx, search.ExactQuery{AppID: "sh.blur.meetings", TopK: planEvidenceItems, MaxRows: min(search.MaxIndexRows, planEvidenceItems*16), MaxBytes: search.MaxIndexBytes, MeetingInterval: true, MeetingIntervalOnly: true}, windows)
+				if err == search.ErrIndexBudget || err == search.ErrIndexUnavailable {
+					// A bounded supplemental scan could not prove its prefix.
+					// Keep the ordinary browse while disclosing incomplete coverage.
+					page.CoverageLimited, page.HasMore, err = true, true, nil
+				} else if err == nil {
+					page = mergeMeetingIntervalHits(page, crossing, planEvidenceItems)
+				}
+			}
+		}
 	} else {
 		windows := singleSearchWindow(searchScopeWindow{})
 		if !start.IsZero() {
@@ -729,6 +780,7 @@ func (c *Client) indexedMeetingTopicEvidence(ctx context.Context, plan assistant
 		page, err = c.searchExactWindows(ctx, search.ExactQuery{
 			Terms: terms, AppID: "sh.blur.meetings", TopK: pool,
 			MaxRows: min(search.MaxIndexRows, pool*16), MaxBytes: search.MaxIndexBytes,
+			MeetingInterval: useMeetingInterval,
 		}, windows)
 		if err == nil && !plan.Literal {
 			// A topical query can miss related speech that uses different words,
@@ -751,7 +803,8 @@ func (c *Client) indexedMeetingTopicEvidence(ctx context.Context, plan assistant
 	}
 	reader, ok := c.data.(meetingSourceReader)
 	kinds, knowsKind := c.data.(meetingRecordKindReader)
-	if !ok || !knowsKind {
+	records, hasRecords := c.data.(meetings.SourceRecordReader)
+	if !hasRecords && (!ok || !knowsKind) {
 		return nil, page.HasMore || page.CoverageLimited || page.IndexingPending, nil
 	}
 	evidence := make([]assistant.Evidence, 0, len(hits))
@@ -759,24 +812,54 @@ func (c *Client) indexedMeetingTopicEvidence(ctx context.Context, plan assistant
 		if hit.AppID != "sh.blur.meetings" || !strings.HasSuffix(hit.Domain, ".meeting.local") {
 			continue
 		}
-		meeting, found, err := reader.MeetingForSource(ctx, hit.SourceID)
-		if err != nil {
-			return nil, false, err
+		var meeting meetings.Meeting
+		var kind meetings.RecordKind
+		var item assistant.Evidence
+		if hasRecords {
+			var row meetings.StoredRecord
+			var found bool
+			meeting, row, found, err = records.MeetingRecordForSource(ctx, hit.SourceID)
+			if err != nil {
+				return nil, false, err
+			}
+			if !found || meeting.Validate() != nil || row.SourceID != hit.SourceID {
+				continue
+			}
+			item, err = c.meetingSummaryEvidence(ctx, meeting, row)
+			if err != nil {
+				return nil, false, err
+			}
+			if item.Text != hit.Text {
+				return nil, false, ErrMemoryChanging
+			}
+			kind = row.Record.Kind
+			if !qualifyMeetingEvidenceInScope(&item, kind, start, end) {
+				continue
+			}
+			page.CoverageLimited = page.CoverageLimited || item.TimeScopeUncertain
+		} else {
+			var found bool
+			meeting, found, err = reader.MeetingForSource(ctx, hit.SourceID)
+			if err != nil {
+				return nil, false, err
+			}
+			if !found || meeting.Validate() != nil {
+				continue
+			}
+			var live bool
+			kind, live, err = kinds.MeetingRecordKindForSource(ctx, hit.SourceID)
+			if err != nil {
+				return nil, false, err
+			}
+			if !live {
+				continue
+			}
+			item = newEvidence(hit.SourceID, hit.AppID, hit.Domain, hit.Text)
+			item.CapturedAt, item.TimeUnknown = hit.CapturedAt, hit.TimeUnknown
 		}
-		if !found || meeting.Validate() != nil {
+		if !technicalSubjectSupport(plan.TechnicalSubjects, item.Text, meeting.Title) {
 			continue
 		}
-		if !technicalSubjectSupport(plan.TechnicalSubjects, hit.Text, meeting.Title) {
-			continue
-		}
-		kind, live, err := kinds.MeetingRecordKindForSource(ctx, hit.SourceID)
-		if err != nil {
-			return nil, false, err
-		}
-		if !live {
-			continue
-		}
-		item := newEvidence(hit.SourceID, hit.AppID, hit.Domain, hit.Text)
 		if !plan.Literal && len(topics) > 0 && !voiceRecallTitleMatch(meeting.Title, topics) && !voiceRecallTitleMatch(hit.Text, topics) {
 			// A meaning candidate can be useful without repeating the topic,
 			// but its relationship to this particular request is unverified.
@@ -788,11 +871,39 @@ func (c *Client) indexedMeetingTopicEvidence(ctx context.Context, plan assistant
 		default:
 			continue
 		}
-		item.CapturedAt, item.TimeUnknown = hit.CapturedAt, hit.TimeUnknown
 		evidence = append(evidence, item)
 		if len(evidence) == assistant.MaxEvidenceItems {
 			break
 		}
 	}
-	return evidence, page.HasMore || page.CoverageLimited || page.IndexingPending, nil
+	return evidence, page.HasMore || page.CoverageLimited || page.IndexingPending || !start.IsZero() && !useMeetingInterval, nil
+}
+
+// Keep ordinary dated results and reserve room for overlapping segments finalized outside the window.
+// Both sources remain bounded; any dropped candidates are disclosed.
+func mergeMeetingIntervalHits(page, crossing search.ExactPage, limit int) search.ExactPage {
+	page.HasMore = page.HasMore || crossing.HasMore
+	page.IndexingPending = page.IndexingPending || crossing.IndexingPending
+	page.CoverageLimited = page.CoverageLimited || crossing.CoverageLimited
+	seen := make(map[string]bool, len(page.Hits))
+	for _, hit := range page.Hits {
+		seen[hit.SourceID] = true
+	}
+	var extra []search.IndexHit
+	for _, hit := range crossing.Hits {
+		if !seen[hit.SourceID] {
+			seen[hit.SourceID] = true
+			extra = append(extra, hit)
+		}
+	}
+	if len(extra) == 0 || limit < 1 {
+		return page
+	}
+	reserved := min(len(extra), max(limit-len(page.Hits), max(1, limit/2)))
+	keep := min(len(page.Hits), limit-reserved)
+	if keep < len(page.Hits) || reserved < len(extra) {
+		page.HasMore, page.CoverageLimited = true, true
+	}
+	page.Hits = append(page.Hits[:keep], extra[:reserved]...)
+	return page
 }

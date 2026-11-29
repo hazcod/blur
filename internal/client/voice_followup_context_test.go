@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/meetings"
 	"github.com/hazcod/blur/internal/search"
@@ -131,6 +132,63 @@ func TestVoiceTitleFollowupKeepsTranscriptAcrossDateBoundary(t *testing.T) {
 	}
 }
 
+func TestVoiceTopicSearchFindsStartDayAcrossMidnightBeyondRecentCatalog(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	c, store, _, _ := singleSearchFixture(t)
+	c.localAI = nil
+	ctx := context.Background()
+	start := time.Date(2026, 11, 20, 23, 59, 59, 500000000, time.UTC)
+	c.askNow = func() time.Time { return start.Add(48 * time.Hour) }
+	_, target := appendArchiveVoice(t, store, "midnight-topic", "General meeting", start, []string{"Cobalt deployment owner is Mira."})
+	for i := 0; i < 8; i++ {
+		appendArchiveVoice(t, store, fmt.Sprintf("newer-midnight-%d", i), "Unrelated meeting", start.Add(time.Duration(i+1)*time.Hour), []string{"Ordinary travel planning."})
+	}
+	first, err := c.AskMemory(ctx, "What did we discuss in the meeting about Cobalt on November 20 2026?")
+	if err != nil || first.Answer.InsufficientEvidence || len(first.Sources) != 1 || first.Sources[0].SourceID != target[0] || !first.Sources[0].CapturedAt.Equal(start) || !first.Sources[0].EndAt.Equal(start.Add(time.Second)) {
+		t.Fatalf("start-day topic search lost its authenticated interval: ids=%v sources=%d err=%v", first.Answer.SourceIDs, len(first.Sources), err)
+	}
+	dated, err := c.AskMemory(ctx, "Summarize my voice notes on November 20 2026.")
+	if err != nil || dated.Answer.InsufficientEvidence || len(dated.Sources) != 1 || dated.Sources[0].SourceID != target[0] || !dated.Sources[0].CapturedAt.Equal(start) || !dated.Sources[0].EndAt.Equal(start.Add(time.Second)) {
+		t.Fatalf("date-only voice recall lost the start-day transcript: ids=%v sources=%d err=%v", dated.Answer.SourceIDs, len(dated.Sources), err)
+	}
+	follow, err := c.AskMemoryWithHistory(ctx, "Make it shorter", quickHistoryTurns(appendQuickConversation(nil, first.Plan.Question, first)))
+	if err != nil || len(follow.Sources) != 1 || follow.Sources[0].SourceID != target[0] || !follow.Sources[0].CapturedAt.Equal(start) || !follow.Sources[0].EndAt.Equal(start.Add(time.Second)) {
+		t.Fatalf("follow-up lost start-day transcript: ids=%v err=%v", follow.Answer.SourceIDs, err)
+	}
+	last, err := c.AskMemory(ctx, "What did we discuss in the meeting about Cobalt on November 21 2026?")
+	if err != nil || len(last.Sources) != 1 || last.Sources[0].SourceID != target[0] || !last.Sources[0].CapturedAt.Equal(start.Add(time.Second)) {
+		t.Fatalf("finalization-day search lost transcript: ids=%v err=%v", last.Answer.SourceIDs, err)
+	}
+	outside, err := c.AskMemory(ctx, "What did we discuss in the meeting about Cobalt on November 19 2026?")
+	if err != nil || len(outside.Sources) != 0 || !outside.Answer.InsufficientEvidence {
+		t.Fatalf("unrelated day admitted transcript: ids=%v err=%v", outside.Answer.SourceIDs, err)
+	}
+}
+
+func TestVoiceRecallQualifiesSpeechInSegmentSpanningRequestedDay(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	c, store, _, _ := singleSearchFixture(t)
+	c.localAI = nil
+	ctx := context.Background()
+	start := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	c.askNow = func() time.Time { return start.Add(72 * time.Hour) }
+	m := meetings.Meeting{ID: "multiday-voice", Title: "General recording", Locale: "en-US", StartedAt: start, State: meetings.Running, Tracks: []string{"microphone"}, Revision: 1}
+	if err := store.PutMeeting(ctx, m, 0); err != nil {
+		t.Fatal(err)
+	}
+	r := meetings.Record{Key: m.ID + "/transcript/microphone/long", Kind: meetings.TranscriptFinal, SessionID: m.ID, Event: meetings.Event{Kind: meetings.Final, SessionID: m.ID, TrackID: "microphone", SegmentID: "long", Revision: 1, Start: 0, End: 48 * time.Hour, Text: "Cobalt rollout owner is Mira."}}
+	receipt, err := store.Append(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, question := range []string{"What did we discuss in the meeting about Cobalt on November 21 2026?", "Summarize my voice notes on November 21 2026.", "What did I say in my voice notes on November 21 2026?"} {
+		result, err := c.AskMemory(ctx, question)
+		if err != nil || len(result.Sources) != 1 || result.Sources[0].SourceID != receipt.SourceID || !result.CoverageLimited || !strings.Contains(strings.ToLower(result.Answer.Text), "when") || !result.Sources[0].CapturedAt.Equal(start) || !result.Sources[0].EndAt.Equal(start.Add(48*time.Hour)) {
+			t.Fatalf("interior-day speech lacked source or timing qualification: question=%q text=%q ids=%v err=%v", question, result.Answer.Text, result.Answer.SourceIDs, err)
+		}
+	}
+}
+
 func TestVoiceFollowupRespectsUnavailableMeetingCapability(t *testing.T) {
 	c, store, _, _ := singleSearchFixture(t)
 	c.localAI = nil
@@ -241,5 +299,37 @@ func TestVoiceAttributeFollowupFindsRecordingTailBeyondPageLimit(t *testing.T) {
 	answer, err := c.AskMemoryWithHistory(ctx, "Who owns the checklist?", quickHistoryTurns(appendQuickConversation(nil, question, anchor)))
 	if err != nil || answer.Answer.InsufficientEvidence || len(answer.Sources) != 1 || answer.Sources[0].SourceID != ids[len(ids)-1] {
 		t.Fatal("long transcript attribute hidden or broadened", answer, err)
+	}
+}
+
+type budgetedVoiceIntervalSearch struct{ *durable.Store }
+
+func (s *budgetedVoiceIntervalSearch) SearchExact(ctx context.Context, q search.ExactQuery) (search.ExactPage, error) {
+	if q.MeetingIntervalOnly {
+		return search.ExactPage{}, search.ErrIndexBudget
+	}
+	return s.Store.SearchExact(ctx, q)
+}
+
+func TestVoiceDatedBrowsePreservesResultsWhenIntervalScanHitsBudget(t *testing.T) {
+	c, store, _, _ := singleSearchFixture(t)
+	c.localAI = nil
+	day := time.Date(2026, 11, 20, 12, 0, 0, 0, time.Local)
+	c.askNow = func() time.Time { return day.Add(24 * time.Hour) }
+	_, ids := appendArchiveVoice(t, store, "budget-voice", "A saved recording", day, []string{"Cobalt owner is Mira."})
+	c.data = &budgetedVoiceIntervalSearch{store}
+	start := time.Date(2026, 11, 20, 0, 0, 0, 0, time.Local)
+	evidence, limited, err := c.indexedMeetingTopicEvidence(context.Background(), assistant.Plan{}, nil, start, start.AddDate(0, 0, 1))
+	if err != nil || len(evidence) == 0 || evidence[0].SourceID != ids[0] || !limited {
+		t.Fatalf("budgeted supplementary scan discarded ordinary dated evidence: %+v limited=%t %v", evidence, limited, err)
+	}
+}
+
+func TestMergeMeetingIntervalHitsReservesRoomAndDisclosesDroppedResults(t *testing.T) {
+	page := search.ExactPage{Hits: []search.IndexHit{{SourceID: "a"}, {SourceID: "b"}, {SourceID: "c"}, {SourceID: "d"}}}
+	crossing := search.ExactPage{Hits: []search.IndexHit{{SourceID: "a"}, {SourceID: "e"}, {SourceID: "f"}, {SourceID: "g"}}}
+	got := mergeMeetingIntervalHits(page, crossing, 4)
+	if len(got.Hits) != 4 || got.Hits[0].SourceID != "a" || got.Hits[1].SourceID != "b" || got.Hits[2].SourceID != "e" || got.Hits[3].SourceID != "f" || !got.HasMore || !got.CoverageLimited {
+		t.Fatalf("unexpected merged evidence: %+v", got)
 	}
 }

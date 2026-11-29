@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const timeScopeUncertainCopy = "This recording segment crosses the requested time window, so I can’t determine when each part was spoken."
+
 // quotedEvidenceAnswer exposes saved evidence without pretending to have
 // generated a synthesis. It shares the validated, bounded passage selection
 // with model answers and keeps complete originals available for inspection.
@@ -70,6 +72,9 @@ func quotedEvidenceAnswer(question string, plan Plan, evidence []Evidence, diagn
 			text.WriteString("\n\nI can’t verify which website or video this recording came from.")
 		}
 	}
+	if hasUncertainTimeScope(sources) {
+		text.WriteString("\n\n" + timeScopeUncertainCopy)
+	}
 	if partial {
 		text.WriteString("\n\nSome sources were only partially captured. Open a source to inspect the saved content.")
 	}
@@ -78,7 +83,16 @@ func quotedEvidenceAnswer(question string, plan Plan, evidence []Evidence, diagn
 		return Result{}, err
 	}
 	diagnosis.TermsRelaxed = packedTermsRelaxed(evidence, packed.SourceIDs)
-	return Result{TermsRelaxed: diagnosis.TermsRelaxed, Answer: answer, Sources: sources, Direct: true, Plan: plan, IndexingPending: diagnosis.IndexingPending, Omitted: packed.Omitted, Truncated: packed.Truncated, CoverageLimited: memoryCoverageLimited(plan, diagnosis, packed)}, nil
+	return Result{TermsRelaxed: diagnosis.TermsRelaxed, Answer: answer, Sources: sources, Direct: true, Plan: plan, IndexingPending: diagnosis.IndexingPending, Omitted: packed.Omitted, Truncated: packed.Truncated, CoverageLimited: memoryCoverageLimited(plan, diagnosis, packed) || hasUncertainTimeScope(sources)}, nil
+}
+
+func hasUncertainTimeScope(sources []Evidence) bool {
+	for _, source := range sources {
+		if source.TimeScopeUncertain {
+			return true
+		}
+	}
+	return false
 }
 
 func memoryCoverageLimited(plan Plan, diagnosis Diagnosis, packed PackedContext) bool {

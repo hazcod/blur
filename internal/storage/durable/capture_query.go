@@ -70,7 +70,7 @@ func (s *Store) searchExactAllReader(ctx context.Context, reader bolt.Reader, qu
 	if err := s.searchExactTreeReader(ctx, reader, query, result); err != nil {
 		return err
 	}
-	if s.captureSearch {
+	if s.captureSearch || query.MeetingInterval {
 		return nil
 	}
 	if result.Nodes >= search.MaxIndexNodes {

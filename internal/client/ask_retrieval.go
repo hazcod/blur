@@ -1407,6 +1407,11 @@ func (c *Client) AnswerDirect(ctx context.Context, plan assistant.Plan) (assista
 	if answer, handled, err := c.directEntitySummary(ctx, plan); handled || err != nil {
 		return answer, handled, err
 	}
+	if asksRecordedContent(plan) {
+		// Voice notes are saved transcript records, not foreground activity
+		// sightings. Let authenticated recording retrieval answer these plans.
+		return assistant.DirectAnswer{}, false, nil
+	}
 	switch plan.Kind {
 	case assistant.KindTime:
 		if len(plan.Terms) > 0 {

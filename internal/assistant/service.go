@@ -428,7 +428,14 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 		}
 	}
 	if answer, source, ok := shortenVerifiedSavedQuote(question, previous, evidence); ok {
-		return Result{Answer: answer, Sources: []Evidence{source}, Direct: true, Plan: plan, ConversationTurns: 1, IndexingPending: retrieval.Diagnosis.IndexingPending, CoverageLimited: retrieval.Diagnosis.SemanticIssue != "" || retrieval.Diagnosis.LibraryRecallLimited}, nil
+		if source.TimeScopeUncertain {
+			answer.Text += "\n\n" + timeScopeUncertainCopy
+			answer, err = ValidateAnswer(ModelAnswer{Text: answer.Text, SourceIDs: answer.SourceIDs}, answer.SourceIDs)
+			if err != nil {
+				return Result{}, err
+			}
+		}
+		return Result{Answer: answer, Sources: []Evidence{source}, Direct: true, Plan: plan, ConversationTurns: 1, IndexingPending: retrieval.Diagnosis.IndexingPending, CoverageLimited: retrieval.Diagnosis.SemanticIssue != "" || retrieval.Diagnosis.LibraryRecallLimited || source.TimeScopeUncertain}, nil
 	}
 	if namedAttributeIsUnsupported(plan.Question, evidence) {
 		return Result{
@@ -438,7 +445,14 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 			CoverageLimited: retrieval.Diagnosis.SemanticIssue != "" || retrieval.Diagnosis.LibraryRecallLimited,
 		}, nil
 	}
-	if s.memoryGenerationDisabled || s.generator == nil || s.counter == nil {
+	allTimeUncertain := true
+	for _, item := range evidence {
+		if !item.TimeScopeUncertain {
+			allTimeUncertain = false
+			break
+		}
+	}
+	if s.memoryGenerationDisabled || s.generator == nil || s.counter == nil || allTimeUncertain {
 		stage = "quoted_answer"
 		result, err := quotedEvidenceAnswer(question, plan, evidence, retrieval.Diagnosis, s.contextLimit)
 		if ctx.Err() != nil {
@@ -580,11 +594,25 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 		}
 		sources = append(sources, source)
 	}
+	if hasUncertainTimeScope(sources) {
+		// Even with a timing instruction, a model can assert that specific
+		// words were spoken within the requested window. The saved segment
+		// cannot establish that, so show the cited passages directly instead.
+		result, quoteErr := quotedEvidenceAnswer(question, plan, sources, retrieval.Diagnosis, s.contextLimit)
+		if quoteErr != nil {
+			return Result{}, quoteErr
+		}
+		result.InputTokens, result.SentItems, result.SentBytes = inputTokens, len(packed.SourceIDs), packed.InputBytes
+		result.AppliedRules, result.PreferencesOmitted = packed.AppliedRules, personal.Omitted+packed.OmittedRules
+		result.ConversationTurns, result.ConversationTruncated = conversationTurns, conversationTruncated
+		result.Targets = citedTargets(result.Answer.SourceIDs, append(append([]TargetRef(nil), personal.Targets...), retrieval.Targets...))
+		return result, nil
+	}
 	targets := citedTargets(answer.SourceIDs, append(append([]TargetRef(nil), personal.Targets...), retrieval.Targets...))
 	retrieval.Diagnosis.TermsRelaxed = packedTermsRelaxed(evidence, packed.SourceIDs)
 	return Result{
 		TermsRelaxed:      retrieval.Diagnosis.TermsRelaxed,
-		CoverageLimited:   memoryCoverageLimited(plan, retrieval.Diagnosis, packed),
+		CoverageLimited:   memoryCoverageLimited(plan, retrieval.Diagnosis, packed) || hasUncertainTimeScope(sources),
 		ConversationTurns: conversationTurns, ConversationTruncated: conversationTruncated,
 		IndexingPending: retrieval.Diagnosis.IndexingPending,
 		Targets:         targets,

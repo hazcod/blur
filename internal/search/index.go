@@ -49,6 +49,14 @@ type ExactQuery struct {
 	PartialOnly   bool
 	CapturedStart time.Time
 	CapturedEnd   time.Time
+	// MeetingInterval additionally admits authenticated transcripts whose
+	// recorded interval overlaps the window. It is valid only for a bounded
+	// query restricted to the meeting archive.
+	MeetingInterval bool
+	// MeetingIntervalOnly restricts the query to overlapping transcripts whose
+	// finalization is outside the window. It augments a dated archive browse
+	// without displacing finalization-day results.
+	MeetingIntervalOnly bool
 	// ScopeSourceIDs additionally admit sources with a later activity sighting
 	// inside CapturedStart/End, even if the content was first saved earlier.
 	ScopeSourceIDs []string
@@ -98,6 +106,12 @@ type ExactPage struct {
 // whenever the store implements it; scan search is a separate explicit route.
 type ExactIndex interface {
 	SearchExact(context.Context, ExactQuery) (ExactPage, error)
+}
+
+// MeetingIntervalIndex advertises authenticated transcript-interval filtering
+// in ExactQuery. Older adapters can keep their original capture-time semantics.
+type MeetingIntervalIndex interface {
+	SupportsMeetingIntervalSearch() bool
 }
 
 // NormalizeTokens applies Unicode lowercase mapping, folds Latin and Greek

@@ -62,6 +62,7 @@ type Evidence struct {
 	CorrectionSubjectID   string   `json:"-"` // local revalidation hint; never sent as evidence to a model
 	TechnicalSubjects     []string // exact subjects supported by this selected passage
 	AssociationUnverified bool     // selected by time; not proof of the requested website, video, or meeting identity
+	TimeScopeUncertain    bool     // a transcript crosses the requested time window; words lack finer timestamps
 	TimeUnknown           bool     // original capture time was lost; a retention baseline is not a sighting
 	Partial               bool     // the source capture omitted original content, independently of model excerpting
 	CoverageLimited       bool     // a derived summary sampled or has unknown input coverage
@@ -127,6 +128,7 @@ type packedEvidence struct {
 	TechnicalSubjects     []string       `json:"technical_subjects,omitempty"`
 	Label                 string         `json:"label"`
 	AssociationUnverified bool           `json:"association_unverified,omitempty"`
+	TimeScopeUncertain    bool           `json:"time_scope_uncertain,omitempty"`
 	TimeUnknown           bool           `json:"capture_time_unknown,omitempty"`
 	Partial               bool           `json:"partial_capture,omitempty"`
 	CoverageLimited       bool           `json:"summary_coverage_limited,omitempty"`
@@ -238,7 +240,7 @@ func packContextWithOptions(question string, evidence []Evidence, rules []string
 			payload.Omitted++
 			continue
 		}
-		packed := packedEvidence{AssociationUnverified: item.AssociationUnverified, TimeUnknown: item.TimeUnknown, AppID: item.AppID, App: item.AppName, Domain: item.Domain, Layer: layerName(item.Layer), Origin: item.Origin, Time: evidenceTime(item), Text: text, Partial: item.Partial, CoverageLimited: item.CoverageLimited, TermsRelaxed: item.TermsRelaxed, Truncated: item.Partial || len(text) != len(item.Text)}
+		packed := packedEvidence{AssociationUnverified: item.AssociationUnverified, TimeScopeUncertain: item.TimeScopeUncertain, TimeUnknown: item.TimeUnknown, AppID: item.AppID, App: item.AppName, Domain: item.Domain, Layer: layerName(item.Layer), Origin: item.Origin, Time: evidenceTime(item), Text: text, Partial: item.Partial, CoverageLimited: item.CoverageLimited, TermsRelaxed: item.TermsRelaxed, Truncated: item.Partial || len(text) != len(item.Text)}
 		// Only requested labels can enter the wire. Revalidate them against
 		// the actual clipped text below before granting citation coverage.
 		for _, subject := range options.technicalSubjects {
@@ -288,6 +290,12 @@ func packContextWithOptions(question string, evidence []Evidence, rules []string
 			}
 		}
 		associationUnverified := false
+		for _, item := range payload.Evidence {
+			if item.TimeScopeUncertain {
+				system += " A transcript with time_scope_uncertain crosses the requested time window. Its words lack finer timestamps; do not claim they were spoken during that window, and state that their exact timing is unknown."
+				break
+			}
+		}
 		for _, item := range payload.Evidence {
 			if item.AssociationUnverified {
 				associationUnverified = true

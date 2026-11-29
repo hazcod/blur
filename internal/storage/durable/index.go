@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hazcod/blur/internal/capture"
+	"github.com/hazcod/blur/internal/meetings"
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
@@ -863,7 +864,7 @@ func findSearchIndexRef(refs []searchIndexRef, kind byte, digest [sha256.Size]by
 }
 
 func (s *Store) SearchExact(ctx context.Context, query search.ExactQuery) (search.ExactPage, error) {
-	if ctx == nil || len(query.Terms) == 0 || len(query.Terms) > search.MaxTerms || query.MinTermMatches < 0 || query.MinTermMatches > len(query.Terms) || query.PartialOnly && (query.MinTermMatches == 0 || query.MinTermMatches >= len(query.Terms)) || query.TopK < 0 || query.TopK > search.MaxResults || query.MaxRows < 1 || query.MaxRows > search.MaxIndexRows || query.MaxBytes < 1 || query.MaxBytes > search.MaxIndexBytes {
+	if ctx == nil || len(query.Terms) == 0 && !(query.MeetingInterval && query.MeetingIntervalOnly) || len(query.Terms) > search.MaxTerms || query.MinTermMatches < 0 || query.MinTermMatches > len(query.Terms) || query.PartialOnly && (query.MinTermMatches == 0 || query.MinTermMatches >= len(query.Terms)) || query.TopK < 0 || query.TopK > search.MaxResults || query.MaxRows < 1 || query.MaxRows > search.MaxIndexRows || query.MaxBytes < 1 || query.MaxBytes > search.MaxIndexBytes {
 		return search.ExactPage{}, search.ErrInvalidRequest
 	}
 	if query.TopK == 0 {
@@ -892,6 +893,9 @@ func (s *Store) SearchExact(ctx context.Context, query search.ExactQuery) (searc
 	if len(query.ScopeSourceIDs) > 0 && query.CapturedStart.IsZero() {
 		return search.ExactPage{}, search.ErrInvalidRequest
 	}
+	if query.MeetingIntervalOnly && !query.MeetingInterval || query.MeetingInterval && (query.AppID != meetingAppID || query.CapturedStart.IsZero() || len(query.ScopeSourceIDs) > 0) {
+		return search.ExactPage{}, search.ErrInvalidRequest
+	}
 	for _, id := range query.ScopeSourceIDs {
 		if !validHash(id) {
 			return search.ExactPage{}, search.ErrInvalidRequest
@@ -915,6 +919,8 @@ func (s *Store) SearchExact(ctx context.Context, query search.ExactQuery) (searc
 	}
 	return result, nil
 }
+
+func (*Store) SupportsMeetingIntervalSearch() bool { return true }
 
 type searchIndexSearchStream struct {
 	constraintIndex int
@@ -1164,19 +1170,45 @@ func (s *Store) searchExactTreeReaderScoped(ctx context.Context, reader bolt.Rea
 			if blocked {
 				return search.ErrIndexBudget
 			}
-			visit, found, err := s.sightingInWindow(posting.sourceID, at, query.CapturedStart, query.CapturedEnd, s.searchSightingReader(reader, result, query.MaxBytes))
-			if err != nil {
-				return err
+			if query.MeetingInterval {
+				meeting, row, found, err := s.meetingRecordForSourceReader(captureQueryReader{reader, result, query.MaxBytes}, posting.sourceID)
+				if err != nil {
+					return err
+				}
+				candidate.matches = false
+				if found {
+					start, end, err := meetings.RecordTimes(meeting, row.Record)
+					if err != nil {
+						return ErrCorrupt
+					}
+					storedAt := start
+					if row.Record.Kind == meetings.TranscriptFinal {
+						storedAt = end
+					}
+					if !at.Equal(storedAt) {
+						return ErrCorrupt
+					}
+					if !storedAt.Before(query.CapturedStart) && storedAt.Before(query.CapturedEnd) {
+						capturedAt, candidate.matches = storedAt, !query.MeetingIntervalOnly
+					} else if row.Record.Kind == meetings.TranscriptFinal && start.Before(query.CapturedEnd) && end.After(query.CapturedStart) {
+						capturedAt, candidate.matches = start, true
+					}
+				}
+			} else {
+				visit, found, err := s.sightingInWindow(posting.sourceID, at, query.CapturedStart, query.CapturedEnd, s.searchSightingReader(reader, result, query.MaxBytes))
+				if err != nil {
+					return err
+				}
+				capturedAt = at
+				if !s.IsObservationTimeKnown(capturedAt) {
+					capturedAt = time.Time{}
+				}
+				if found {
+					capturedAt = visit
+				}
+				_, laterSighting := scopeSources[posting.sourceID]
+				candidate.matches = laterSighting || found
 			}
-			capturedAt = at
-			if !s.IsObservationTimeKnown(capturedAt) {
-				capturedAt = time.Time{}
-			}
-			if found {
-				capturedAt = visit
-			}
-			_, laterSighting := scopeSources[posting.sourceID]
-			candidate.matches = laterSighting || found
 		}
 		if candidate.fields[stream.constraintIndex] != posting.fields {
 			clear(candidate.fields)
