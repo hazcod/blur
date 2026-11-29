@@ -117,13 +117,32 @@ func TestNaturalMeetingQuestionRecallsVoiceTranscriptWithoutBrowserChrome(t *tes
 			}
 			result, err := f.c.RetrievePlan(t.Context(), plan)
 			if err != nil || len(result.Evidence) != 1 || result.Evidence[0].SourceID != voiceID || !strings.Contains(strings.ToLower(result.Evidence[0].Text), "congestion") || !result.Diagnosis.VoiceRequested || result.Diagnosis.VoiceAssociationUnverified || result.Evidence[0].AssociationUnverified {
-				t.Fatalf("meeting recall missed the saved transcript or used browser chrome: result=%+v err=%v", result, err)
+				t.Fatalf("meeting recall missed the saved transcript or used browser chrome: plan=%+v topics=%v result=%+v err=%v", plan, voiceRecallTopics(plan), result, err)
 			}
 			answer, err := f.c.AskMemory(t.Context(), question)
 			if err != nil || len(answer.Sources) != 1 || answer.Sources[0].SourceID != voiceID || !strings.Contains(strings.ToLower(answer.Answer.Text), "congestion") || strings.Contains(strings.ToLower(answer.Answer.Text), "like share subscribe") {
 				t.Fatalf("meeting question did not produce transcript-grounded output: answer=%+v err=%v", answer, err)
 			}
 		})
+	}
+}
+
+func TestVoiceRecallTopicPreservesGiveWhenItNamesContent(t *testing.T) {
+	for _, tc := range []struct {
+		question string
+		wantGive bool
+	}{
+		{"Give me a recap of the meeting about TCP congestion control.", false},
+		{"What did they give us in the meeting?", true},
+		{"Give me a recap of the meeting about the Give campaign.", true},
+	} {
+		plan, err := assistant.PlanQuestion(tc.question, time.Now(), nil)
+		if err != nil || voiceRecallTopics(plan)["give"] != tc.wantGive {
+			t.Fatalf("question=%q plan=%+v topics=%v err=%v", tc.question, plan, voiceRecallTopics(plan), err)
+		}
+	}
+	if len(voiceRecallTopics(assistant.Plan{})) != 0 {
+		t.Fatal("empty question produced topics")
 	}
 }
 

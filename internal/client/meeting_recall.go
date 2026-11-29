@@ -74,7 +74,21 @@ func recordedSessionWord(word string) bool {
 
 func voiceRecallTopics(plan assistant.Plan) map[string]bool {
 	topics := make(map[string]bool)
+	// The imperative in “give me a recap” describes the requested response,
+	// not the meeting topic. Preserve the word if it also occurs later, where
+	// it may name the subject of the conversation.
+	questionWords := strings.FieldsFunc(strings.ToLower(plan.Question), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !search.IsCombiningAccent(r) })
+	requestGive := len(questionWords) > 0 && questionWords[0] == "give"
+	for i, word := range questionWords {
+		if i > 0 && word == "give" {
+			requestGive = false
+			break
+		}
+	}
 	for _, term := range plan.Terms {
+		if term == "give" && requestGive {
+			continue
+		}
 		switch term {
 		case "video", "videos", "youtube", "recording", "recordings", "transcript", "transcripts", "voice", "note", "notes",
 			"spraaknotitie", "spraaknotities", "voicenotitie", "voicenotities", "opname", "opnames",
