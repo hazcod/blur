@@ -1466,6 +1466,9 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 		return assistant.DirectAnswer{}, false, err
 	}
 	if authorityIncomplete {
+		if recovered, handled, err := c.recoverIncompleteEntitySummary(ctx, plan, terms, indexingPending); handled || err != nil {
+			return recovered, handled, err
+		}
 		// A later unread correction can supersede an otherwise successful
 		// search hit, so do not assert any current facts until it is checked.
 		return assistant.DirectAnswer{Answer: assistant.Answer{Text: "I couldn’t check all saved mentions of " + plan.Entity + ", so relevant information may still be missing.", InsufficientEvidence: true}, CoverageLimited: true, IndexingPending: indexingPending}, true, nil
@@ -1595,6 +1598,10 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 		}
 		return assistant.DirectAnswer{}, false, nil
 	}
+	return directEntityEvidenceAnswer(plan, evidence, coverageLimited, indexingPending), true, nil
+}
+
+func directEntityEvidenceAnswer(plan assistant.Plan, evidence []assistant.Evidence, coverageLimited, indexingPending bool) assistant.DirectAnswer {
 	var answer strings.Builder
 	if len(evidence) == 1 {
 		if evidence[0].Origin == assistant.OriginUserCorrection {
@@ -1625,7 +1632,7 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 	for i, item := range evidence {
 		ids[i] = item.SourceID
 	}
-	return assistant.DirectAnswer{Answer: assistant.Answer{Text: answer.String(), SourceIDs: ids}, Sources: evidence, CoverageLimited: coverageLimited, IndexingPending: indexingPending}, true, nil
+	return assistant.DirectAnswer{Answer: assistant.Answer{Text: answer.String(), SourceIDs: ids}, Sources: evidence, CoverageLimited: coverageLimited, IndexingPending: indexingPending}
 }
 
 // directInferredFallback admits only scoped, current Library facts whose

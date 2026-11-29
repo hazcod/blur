@@ -115,3 +115,14 @@ func TestTopicAuthorityRetainsUnrelatedLinkedSubject(t *testing.T) {
 		t.Fatalf("unrelated subject was withheld: %+v limited=%t err=%v", got, limited, err)
 	}
 }
+
+func TestTopicAuthorityRejectsInconsistentRejectionState(t *testing.T) {
+	first, second := snapshotPage(nil, "next"), snapshotPage(nil, "")
+	first.RejectionStateKnown = true
+	second.RejectionStateKnown, second.HasUserRejections = true, true
+	_, data, entity := snapshotSearchFixture(t, map[string]enrich.FactSnapshotPage{"": first, "next": second}, nil)
+	a := newTopicAuthority(data, data)
+	if _, _, _, err := a.project(context.Background(), entity); err == nil {
+		t.Fatal("inconsistent rejection state was accepted across snapshot pages")
+	}
+}

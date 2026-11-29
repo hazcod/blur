@@ -406,20 +406,20 @@ func TestDirectEntityBudgetFallbackWithUnreadCorrectionDoesNotAssertStaleFacts(t
 		t.Fatalf("first scope did not yield a hit: %+v %v", matched, err)
 	}
 	got, handled, err := multi.directEntitySummary(ctx, plan)
-	if err != nil || !handled || !got.CoverageLimited || !got.Answer.InsufficientEvidence || len(got.Sources) != 0 {
-		t.Fatalf("prior scope hit escaped incomplete correction authority: %+v handled=%t err=%v", got, handled, err)
+	if err != nil || !handled || !got.CoverageLimited || got.Answer.InsufficientEvidence || len(got.Sources) != 1 || got.Sources[0].Origin != assistant.OriginUserCorrection || !strings.Contains(got.Answer.Text, "Mira no longer owns the project.") || strings.Contains(got.Answer.Text, "earlier project") {
+		t.Fatalf("prior scope hit escaped correction authority or correction was lost: %+v handled=%t err=%v", got, handled, err)
 	}
 	successful := NewClient(directSecondScopeEmptyStore{store})
 	defer successful.Close()
 	got, handled, err = successful.directEntitySummary(ctx, plan)
-	if err != nil || !handled || !got.CoverageLimited || !got.Answer.InsufficientEvidence || len(got.Sources) != 0 {
-		t.Fatalf("successful search escaped incomplete correction authority: %+v handled=%t err=%v", got, handled, err)
+	if err != nil || !handled || !got.CoverageLimited || got.Answer.InsufficientEvidence || len(got.Sources) != 1 || got.Sources[0].Origin != assistant.OriginUserCorrection || !strings.Contains(got.Answer.Text, "Mira no longer owns the project.") || strings.Contains(got.Answer.Text, "earlier project") {
+		t.Fatalf("search escaped correction authority or correction was lost: %+v handled=%t err=%v", got, handled, err)
 	}
 	client := NewClient(directAlwaysBudgetStore{store})
 	defer client.Close()
 	result, err := client.AskMemory(ctx, "What do you remember about Mira?")
-	if err != nil || !result.CoverageLimited || !result.Answer.InsufficientEvidence || len(result.Sources) != 0 {
-		t.Fatalf("unread correction allowed an unsupported assertion: %+v err=%v", result, err)
+	if err != nil || !result.CoverageLimited || result.Answer.InsufficientEvidence || len(result.Sources) != 1 || result.Sources[0].Origin != assistant.OriginUserCorrection || !strings.Contains(result.Answer.Text, "Mira no longer owns the project.") || strings.Contains(result.Answer.Text, lastText) {
+		t.Fatalf("unread correction was lost or an unsupported assertion escaped: %+v err=%v", result, err)
 	}
 	// The ordinary topic lookup must honor the same correction authority as
 	// the direct identity shortcut, even when the stale source is an exact hit.
@@ -550,5 +550,61 @@ func TestTopicCorrectionWithholdsIndependentContradictorySourceAndFollowup(t *te
 	prior, err := c.RetrievePlan(ctx, historical)
 	if err != nil || !slices.ContainsFunc(prior.Evidence, func(e assistant.Evidence) bool { return e.SourceID == old || e.SourceID == other.ContentID() }) {
 		t.Fatalf("historical originals missing: %+v, %v", prior, err)
+	}
+}
+
+func TestDirectEntityRecoveryDoesNotReviveDismissedSubjectClaims(t *testing.T) {
+	ctx := context.Background()
+	_, store, now := todayTaskClient(t)
+	var lastID, lastText string
+	for i := 0; i <= knowledge.MaxFacts; i++ {
+		text := fmt.Sprintf("Mira owns the project detail %03d.", i)
+		o, err := capture.SanitizeObservation("editor.app", "work.example", text, 4096)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PutObservationAt(ctx, o, now); err != nil {
+			t.Fatal(err)
+		}
+		chunk := enrich.Chunk{SourceID: o.ContentID(), ModelKey: enrich.ModelKey("dismissed-overflow"), End: len(text), Next: len(text), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Person, Name: "Mira", Fact: text, SourceID: o.ContentID()}}}
+		if err := store.ApplyEnrichment(ctx, chunk); err != nil {
+			t.Fatal(err)
+		}
+		lastID, lastText = o.ContentID(), text
+	}
+	id := enrich.EntityID(knowledge.Person, "Mira", "editor.app", "work.example")
+	// A different matching context can have no remaining facts at all after a
+	// dismissal. It must still participate in the authority check.
+	otherText := "Mira owns the same project."
+	other, err := capture.SanitizeObservation("editor.app", "other.example", otherText, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutObservationAt(ctx, other, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyEnrichment(ctx, enrich.Chunk{SourceID: other.ContentID(), ModelKey: enrich.ModelKey("dismissed-overflow"), End: len(otherText), Next: len(otherText), Complete: true, Proposals: []derive.Proposal{{Kind: knowledge.Person, Name: "Mira", Fact: otherText, SourceID: other.ContentID()}}}); err != nil {
+		t.Fatal(err)
+	}
+	otherID := enrich.EntityID(knowledge.Person, "Mira", "editor.app", "other.example")
+	if err := store.DismissInferredFact(ctx, otherID, enrich.FactID(other.ContentID(), otherText)); err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(store)
+	defer c.Close()
+	prior, err := c.AskMemory(ctx, "What do you remember about Mira?")
+	if err != nil || !prior.CoverageLimited || !prior.Answer.InsufficientEvidence || len(prior.Sources) != 0 {
+		t.Fatalf("empty dismissed identity was omitted from authority: %+v err=%v", prior, err)
+	}
+	if err := store.DismissInferredFact(ctx, id, enrich.FactID(lastID, lastText)); err != nil {
+		t.Fatal(err)
+	}
+	result, err := c.AskMemory(ctx, "What do you remember about Mira?")
+	if err != nil || !result.CoverageLimited || !result.Answer.InsufficientEvidence || len(result.Sources) != 0 {
+		t.Fatalf("dismissed subject was revived via another fact: %+v err=%v", result, err)
+	}
+	topic, err := c.RetrievePlan(ctx, assistant.Plan{Kind: assistant.KindLookup, Question: "Who owns Mira's project?", Terms: []string{"mira"}, MatchOnly: true})
+	if err != nil || !topic.Diagnosis.LibraryRecallLimited || len(topic.Evidence) != 0 {
+		t.Fatalf("topic lookup revived a dismissed claim via another source: %+v err=%v", topic, err)
 	}
 }

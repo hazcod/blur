@@ -466,3 +466,39 @@ func TestInferredFactSnapshotResumesBudgetedMediumSourceDirectory(t *testing.T) 
 		break
 	}
 }
+
+func TestInferredFactSnapshotReportsUserRejectionsAcrossReopen(t *testing.T) {
+	ctx := context.Background()
+	path, key := durableTestPath(t), durableTestKey(t, 0xee)
+	s, err := OpenDurable(path, key, CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	chunk := enrichmentFixture(t, s, "work.example", "Atlas owns the launch.", derive.Proposal{Kind: knowledge.Project, Name: "Atlas", Fact: "Atlas owns the launch."})
+	if err := s.ApplyEnrichment(ctx, chunk); err != nil {
+		t.Fatal(err)
+	}
+	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
+	before, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{Limit: 1})
+	if err != nil || !before.RejectionStateKnown || before.HasUserRejections {
+		t.Fatalf("initial rejection state: %+v, %v", before, err)
+	}
+	if err := s.DismissInferredFact(ctx, id, enrich.FactID(chunk.SourceID, "Atlas owns the launch.")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{Revision: before.Revision, Limit: 1}); !errors.Is(err, enrich.ErrStale) {
+		t.Fatalf("dismissal did not invalidate snapshot: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenDurable(path, key, OpenExisting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{Limit: 1})
+	if err != nil || !after.RejectionStateKnown || !after.HasUserRejections || len(after.Facts) != 0 {
+		t.Fatalf("dismissal state lost after reopen: %+v, %v", after, err)
+	}
+}

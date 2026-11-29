@@ -155,6 +155,7 @@ type topicAuthority struct {
 	pages, receipts, bytes int
 	checked                map[string]topicReceipt
 	subjects               map[string]bool
+	rejectionKnown         map[string]bool
 	corrected              map[string]bool
 	discoveryLimited       bool
 	superseded             map[string]bool
@@ -167,7 +168,7 @@ type topicReceipt struct {
 }
 
 func newTopicAuthority(repository enrich.Repository, reader enrich.FactSnapshotReader) *topicAuthority {
-	return &topicAuthority{repository: repository, reader: reader, pages: topicAuthorityMaxPages, receipts: topicAuthorityMaxReceipts, bytes: topicAuthorityMaxBytes, checked: make(map[string]topicReceipt), subjects: make(map[string]bool), corrected: make(map[string]bool), superseded: make(map[string]bool), subjectLookups: topicAuthoritySubjectLookups}
+	return &topicAuthority{repository: repository, reader: reader, pages: topicAuthorityMaxPages, receipts: topicAuthorityMaxReceipts, bytes: topicAuthorityMaxBytes, checked: make(map[string]topicReceipt), subjects: make(map[string]bool), rejectionKnown: make(map[string]bool), corrected: make(map[string]bool), superseded: make(map[string]bool), subjectLookups: topicAuthoritySubjectLookups}
 }
 
 func (a *topicAuthority) receipt(ctx context.Context, id string) (topicReceipt, bool, error) {
@@ -196,6 +197,7 @@ func (a *topicAuthority) receipt(ctx context.Context, id string) (topicReceipt, 
 func (a *topicAuthority) project(ctx context.Context, entity knowledge.Entity) (knowledge.Entity, []string, bool, error) {
 	unverified := func() (knowledge.Entity, []string, bool, error) {
 		a.subjects[entity.ID] = false
+		a.rejectionKnown[entity.ID] = false
 		entity.Facts, entity.OpenLoops, entity.ActivitySourceIDs = nil, nil, nil
 		return entity, nil, false, nil
 	}
@@ -206,6 +208,7 @@ func (a *topicAuthority) project(ctx context.Context, entity knowledge.Entity) (
 	seenIDs, seenCursors := map[string]bool{}, map[string]bool{}
 	after, revision := "", ""
 	complete := false
+	var rejectionKnown, hasRejections bool
 	for step := 0; step < topicAuthorityPagesPerSubject && a.pages > 1; step++ {
 		if err := ctx.Err(); err != nil {
 			return knowledge.Entity{}, nil, false, err
@@ -221,6 +224,10 @@ func (a *topicAuthority) project(ctx context.Context, entity knowledge.Entity) (
 		if page.Revision == "" || len(page.Revision) > 128 || !utf8.ValidString(page.Revision) || strings.ContainsRune(page.Revision, 0) || revision != "" && revision != page.Revision || len(page.Facts) > 64 || page.HasMore != (page.Next != "") || len(page.Next) > 4096 || !utf8.ValidString(page.Next) || strings.ContainsRune(page.Next, 0) || page.HasMore && (page.Next == after || seenCursors[page.Next]) {
 			return knowledge.Entity{}, nil, false, errKnowledgePage
 		}
+		if page.HasUserRejections && !page.RejectionStateKnown || step > 0 && (page.RejectionStateKnown != rejectionKnown || page.HasUserRejections != hasRejections) {
+			return knowledge.Entity{}, nil, false, errKnowledgePage
+		}
+		rejectionKnown, hasRejections = page.RejectionStateKnown, page.HasUserRejections
 		revision = page.Revision
 		for _, fact := range page.Facts {
 			probe := knowledge.Entity{ID: entity.ID, Kind: entity.Kind, Name: entity.Name, State: entity.State, Facts: []knowledge.Fact{fact}}
@@ -261,7 +268,7 @@ func (a *topicAuthority) project(ctx context.Context, entity knowledge.Entity) (
 			legacyCorrection = legacyCorrection || len(fact.Supersedes) == 0
 		}
 	}
-	hasCorrections := len(corrections) > 0
+	hasCorrections := len(corrections) > 0 || rejectionKnown && hasRejections
 	completeOutput := len(corrections) <= knowledge.MaxFacts
 	authorityComplete := true
 	if len(corrections) > knowledge.MaxFacts {
@@ -329,10 +336,11 @@ func (a *topicAuthority) project(ctx context.Context, entity knowledge.Entity) (
 	if err != nil {
 		return knowledge.Entity{}, nil, false, err
 	}
-	if verified.Revision != revision || len(verified.Facts) > 1 || verified.HasMore != (verified.Next != "") {
+	if verified.Revision != revision || verified.RejectionStateKnown != rejectionKnown || verified.HasUserRejections != hasRejections || len(verified.Facts) > 1 || verified.HasMore != (verified.Next != "") {
 		return knowledge.Entity{}, nil, false, errKnowledgePage
 	}
 	a.subjects[entity.ID] = authorityComplete
+	a.rejectionKnown[entity.ID] = rejectionKnown
 	if hasCorrections {
 		a.corrected[entity.ID] = true
 	}

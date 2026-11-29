@@ -17,6 +17,23 @@ import (
 	"github.com/hazcod/blur/internal/storage/durable"
 )
 
+// This adapter simulates a subject name directory whose candidate prefix is
+// incomplete even though the returned candidate's facts can be checked.
+type incompleteDetailedNameStore struct{ *durable.Store }
+
+func (s incompleteDetailedNameStore) FindInferredKnowledgeByNamesDetailedInScope(ctx context.Context, names []string, limit int, apps, domains []string) ([]knowledge.Entity, bool, bool, error) {
+	entities, _, facts, err := s.Store.FindInferredKnowledgeByNamesDetailedInScope(ctx, names, limit, apps, domains)
+	return entities, true, facts, err
+}
+
+type unknownRejectionStateStore struct{ *durable.Store }
+
+func (s unknownRejectionStateStore) ListInferredFactSnapshot(ctx context.Context, id string, request enrich.FactSnapshotRequest) (enrich.FactSnapshotPage, error) {
+	page, err := s.Store.ListInferredFactSnapshot(ctx, id, request)
+	page.RejectionStateKnown, page.HasUserRejections = false, false
+	return page, err
+}
+
 // Confirmed historical facts remain saved, but must not hide the current note
 // from an ordinary topic question when the first fact window is obsolete.
 func TestTopicAskFindsCurrentNoteBeyondObsoleteConfirmedFacts(t *testing.T) {
@@ -66,5 +83,38 @@ func TestTopicAskFindsCurrentNoteBeyondObsoleteConfirmedFacts(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("current Library fact missing from natural Ask: %+v", answer)
+	}
+	identity, err := c.AskMemory(ctx, "What do you remember about Atlas?")
+	if err != nil || identity.Answer.InsufficientEvidence || !strings.Contains(identity.Answer.Text, "Atlas revision 145 uses Go.") {
+		t.Fatalf("identity question missed the current note: %+v err=%v", identity, err)
+	}
+	model := &singleSearchModel{answer: assistant.ModelAnswer{InsufficientEvidence: true}}
+	apple := NewClient(s)
+	defer apple.Close()
+	apple.localAI = &localAIController{settings: LocalAISettings{Enabled: true, Provider: ProviderApple, Model: AppleSystemModel}, askModel: model, service: notes.NewService(s, nil, nil)}
+	appleAnswer, err := apple.AskMemory(ctx, "What do you remember about Atlas?")
+	if err != nil || appleAnswer.Answer.InsufficientEvidence || !strings.Contains(appleAnswer.Answer.Text, "Atlas revision 145 uses Go.") || model.answerCalls != 0 {
+		t.Fatalf("Apple identity path missed the current note: %+v calls=%d err=%v", appleAnswer, model.answerCalls, err)
+	}
+	incomplete := NewClient(incompleteDetailedNameStore{s})
+	defer incomplete.Close()
+	uncertain, handled, err := incomplete.AnswerDirect(ctx, assistant.Plan{Kind: assistant.KindEntity, Entity: "Atlas", Question: "What do you remember about Atlas?"})
+	if err != nil || !handled || !uncertain.Answer.InsufficientEvidence || !uncertain.CoverageLimited || len(uncertain.Sources) != 0 {
+		t.Fatalf("incomplete candidate search was treated as authoritative: %+v handled=%t err=%v", uncertain, handled, err)
+	}
+	unknown := NewClient(unknownRejectionStateStore{s})
+	defer unknown.Close()
+	unverified, handled, err := unknown.AnswerDirect(ctx, assistant.Plan{Kind: assistant.KindEntity, Entity: "Atlas", Question: "What do you remember about Atlas?"})
+	if err != nil || !handled || !unverified.Answer.InsufficientEvidence || !unverified.CoverageLimited || len(unverified.Sources) != 0 {
+		t.Fatalf("unknown rejection state was treated as authoritative: %+v handled=%t err=%v", unverified, handled, err)
+	}
+	if identity.Publication == nil || !identity.Publication.Publish(func() {}) {
+		t.Fatal("recovered answer did not carry a current publication guard")
+	}
+	if err := s.CorrectInferredFact(ctx, id, enrich.FactID(doc.SourceID, "Atlas revision 145 uses Go."), "Atlas now uses Rust."); err != nil {
+		t.Fatal(err)
+	}
+	if identity.Publication.Publish(func() {}) {
+		t.Fatal("a later correction failed to invalidate the recovered answer")
 	}
 }

@@ -428,15 +428,26 @@ func loadCost(record inferredRecord) int {
 // and carries no correction authority: callers use it for recall only. The
 // boolean reports incomplete coverage, including unread subject fact pages.
 func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, names []string, limit int, appIDs, domains []string, kinds []knowledge.Kind, exclude []string) ([]knowledge.Entity, bool, error) {
+	entities, candidateMore, factsMore, err := s.findInferredKnowledgeByNamePartsDetailedInScope(ctx, names, limit, appIDs, domains, kinds, exclude, false)
+	return entities, candidateMore || factsMore, err
+}
+
+// FindInferredKnowledgeByNamePartsDetailedInScope separates a truncated name
+// candidate set from facts that can be checked using snapshot continuation.
+func (s *Store) FindInferredKnowledgeByNamePartsDetailedInScope(ctx context.Context, names []string, limit int, appIDs, domains []string, kinds []knowledge.Kind, exclude []string) ([]knowledge.Entity, bool, bool, error) {
+	return s.findInferredKnowledgeByNamePartsDetailedInScope(ctx, names, limit, appIDs, domains, kinds, exclude, true)
+}
+
+func (s *Store) findInferredKnowledgeByNamePartsDetailedInScope(ctx context.Context, names []string, limit int, appIDs, domains []string, kinds []knowledge.Kind, exclude []string, strict bool) ([]knowledge.Entity, bool, bool, error) {
 	if ctx == nil || len(names) == 0 || len(names) > maxInferredKnowledgeNameBatch || limit < 1 || limit > maxInferredKnowledgeNameBatch {
-		return nil, false, enrich.ErrInvalid
+		return nil, false, false, enrich.ErrInvalid
 	}
 	var queries [][]string
 	querySeen := map[string]bool{}
 	for _, name := range names {
 		tokens, err := search.NormalizeTokens(name, knowledge.MaxTextBytes)
 		if err != nil || len(name) > knowledge.MaxTextBytes {
-			return nil, false, enrich.ErrInvalid
+			return nil, false, false, enrich.ErrInvalid
 		}
 		key := joinTokens(tokens, " ")
 		if key == "" || querySeen[key] {
@@ -446,11 +457,24 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 		queries = append(queries, tokens)
 	}
 	var entities []knowledge.Entity
-	hasMore := false
+	hasMore, factsMore := false, false
 	err := s.viewWithReadLimit(ctx, partReadLimit, func(reader bolt.Reader) error {
 		// Keep room to hydrate a prefix when candidate metadata is large.
 		budget := &inferredReadBudget{reader: reader, maxOps: partReadLimit, maxBytes: bolt.MaxTransactionBytes - (2 << 20)}
 		lookup := &nameLookup{s: s, reader: budget, budget: partScanBudget}
+		if strict {
+			cursor, err := s.libraryNameCursorReader(budget, nameTokenCursorID)
+			if err != nil {
+				if budget.exhausted {
+					hasMore = true
+					return nil
+				}
+				return err
+			}
+			if !cursor.Complete {
+				hasMore = true
+			}
+		}
 		type meta struct {
 			found       bool
 			count       int
@@ -467,7 +491,12 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 				return err
 			}
 			if len(tokens) > maxWordPostingTokens || slices.ContainsFunc(tokens, func(token string) bool { return utf8.RuneCountInString(token) < minWordPostingRunes }) {
-				continue // Such words are never indexed.
+				// Such words are never indexed, so their missing partial-name
+				// candidates cannot be treated as a complete discovery.
+				if strict {
+					hasMore = true
+				}
+				continue
 			}
 			ids, more, err := lookup.partialCandidates(tokens)
 			if err != nil {
@@ -554,7 +583,9 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 				// Metadata is already validated; preserve a resumable identity
 				// instead of dropping a large candidate before its facts are read.
 				deferUnloadedInferredRecord(&record)
-				hasMore = true
+				if !record.factWindowMore {
+					hasMore = true
+				}
 			} else {
 				loadBudget -= cost
 				deferred, err := s.deferLargeSourceInferredRecord(budget, &record)
@@ -582,8 +613,8 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 					}
 				}
 			}
-			hasMore = hasMore || record.factWindowMore
-			if len(record.Entity.Facts) == 0 && !record.factWindowMore {
+			factsMore = factsMore || record.factWindowMore
+			if len(record.Entity.Facts) == 0 && !record.factWindowMore && !(strict && len(record.Muted) > 0) {
 				continue
 			}
 			if len(record.Entity.Facts) == 0 {
@@ -607,9 +638,9 @@ func (s *Store) FindInferredKnowledgeByNamePartsInScope(ctx context.Context, nam
 		return nil
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
-	return entities, hasMore, nil
+	return entities, hasMore, factsMore, nil
 }
 
 func (s *Store) libraryNameCursorReader(reader bolt.Reader, id string) (libraryNameCursor, error) {

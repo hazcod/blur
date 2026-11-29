@@ -738,7 +738,7 @@ func boundedFactSourceScan(reader bolt.Reader, pages, sources int) bool {
 }
 
 func (s *Store) ListInferredFactsPage(ctx context.Context, entityID string, request knowledge.FactPageRequest) (knowledge.FactPage, error) {
-	page, _, err := s.listInferredFactsPage(ctx, entityID, request, "", false, 0, 0)
+	page, _, _, err := s.listInferredFactsPage(ctx, entityID, request, "", false, 0, 0)
 	return page, err
 }
 
@@ -746,16 +746,16 @@ func (s *Store) ListInferredFactSnapshot(ctx context.Context, entityID string, r
 	if request.Revision == "" && request.After != "" || request.Revision != "" && request.Revision != "legacy" && !validFactCursorEpoch(request.Revision) || request.MaxReadOps < 0 || request.MaxReadBytes < 0 || (request.MaxReadOps == 0) != (request.MaxReadBytes == 0) || request.MaxReadOps > bolt.MaxTransactionOps || request.MaxReadBytes > bolt.MaxTransactionBytes {
 		return enrich.FactSnapshotPage{}, enrich.ErrInvalid
 	}
-	page, revision, err := s.listInferredFactsPage(ctx, entityID, knowledge.FactPageRequest{After: request.After, Limit: request.Limit}, request.Revision, true, request.MaxReadOps, request.MaxReadBytes)
+	page, revision, rejected, err := s.listInferredFactsPage(ctx, entityID, knowledge.FactPageRequest{After: request.After, Limit: request.Limit}, request.Revision, true, request.MaxReadOps, request.MaxReadBytes)
 	if err != nil {
 		return enrich.FactSnapshotPage{}, err
 	}
-	return enrich.FactSnapshotPage{FactPage: page, Revision: revision}, nil
+	return enrich.FactSnapshotPage{FactPage: page, Revision: revision, RejectionStateKnown: true, HasUserRejections: rejected}, nil
 }
 
-func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, request knowledge.FactPageRequest, expectedRevision string, snapshot bool, maxReadOps, maxReadBytes int) (knowledge.FactPage, string, error) {
+func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, request knowledge.FactPageRequest, expectedRevision string, snapshot bool, maxReadOps, maxReadBytes int) (knowledge.FactPage, string, bool, error) {
 	if ctx == nil || !enrich.IsEntityID(entityID) || request.Limit < 1 || request.Limit > knowledge.MaxFacts {
-		return knowledge.FactPage{}, "", enrich.ErrInvalid
+		return knowledge.FactPage{}, "", false, enrich.ErrInvalid
 	}
 	var epoch string
 	var pageIndex, position int
@@ -764,11 +764,12 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 	if !strings.HasPrefix(request.After, "facts3:") {
 		epoch, pageIndex, position, err = parseInferredFactCursor(request.After, entityID)
 		if err != nil {
-			return knowledge.FactPage{}, "", err
+			return knowledge.FactPage{}, "", false, err
 		}
 	}
 	page := knowledge.FactPage{Facts: []knowledge.Fact{}}
 	revision := ""
+	rejected := false
 	var budget *inferredReadBudget
 	var resumeNext, resumeSourceNext string
 	err = s.view(ctx, func(reader bolt.Reader) error {
@@ -783,6 +784,7 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 		if !found {
 			return enrich.ErrInvalid
 		}
+		rejected = len(record.Muted) > 0
 		if snapshot {
 			revision = record.FactSnapshotEpoch
 			if revision == "" {
@@ -974,24 +976,24 @@ func (s *Store) listInferredFactsPage(ctx context.Context, entityID string, requ
 	})
 	if budget != nil && budget.exhausted {
 		if ctx.Err() != nil {
-			return knowledge.FactPage{}, "", ctx.Err()
+			return knowledge.FactPage{}, "", false, ctx.Err()
 		}
 		// A large source-directory scan can checkpoint within a single fact
 		// using its authenticated cursor, before any fact is admitted.
 		if err == nil && page.HasMore && page.Next != "" && page.Next != request.After {
-			return page, revision, nil
+			return page, revision, rejected, nil
 		}
 		if len(page.Facts) == 0 && resumeSourceNext != "" && resumeSourceNext != request.After {
 			page.Next, page.HasMore = resumeSourceNext, true
-			return page, revision, nil
+			return page, revision, rejected, nil
 		}
 		if resumeNext != "" && resumeNext != request.After {
 			page.Next, page.HasMore = resumeNext, true
-			return page, revision, nil
+			return page, revision, rejected, nil
 		}
-		return knowledge.FactPage{}, "", enrich.ErrCapacity
+		return knowledge.FactPage{}, "", false, enrich.ErrCapacity
 	}
-	return page, revision, err
+	return page, revision, rejected, err
 }
 
 func (tx *Tx) deleteInferredIndex(ns, id string) error {
@@ -1507,15 +1509,26 @@ func (s *Store) FindInferredKnowledgeByNames(ctx context.Context, names []string
 // Apply app/domain filters before admitting an entity to the result limit.
 // Other contexts sharing a folded name cannot crowd out a requested correction.
 func (s *Store) FindInferredKnowledgeByNamesInScope(ctx context.Context, names []string, limit int, appIDs, domains []string) ([]knowledge.Entity, bool, error) {
+	entities, candidateMore, factsMore, err := s.findInferredKnowledgeByNamesDetailedInScope(ctx, names, limit, appIDs, domains, false)
+	return entities, candidateMore || factsMore, err
+}
+
+// FindInferredKnowledgeByNamesDetailedInScope distinguishes omitted subjects
+// from an admitted subject whose facts still need a bounded continuation.
+func (s *Store) FindInferredKnowledgeByNamesDetailedInScope(ctx context.Context, names []string, limit int, appIDs, domains []string) ([]knowledge.Entity, bool, bool, error) {
+	return s.findInferredKnowledgeByNamesDetailedInScope(ctx, names, limit, appIDs, domains, true)
+}
+
+func (s *Store) findInferredKnowledgeByNamesDetailedInScope(ctx context.Context, names []string, limit int, appIDs, domains []string, strict bool) ([]knowledge.Entity, bool, bool, error) {
 	if ctx == nil || len(names) == 0 || len(names) > maxInferredKnowledgeNameBatch || limit < 1 || limit > maxInferredKnowledgeNameBatch {
-		return nil, false, enrich.ErrInvalid
+		return nil, false, false, enrich.ErrInvalid
 	}
 	queries := make([]string, 0, len(names))
 	querySeen := make(map[string]bool, len(names))
 	for _, name := range names {
 		normalized := knowledge.NormalizeExact(name)
 		if normalized == "" || len(normalized) > knowledge.MaxTextBytes {
-			return nil, false, enrich.ErrInvalid
+			return nil, false, false, enrich.ErrInvalid
 		}
 		if !querySeen[normalized] {
 			querySeen[normalized] = true
@@ -1524,7 +1537,7 @@ func (s *Store) FindInferredKnowledgeByNamesInScope(ctx context.Context, names [
 	}
 	entities := make([]knowledge.Entity, 0, limit)
 	seen := make(map[string]bool, limit)
-	used, hasMore := 0, false
+	used, hasMore, factsMore := 0, false, false
 	err := s.viewWithReadLimit(ctx, nameLookupReadLimit, func(reader bolt.Reader) error {
 		budget := &inferredReadBudget{reader: reader, maxOps: nameLookupReadLimit}
 		lookup, err := s.newNameLookup(budget)
@@ -1534,6 +1547,9 @@ func (s *Store) FindInferredKnowledgeByNamesInScope(ctx context.Context, names [
 				return nil
 			}
 			return err
+		}
+		if strict && lookup.foldedToo {
+			hasMore = true
 		}
 		// consider admits one candidate; done reports that the limit is reached.
 		consider := func(id string) (done bool, err error) {
@@ -1588,8 +1604,8 @@ func (s *Store) FindInferredKnowledgeByNamesInScope(ctx context.Context, names [
 			}
 			// Later pages may contain current evidence or a correction even
 			// when this bounded window is empty after note filtering.
-			hasMore = hasMore || record.factWindowMore
-			if len(record.Entity.Facts) == 0 && !record.factWindowMore {
+			factsMore = factsMore || record.factWindowMore
+			if len(record.Entity.Facts) == 0 && !record.factWindowMore && !(strict && len(record.Muted) > 0) {
 				return false, nil
 			}
 			if len(record.Entity.Facts) == 0 {
@@ -1630,9 +1646,9 @@ func (s *Store) FindInferredKnowledgeByNamesInScope(ctx context.Context, names [
 		return nil
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
-	return entities, hasMore, nil
+	return entities, hasMore, factsMore, nil
 }
 
 func (tx *Tx) suppressInferredSources(sources []string) error {

@@ -239,3 +239,50 @@ func TestInferredNameLookupReservesPostingReadBudget(t *testing.T) {
 		t.Fatalf("folded lookup regressed a valid exact-name read: rows=%d err=%v", len(rows), err)
 	}
 }
+
+func TestDetailedNameLookupReportsOmittedCandidatesSeparately(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xed), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, domain := range []string{"alpha.example", "beta.example"} {
+		chunk := enrichmentFixture(t, s, domain, "Atlas uses Go.", derive.Proposal{Kind: knowledge.Project, Name: "Atlas", Fact: "Atlas uses Go."})
+		if err := s.ApplyEnrichment(ctx, chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, candidates, facts, err := s.FindInferredKnowledgeByNamesDetailedInScope(ctx, []string{"Atlas"}, 1, nil, nil)
+	if err != nil || !candidates || facts || len(got) != 1 {
+		t.Fatalf("exact candidate truncation was hidden: %+v candidates=%t facts=%t err=%v", got, candidates, facts, err)
+	}
+	for _, name := range []string{"Beacon Alpha", "Beacon Beta"} {
+		text := name + " uses Go."
+		chunk := enrichmentFixture(t, s, "work.example", text, derive.Proposal{Kind: knowledge.Project, Name: name, Fact: text})
+		if err := s.ApplyEnrichment(ctx, chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, candidates, facts, err = s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"Beacon"}, 1, nil, nil, []knowledge.Kind{knowledge.Project}, nil)
+	if err != nil || !candidates || facts || len(got) != 1 {
+		t.Fatalf("part candidate truncation was hidden: %+v candidates=%t facts=%t err=%v", got, candidates, facts, err)
+	}
+	_, candidates, _, err = s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"A"}, 4, nil, nil, nil, nil)
+	if err != nil || !candidates {
+		t.Fatalf("unindexed short name claimed complete discovery: candidates=%t err=%v", candidates, err)
+	}
+	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
+		return tx.putIndexValueLocked(inferredMetaNS, nameTokenCursorID, mustJSON(libraryNameCursor{}))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, candidates, _, err = s.FindInferredKnowledgeByNamesDetailedInScope(ctx, []string{"Atlas"}, 4, nil, nil)
+	if err != nil || !candidates {
+		t.Fatalf("pending name index claimed complete exact discovery: candidates=%t err=%v", candidates, err)
+	}
+	_, candidates, _, err = s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"Beacon"}, 4, nil, nil, nil, nil)
+	if err != nil || !candidates {
+		t.Fatalf("pending name index claimed complete part discovery: candidates=%t err=%v", candidates, err)
+	}
+}

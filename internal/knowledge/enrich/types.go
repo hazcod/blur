@@ -127,6 +127,10 @@ type FactSnapshotRequest struct {
 type FactSnapshotPage struct {
 	knowledge.FactPage
 	Revision string
+	// RejectionStateKnown distinguishes older adapters from an authenticated
+	// snapshot that proves whether the user has muted any inferred fact.
+	RejectionStateKnown bool
+	HasUserRejections   bool
 }
 
 // FactSnapshotReader is optional for adapters that can fence every fact and

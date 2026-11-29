@@ -78,6 +78,12 @@ func TestNoteRetirementSweepRecoversOldHistoryAfterReopen(t *testing.T) {
 	if err != nil || !more || len(byPart) != 1 || byPart[0].ID != id || !byPart[0].FactsHasMore || byPart[0].FactsNext == "" {
 		t.Fatalf("name-part lookup lost deferred subject: %+v more=%t %v", byPart, more, err)
 	}
+	if got, candidates, facts, err := s.FindInferredKnowledgeByNamesDetailedInScope(ctx, []string{"Atlas"}, 4, nil, nil); err != nil || candidates || !facts || len(got) != 1 || got[0].ID != id {
+		t.Fatalf("exact discovery did not distinguish deferred facts: %+v candidates=%t facts=%t err=%v", got, candidates, facts, err)
+	}
+	if got, candidates, facts, err := s.FindInferredKnowledgeByNamePartsDetailedInScope(ctx, []string{"Atlas"}, 4, nil, nil, []knowledge.Kind{knowledge.Project}, nil); err != nil || candidates || !facts || len(got) != 1 || got[0].ID != id {
+		t.Fatalf("part discovery did not distinguish deferred facts: %+v candidates=%t facts=%t err=%v", got, candidates, facts, err)
+	}
 	// Even before background repair, bounded snapshot reads can advance past
 	// obsolete revisions and recover the current claim without reviving them.
 	for _, cfg := range []struct{ ops, limit, maxPages int }{{64, 16, 100}, {384, 64, 4}} {
