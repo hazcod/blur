@@ -197,7 +197,13 @@ func (s *Store) readInferredSourcePage(reader bolt.Reader, entityID string, page
 	}
 	defer clear(encoded)
 	var record inferredSourcePage
-	if json.Unmarshal(encoded, &record) != nil || record.EntityID != entityID || record.Index != page || len(record.Sources) > inferredSourcePageSize || !validSourceHashIDs(record.Sources) {
+	if json.Unmarshal(encoded, &record) != nil || record.EntityID != entityID || record.Index != page || len(record.Sources) > inferredSourcePageSize {
+		return inferredSourcePage{}, ErrCorrupt
+	}
+	// Older writers appended source IDs in arrival order. Normalize those
+	// authenticated pages before validating uniqueness and hash format.
+	sort.Strings(record.Sources)
+	if !validSourceHashIDs(record.Sources) {
 		return inferredSourcePage{}, ErrCorrupt
 	}
 	return record, nil
@@ -491,6 +497,7 @@ func (tx *Tx) appendInferredSource(record *inferredRecord, sourceID string) erro
 		record.SourcePageCount++
 	}
 	page.Sources = append(page.Sources, sourceID)
+	sort.Strings(page.Sources)
 	encoded := mustJSON(page)
 	defer clear(encoded)
 	if err := tx.putIndexValueLocked(inferredSourcePageNS, inferredPageID(record.Entity.ID, pageIndex), encoded); err != nil {
