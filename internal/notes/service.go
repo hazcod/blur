@@ -329,6 +329,13 @@ func extractNoteSuggestions(ctx context.Context, extractor Extractor, observatio
 	}
 	second, secondIncomplete, err := extractNoteSuggestions(ctx, extractor, right, remainingCalls)
 	if err != nil {
+		// The first chunk was independently validated. Preserve it when later
+		// work cannot fit the bounded model budget, and disclose that the note
+		// was not fully processed. Cancellation and preemption still abort the
+		// whole operation so a stale or interrupted request cannot publish.
+		if ctx.Err() == nil && errors.Is(err, ErrModelBudget) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, model.ErrBackgroundPreempted) {
+			return first, true, nil
+		}
 		return nil, false, err
 	}
 	return mergeModelSuggestions(first, second), firstIncomplete || secondIncomplete, nil
