@@ -25,6 +25,18 @@ needs erasure ordering. Cleanup failure while the erasure gate is held needs a
 durable or app-lifetime retry that does not stall unrelated capture; the
 existing startup cleanup alone can leave private stage parts until reopen.
 
+A third synthetic regression (`/tmp/blur-pending-recapture-overlay.json`)
+retains an unstaged activity interval, directly deletes its source, then saves
+the same source again. The old interval is accepted for staging because source
+membership alone no longer distinguishes it from the fresh acquisition. The
+original acquisition identity must survive pending activity batches and
+retries, and the store must validate it atomically with staging. A similar
+ordering must cover work read from the durable pending journal before erasure.
+The client memory epoch can order short controlled feed and activity admissions
+against client-coordinated deletions, but direct store deletions do not purge
+client state. Arbitrary notification callbacks cannot safely run under that
+epoch lock because they may reenter deletion.
+
 A candidate repair is a process- and store-instance-bound capture generation,
 acquired without blocking before any native content read and checked under the
 same publication lock and transaction as every native source or sighting write.
