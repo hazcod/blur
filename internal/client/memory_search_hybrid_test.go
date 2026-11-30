@@ -199,7 +199,7 @@ func TestDefaultSummaryScopeCountsThirtyLocalDaysInTheChronicleZone(t *testing.T
 		t.Fatal(err)
 	}
 	summary := chronicle.Summary{HourID: "hour:" + hour.Format("20060102T15Z"), Start: hour, End: hour.Add(time.Hour), Text: "- Wrote the zebracorn migration notes", SourceIDs: []string{observation.ContentID()}}
-	if err := corpus.store.PutChronicle(context.Background(), summary); err != nil {
+	if err := putTestChronicle(corpus.store, context.Background(), summary); err != nil {
 		t.Fatal(err)
 	}
 	page, err := c.SearchMemoryPageContext(context.Background(), "zebracorn")

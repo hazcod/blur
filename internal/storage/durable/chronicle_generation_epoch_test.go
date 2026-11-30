@@ -9,6 +9,28 @@ import (
 	"github.com/hazcod/blur/internal/chronicle"
 )
 
+func prepareGenerationFixture(t *testing.T, s *Store, row chronicle.Summary, receipt chronicle.GenerationReceipt) any {
+	t.Helper()
+	ctx := context.Background()
+	var evidence []chronicle.Evidence
+	for _, id := range row.DependencyIDs() {
+		o, found, err := s.GetObservation(ctx, id)
+		if err != nil || !found {
+			t.Fatalf("source missing: %v", err)
+		}
+		e, err := chronicle.NewEvidence(o, row.Start.Add(time.Minute), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		evidence = append(evidence, e)
+	}
+	_, proof, err := s.PrepareChronicleEvidence(ctx, receipt, evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return proof
+}
+
 func TestChronicleGenerationFenceBindsHourAndSurvivesReopen(t *testing.T) {
 	ctx := context.Background()
 	path, key := durableTestPath(t), durableTestKey(t, 0xd9)
@@ -21,11 +43,12 @@ func TestChronicleGenerationFenceBindsHourAndSurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	proof := prepareGenerationFixture(t, s, row, receipt)
 	other := row
 	other.Start = other.Start.Add(time.Hour)
 	other.End = other.Start.Add(time.Hour)
 	other.HourID = "hour:" + other.Start.Format("20060102T15Z")
-	if err := s.PutChronicleGeneration(ctx, other, receipt); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
+	if err := s.PutPreparedChronicle(ctx, other, receipt, proof); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
 		t.Fatal("receipt accepted for different hour", err)
 	}
 	if err := s.DeleteChronicle(ctx, row.HourID); err != nil {
@@ -39,7 +62,7 @@ func TestChronicleGenerationFenceBindsHourAndSurvivesReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err := s.PutChronicleGeneration(ctx, row, receipt); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
+	if err := s.PutPreparedChronicle(ctx, row, receipt, proof); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
 		t.Fatal("old receipt accepted after reopen", err)
 	}
 	if err := publishChronicleAfterFreshVisits(ctx, s, row); err != nil {
@@ -94,6 +117,7 @@ func TestChronicleGenerationFenceSurvivesInterruptedDenseErasure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	proof := prepareGenerationFixture(t, s, row, receipt)
 	if err := s.deleteChronicleStaged(ctx, row.HourID, func() error { return context.Canceled }); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
@@ -105,7 +129,7 @@ func TestChronicleGenerationFenceSurvivesInterruptedDenseErasure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err := s.PutChronicleGeneration(ctx, row, receipt); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
+	if err := s.PutPreparedChronicle(ctx, row, receipt, proof); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
 		t.Fatal("stale generation survived staged crash", err)
 	}
 	checkDenseChronicleRemoved(t, s, row, dates, other, answer)

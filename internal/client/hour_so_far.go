@@ -9,6 +9,7 @@ import (
 	"github.com/golang-gui/goui/theme/modern"
 	"github.com/golang-gui/goui/ui"
 
+	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/chronicle"
 )
 
@@ -19,11 +20,13 @@ const hourSoFarRefreshAfter = 2 * time.Minute
 // hourSoFarState is the in-memory-only "This hour so far" draft. It is never
 // persisted and holds no content in logs.
 type hourSoFarState struct {
-	mu         sync.Mutex
-	draft      chronicle.Draft
-	updatedAt  time.Time
-	loading    bool
-	generation uint64
+	mu          sync.Mutex
+	draft       chronicle.Draft
+	updatedAt   time.Time
+	loading     bool
+	generation  uint64
+	sourceFence capture.SourceAcquisitionFence
+	fenced      bool
 }
 
 // hourSoFarStates keeps draft state per desktop because the desktop struct is
@@ -70,6 +73,7 @@ func (d *desktop) hourSoFarView() ui.View {
 	}
 	now := time.Now()
 	state.mu.Lock()
+	state.invalidateStaleSourceFenceLocked(d.client)
 	if state.generation != d.memoryGeneration {
 		state.draft, state.updatedAt, state.generation = chronicle.Draft{}, time.Time{}, d.memoryGeneration
 	}
@@ -100,14 +104,51 @@ func hourSoFarHasLines(d *desktop) bool {
 	state := hourSoFarStateFor(d)
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	state.invalidateStaleSourceFenceLocked(d.client)
 	return len(state.draft.Lines) > 0
+}
+
+// Called under state.mu; source fences are nonblocking and carry no content.
+func (s *hourSoFarState) invalidateStaleSourceFenceLocked(c *Client) {
+	if !s.fenced {
+		return
+	}
+	if c == nil {
+		s.draft, s.updatedAt = chronicle.Draft{}, time.Time{}
+		return
+	}
+	provider, ok := c.data.(interface {
+		TrySourceAcquisitionFence() (capture.SourceAcquisitionFence, bool)
+	})
+	if !ok {
+		s.draft, s.updatedAt = chronicle.Draft{}, time.Time{}
+		return
+	}
+	fence, stable := provider.TrySourceAcquisitionFence()
+	if !stable || fence != s.sourceFence {
+		s.draft, s.updatedAt = chronicle.Draft{}, time.Time{}
+	}
 }
 
 // refreshHourSoFar loads the draft off the UI thread, following loadToday's
 // pattern: results are installed only if memory is unchanged since the start.
 func (d *desktop) refreshHourSoFar(state *hourSoFarState, now time.Time) {
 	memoryGeneration := d.memoryGeneration
-	epoch, stable := d.client.BeginMemoryRead()
+	provider, fenced := d.client.data.(interface {
+		TrySourceAcquisitionFence() (capture.SourceAcquisitionFence, bool)
+	})
+	var sourceFence capture.SourceAcquisitionFence
+	if fenced {
+		var stable bool
+		sourceFence, stable = provider.TrySourceAcquisitionFence()
+		if !stable {
+			state.mu.Lock()
+			state.loading = false
+			state.mu.Unlock()
+			return
+		}
+	}
+	read, stable := d.client.beginMemoryPublication()
 	if !stable {
 		state.mu.Lock()
 		state.loading = false
@@ -117,7 +158,7 @@ func (d *desktop) refreshHourSoFar(state *hourSoFarState, now time.Time) {
 	go func() {
 		draft, err := d.client.HourSoFar(context.Background(), now)
 		d.app.Post(func() {
-			installed := currentMemoryRead(memoryGeneration, d.memoryGeneration) && d.client.PublishMemoryRead(epoch, func() {
+			installed := currentMemoryRead(memoryGeneration, d.memoryGeneration) && read.publish(d.client, func() {
 				state.mu.Lock()
 				defer state.mu.Unlock()
 				state.loading = false
@@ -126,6 +167,7 @@ func (d *desktop) refreshHourSoFar(state *hourSoFarState, now time.Time) {
 					return
 				}
 				state.draft, state.updatedAt = draft, now
+				state.sourceFence, state.fenced = sourceFence, fenced
 			})
 			if !installed {
 				state.mu.Lock()

@@ -99,7 +99,7 @@ func (f *durableRollupFixture) hour(day, hour int, text string, extraInput strin
 		}
 		summary.InputSourceIDs = input
 	}
-	if err := f.store.PutChronicle(context.Background(), summary); err != nil {
+	if err := putTestChronicle(f.store, context.Background(), summary); err != nil {
 		f.t.Fatal(err)
 	}
 	return cited, summary.HourID
@@ -140,7 +140,7 @@ func TestDurableWorkerGeneratesDayThenWeekFromStoredHours(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.PutChronicle(context.Background(), existing); err != nil {
+	if err := putTestChronicle(f.store, context.Background(), existing); err != nil {
 		t.Fatal(err)
 	}
 	f.process()

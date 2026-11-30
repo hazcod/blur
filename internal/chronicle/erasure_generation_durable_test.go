@@ -118,7 +118,7 @@ func TestSourceErasureFencesOtherEvidenceForSameHour(t *testing.T) {
 	}
 	id := "hour:" + start.Format("20060102T15Z")
 	row := chronicle.Summary{HourID: id, Start: start, End: start.Add(time.Hour), Text: "The original recap.", SourceIDs: []string{a.ContentID()}}
-	if err := s.PutChronicle(ctx, row); err != nil {
+	if err := putTestChronicle(s, ctx, row); err != nil {
 		t.Fatal(err)
 	}
 	hour := chronicle.Hour{Start: start, End: start.Add(time.Hour), Evidence: []chronicle.Evidence{{Observation: b, At: start.Add(time.Minute), Salience: 10}}}
@@ -351,9 +351,6 @@ func (g *acquiredEvidenceGenerator) Generate(_ context.Context, p chronicle.Pack
 
 type nonFencingSummaryRepository struct{ store *durable.Store }
 
-func (r nonFencingSummaryRepository) PutChronicle(ctx context.Context, summary chronicle.Summary) error {
-	return r.store.PutChronicle(ctx, summary)
-}
 func (r nonFencingSummaryRepository) GetChronicle(ctx context.Context, id string) (chronicle.Summary, bool, error) {
 	return r.store.GetChronicle(ctx, id)
 }

@@ -24,7 +24,7 @@ func (j sourceErasure) valid() bool {
 		clean.SourceID, clean.Phase, clean.RecapHour, clean.RecapAfter, clean.RecapLinks, clean.RecapIndex, clean.RecapZone = "", 0, "", "", false, 0, ""
 		_, zoneErr := time.LoadLocation(j.RecapZone)
 		return clean == (sourceErasure{}) && j.RecapZone != "" && zoneErr == nil && validChronicleHourID(j.RecapHour) && j.SourceID == chronicleErasureSourceID(j.RecapHour) &&
-			(j.RecapAfter == "" || !j.RecapLinks && validTodayDate(j.RecapAfter)) && j.RecapIndex >= 0 && (j.RecapLinks || j.RecapIndex == 0)
+			(j.RecapAfter == "" || !j.RecapLinks && validTodaySourceCursor(j.RecapAfter)) && j.RecapIndex >= 0 && (j.RecapLinks || j.RecapIndex == 0)
 	}
 	if j.RecapHour == "" {
 		if j.RecapOwner != "" || j.RecapStage != 0 || j.RecapZone != "" || j.RecapAfter != "" || j.RecapLinks || j.RecapIndex != 0 {
@@ -34,7 +34,7 @@ func (j sourceErasure) valid() bool {
 		_, zoneErr := time.LoadLocation(j.RecapZone)
 		effectivePhase := j.Phase == 5 || j.Phase == 8 && (j.RangeID != "" && j.RangePhase == 5 || j.RangeID == "" && j.PartPhase == 5)
 		ownerBound := j.Phase == 5 && j.RecapOwner == j.SourceID || j.Phase == 8 && (j.RangeID == "" || j.RecapOwner == j.RangeID)
-		if !effectivePhase || !ownerBound || !validHash(j.RecapOwner) || !validChronicleHourID(j.RecapHour) || j.RecapZone == "" || zoneErr != nil || j.RecapStage < 0 || j.RecapStage > 3 || j.RecapIndex < 0 || j.RecapIndex > 4096 || j.RecapAfter != "" && (j.RecapLinks || !validTodayDate(j.RecapAfter)) || !j.RecapLinks && j.RecapIndex != 0 || j.RecapStage > 0 && (!j.RecapLinks || j.RecapAfter != "") || j.RecapStage == 3 && j.RecapIndex != 0 {
+		if !effectivePhase || !ownerBound || !validHash(j.RecapOwner) || !validChronicleHourID(j.RecapHour) || j.RecapZone == "" || zoneErr != nil || j.RecapStage < 0 || j.RecapStage > 3 || j.RecapIndex < 0 || j.RecapIndex > 4096 || j.RecapAfter != "" && (j.RecapLinks || !validTodaySourceCursor(j.RecapAfter)) || !j.RecapLinks && j.RecapIndex != 0 || j.RecapStage > 0 && (!j.RecapLinks || j.RecapAfter != "") || j.RecapStage == 3 && j.RecapIndex != 0 {
 			return false
 		}
 	}

@@ -41,6 +41,15 @@ func (s *Service) SetChronicleDocumentNotify(notify func(capture.CaptureSummary,
 	s.onChronicleDocument = notify
 }
 
+// SetAcquiredChronicleDocumentNotify supplies the original acquisition
+// context to a trusted native publisher. Configure before Run.
+func (s *Service) SetAcquiredChronicleDocumentNotify(notify func(context.Context, capture.CaptureSummary, bool, string, *chronicle.AcquisitionReceipt)) {
+	if s == nil || s.started.Load() {
+		return
+	}
+	s.onAcquiredChronicleDocument = notify
+}
+
 func (s *Service) SetDocumentNotify(notify func(capture.CaptureSummary, bool)) {
 	if s == nil || s.started.Load() {
 		return
@@ -218,13 +227,18 @@ func (s *Service) captureDocumentCurrent(ctx context.Context) (bool, HealthState
 	if s.onDocument != nil {
 		s.onDocument(summary, receipt.New)
 	}
-	if s.onChronicleDocument != nil {
+	if s.onChronicleDocument != nil || s.onAcquiredChronicleDocument != nil {
 		var origin *chronicle.AcquisitionReceipt
 		if receipt.OriginEligible {
 			copy := s.documentOrigin
 			origin = &copy
 		}
-		s.onChronicleDocument(summary, receipt.New, receipt.SourceID, origin)
+		if s.onChronicleDocument != nil {
+			s.onChronicleDocument(summary, receipt.New, receipt.SourceID, origin)
+		}
+		if s.onAcquiredChronicleDocument != nil {
+			s.onAcquiredChronicleDocument(writeCtx, summary, receipt.New, receipt.SourceID, origin)
+		}
 	}
 	return true, state, summary.Coverage() != capture.CaptureComplete, nil
 }

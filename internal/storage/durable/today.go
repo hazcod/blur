@@ -296,15 +296,32 @@ func (tx *Tx) updateTodaySourceDate(sourceID, date string, add bool) error {
 	index := sort.SearchStrings(dates, date)
 	exists := index < len(dates) && dates[index] == date
 	if add && !exists {
+		tx.mu.Lock()
+		overflow, err := tx.store.readTodaySourceOverflow(tx.writer, sourceID, date)
+		tx.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		if overflow {
+			return nil
+		}
 		if len(dates) >= maxTodaySourceDates {
-			return &storage.StoreError{Code: storage.Invalid}
+			return tx.setTodaySourceOverflow(sourceID, date, true)
 		}
 		dates = append(dates, "")
 		copy(dates[index+1:], dates[index:])
 		dates[index] = date
-	} else if !add && exists {
+	} else if !add {
+		if err := tx.setTodaySourceOverflow(sourceID, date, false); err != nil {
+			return err
+		}
+		if !exists {
+			return nil
+		}
 		copy(dates[index:], dates[index+1:])
 		dates = dates[:len(dates)-1]
+	} else {
+		return nil
 	}
 	if len(dates) == 0 {
 		return tx.deleteKnowledgeRecord(todaySourceNamespace, sourceID)
@@ -318,62 +335,88 @@ func (tx *Tx) updateTodaySourceDate(sourceID, date string, add bool) error {
 }
 
 func (tx *Tx) removeTodaySource(sourceID string) error {
-	_, err := tx.removeTodaySourceBatch(sourceID, maxTodaySourceDates)
+	done, err := tx.removeTodaySourceBatch(sourceID, maxTodaySourceDates)
+	if err == nil && !done {
+		return ErrTransactionBudget
+	}
 	return err
 }
 
 func (tx *Tx) removeTodaySourceBatch(sourceID string, limit int) (bool, error) {
-	encoded, found, err := tx.readIndexValue(todaySourceNamespace, sourceID, 2048)
-	if err != nil || !found {
-		return !found, err
-	}
-	var dates []string
-	if json.Unmarshal(encoded, &dates) != nil || len(dates) > maxTodaySourceDates {
-		clear(encoded)
+	if limit < 1 {
 		return false, ErrCorrupt
 	}
-	clear(encoded)
-	for i, date := range dates {
-		if i >= limit {
-			break
-		}
-		if !validTodayDate(date) || i > 0 && dates[i-1] >= date {
+	encoded, found, err := tx.readIndexValue(todaySourceNamespace, sourceID, 2048)
+	if err != nil {
+		return false, err
+	}
+	var dates []string
+	if found {
+		if json.Unmarshal(encoded, &dates) != nil || len(dates) > maxTodaySourceDates {
+			clear(encoded)
 			return false, ErrCorrupt
 		}
-		snapshotBytes, found, err := tx.readIndexValue(todayNamespace, date, today.MaxSnapshotBytes)
-		if err != nil {
-			return false, err
-		}
-		if !found {
-			if err := tx.updateTodaySourceDate(sourceID, date, false); err != nil {
-				return false, err
+		for i, date := range dates {
+			if !validTodayDate(date) || i > 0 && dates[i-1] >= date {
+				clear(encoded)
+				return false, ErrCorrupt
 			}
-			continue
-		}
-		var snapshot today.Snapshot
-		if json.Unmarshal(snapshotBytes, &snapshot) != nil || snapshot.Date != date || snapshot.Validate() != nil {
-			clear(snapshotBytes)
-			return false, ErrCorrupt
-		}
-		clear(snapshotBytes)
-		cleaned, err := today.WithoutSource(snapshot, sourceID)
-		if err != nil {
-			return false, ErrCorrupt
-		}
-		if todaySnapshotEmpty(cleaned) {
-			if err := tx.deleteKnowledgeRecord(todayNamespace, date); err != nil {
-				return false, err
-			}
-			if err := tx.updateTodaySourceDate(sourceID, date, false); err != nil {
-				return false, err
-			}
-			continue
-		}
-		if err := tx.putTodaySnapshotRemovingSource(cleaned, sourceID); err != nil {
-			return false, err
 		}
 	}
-	return len(dates) <= limit, nil
+	clear(encoded)
+	used := 0
+	for _, date := range dates {
+		if used == limit {
+			return false, nil
+		}
+		if err := tx.removeTodaySourceDate(sourceID, date); err != nil {
+			return false, err
+		}
+		used++
+	}
+	for {
+		date, _, found, err := tx.nextTodaySourceOverflow(sourceID, "")
+		if err != nil || !found {
+			return !found, err
+		}
+		if used == limit {
+			return false, nil
+		}
+		if err := tx.removeTodaySourceDate(sourceID, date); err != nil {
+			return false, err
+		}
+		used++
+	}
+}
+
+func (tx *Tx) removeTodaySourceDate(sourceID, date string) error {
+	snapshotBytes, found, err := tx.readIndexValue(todayNamespace, date, today.MaxSnapshotBytes)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return tx.updateTodaySourceDate(sourceID, date, false)
+	}
+	var snapshot today.Snapshot
+	if json.Unmarshal(snapshotBytes, &snapshot) != nil || snapshot.Date != date || snapshot.Validate() != nil {
+		clear(snapshotBytes)
+		return ErrCorrupt
+	}
+	clear(snapshotBytes)
+	if !hasSource(snapshot.SourceIDs, sourceID) {
+		return ErrCorrupt
+	}
+	cleaned, err := today.WithoutSource(snapshot, sourceID)
+	if err != nil {
+		return ErrCorrupt
+	}
+	if todaySnapshotEmpty(cleaned) {
+		if err := tx.deleteKnowledgeRecord(todayNamespace, date); err != nil {
+			return err
+		}
+		return tx.updateTodaySourceDate(sourceID, date, false)
+	}
+	return tx.putTodaySnapshotRemovingSource(cleaned, sourceID)
 }
 
 func todaySnapshotEmpty(snapshot today.Snapshot) bool {

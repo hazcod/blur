@@ -56,6 +56,8 @@ type LocalApp struct {
 	chronicleFeed   *chronicleFeed
 	retentionCancel context.CancelFunc
 	retentionDone   chan struct{}
+	recoveryCancel  context.CancelFunc
+	recoveryDone    chan struct{}
 	replica         *replicaService
 	releaseLock     func()
 }
@@ -66,6 +68,11 @@ func (a *LocalApp) Close() error {
 	}
 	// Push pending sync changes while the store is still open.
 	a.replica.Close()
+	// Stop recovery before closing its worker or store.
+	if a.recoveryCancel != nil {
+		a.recoveryCancel()
+		<-a.recoveryDone
+	}
 	// Cancel and drain in-flight client operations before tearing anything down.
 	if a.Client != nil {
 		a.Client.Close()
@@ -267,6 +274,13 @@ func openLocalAppAt(ctx context.Context, directory string, secrets platform.Secr
 	if recoveryErr != nil {
 		slog.Warn("closed chronicle recovery interrupted", "result", "interrupted")
 	}
+	recoveryRunCtx, recoveryCancel := context.WithCancel(context.Background())
+	app.recoveryCancel = recoveryCancel
+	app.recoveryDone = make(chan struct{})
+	go func() {
+		defer close(app.recoveryDone)
+		runChronicleRecovery(recoveryRunCtx, store, localAI)
+	}()
 	app.exactIndex = newExactIndexController(store, func() bool { return !client.MemoryIsChanging() }, client.notifyMemoryIndexChanged, app.notifyCaptureIndexReady)
 	client.exactIndex = app.exactIndex
 	replicaSync.start() // after the retention sweep and recovery; nil-safe
@@ -308,6 +322,15 @@ func (a *LocalApp) notifyAcquiredChronicleEvidence(observation capture.Sanitized
 	}
 }
 
+// publishAcquiredChronicleEvidence holds the source fence only across the
+// feed's bounded, storage-free enqueue, never across user callbacks.
+func (a *LocalApp) publishAcquiredChronicleEvidence(ctx context.Context, observation capture.SanitizedObservation, at time.Time, receipt *chronicle.AcquisitionReceipt) {
+	if a == nil || a.store == nil || a.chronicleFeed == nil {
+		return
+	}
+	a.store.PublishAcquiredNotification(ctx, func() { a.chronicleFeed.AddAcquired(observation, at, receipt) })
+}
+
 func (a *LocalApp) notifyCapturedDocument(summary capture.CaptureSummary, fresh bool) {
 	if a == nil {
 		return
@@ -331,6 +354,15 @@ func (a *LocalApp) notifyAcquiredChronicleDocument(summary capture.CaptureSummar
 	if a != nil && a.chronicleFeed != nil {
 		a.chronicleFeed.AddCaptureAcquired(summary, origin, sourceID, a.store)
 	}
+}
+
+// publishAcquiredChronicleDocument enqueues only metadata under the source
+// fence; AddCaptureAcquired does not access storage while holding feed.mu.
+func (a *LocalApp) publishAcquiredChronicleDocument(ctx context.Context, summary capture.CaptureSummary, _ bool, sourceID string, origin *chronicle.AcquisitionReceipt) {
+	if a == nil || a.store == nil || a.chronicleFeed == nil {
+		return
+	}
+	a.store.PublishAcquiredNotification(ctx, func() { a.chronicleFeed.AddCaptureAcquired(summary, origin, sourceID, a.store) })
 }
 
 func (a *LocalApp) notifyCaptureIndexReady() {

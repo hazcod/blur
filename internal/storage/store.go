@@ -78,6 +78,8 @@ const (
 	Duplicate  ErrorCode = "duplicate"
 	Closed     ErrorCode = "closed"
 	Incomplete ErrorCode = "incomplete"
+	// ObservationMissing indicates a sighting whose primary source is absent.
+	ObservationMissing ErrorCode = "observation_missing"
 )
 
 type StoreError struct{ Code ErrorCode }
@@ -178,7 +180,6 @@ type ObservationSightingStatsReader interface {
 // ChronicleStore persists generated hourly summaries and their provenance.
 // Implementations must cascade source deletion and bound every list request.
 type ChronicleStore interface {
-	PutChronicle(context.Context, chronicle.Summary) error
 	GetChronicle(context.Context, string) (chronicle.Summary, bool, error)
 	ListChronicles(context.Context, time.Time, time.Time, string, int) ([]chronicle.Summary, string, error)
 	// Rollups are derived day and ISO-week recaps of the hourly summaries.
@@ -328,7 +329,7 @@ func (s *EphemeralMemoryStore) RecordObservationSighting(ctx context.Context, o 
 	}
 	id := o.ContentID()
 	if _, found := s.observations[id]; !found {
-		return &StoreError{Code: Invalid}
+		return &StoreError{Code: ObservationMissing}
 	}
 	visits := s.observationVisits[id]
 	index := sort.Search(len(visits), func(i int) bool { return !visits[i].Before(at) })

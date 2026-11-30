@@ -106,36 +106,38 @@ type ActivitySink interface {
 // focus events. The durable store's atomic duplicate rejection is the final
 // deduplication authority across restarts.
 type Service struct {
-	source                 platform.CaptureSource
-	capture                Capturer
-	document               capture.DocumentJob
-	documentOrigin         chronicle.AcquisitionReceipt
-	documentFence          capture.SourceAcquisitionFence
-	documentFenced         bool
-	onDocument             func(capture.CaptureSummary, bool)
-	onChronicleDocument    func(capture.CaptureSummary, bool, string, *chronicle.AcquisitionReceipt)
-	sink                   ObservationSink
-	logger                 *slog.Logger
-	activity               *activity.Engine
-	activitySink           ActivitySink
-	activityEpoch          time.Time
-	pendingActivity        []activity.Segment
-	pendingActivityFences  []activitySourceFence
-	activeActivityFence    activitySourceFence
-	activityReplay         bool
-	onChange               func()
-	onObservation          func(capture.SanitizedObservation, time.Time)
-	onChronicleObservation func(capture.SanitizedObservation, time.Time, *chronicle.AcquisitionReceipt)
-	onCaptureCycle         func()
-	onHealth               func(Health)
-	health                 Health
-	refreshInterval        time.Duration
-	started                atomic.Bool
-	lastContentID          string // Run is the sole writer; this stores a hash, never captured text.
-	persisted              atomic.Uint64
-	duplicates             atomic.Uint64
-	skipped                atomic.Uint64
-	droppedShort           atomic.Uint64
+	source                         platform.CaptureSource
+	capture                        Capturer
+	document                       capture.DocumentJob
+	documentOrigin                 chronicle.AcquisitionReceipt
+	documentFence                  capture.SourceAcquisitionFence
+	documentFenced                 bool
+	onDocument                     func(capture.CaptureSummary, bool)
+	onChronicleDocument            func(capture.CaptureSummary, bool, string, *chronicle.AcquisitionReceipt)
+	onAcquiredChronicleDocument    func(context.Context, capture.CaptureSummary, bool, string, *chronicle.AcquisitionReceipt)
+	sink                           ObservationSink
+	logger                         *slog.Logger
+	activity                       *activity.Engine
+	activitySink                   ActivitySink
+	activityEpoch                  time.Time
+	pendingActivity                []activity.Segment
+	pendingActivityFences          []activitySourceFence
+	activeActivityFence            activitySourceFence
+	activityReplay                 bool
+	onChange                       func()
+	onObservation                  func(capture.SanitizedObservation, time.Time)
+	onChronicleObservation         func(capture.SanitizedObservation, time.Time, *chronicle.AcquisitionReceipt)
+	onAcquiredChronicleObservation func(context.Context, capture.SanitizedObservation, time.Time, *chronicle.AcquisitionReceipt)
+	onCaptureCycle                 func()
+	onHealth                       func(Health)
+	health                         Health
+	refreshInterval                time.Duration
+	started                        atomic.Bool
+	lastContentID                  string // Run is the sole writer; this stores a hash, never captured text.
+	persisted                      atomic.Uint64
+	duplicates                     atomic.Uint64
+	skipped                        atomic.Uint64
+	droppedShort                   atomic.Uint64
 }
 
 // SetCaptureCycleNotify registers a non-blocking callback after each
@@ -155,6 +157,15 @@ func (s *Service) SetChronicleObservationNotify(notify func(capture.SanitizedObs
 		return
 	}
 	s.onChronicleObservation = notify
+}
+
+// SetAcquiredChronicleObservationNotify provides the original acquisition
+// context to a trusted native publisher. Configure before Run.
+func (s *Service) SetAcquiredChronicleObservationNotify(notify func(context.Context, capture.SanitizedObservation, time.Time, *chronicle.AcquisitionReceipt)) {
+	if s == nil || s.started.Load() {
+		return
+	}
+	s.onAcquiredChronicleObservation = notify
 }
 
 // SetPeriodicRefresh enables a bounded fallback for content changes that do
@@ -554,6 +565,10 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 		}
 		if sightingSupported {
 			if sightingErr != nil {
+				// The source may have been deleted directly after the previous
+				// capture. Retry a full save on the next acquisition rather than
+				// repeatedly treating a missing record as an existing sighting.
+				s.lastContentID = ""
 				if errors.Is(sightingErr, capture.ErrSourceAcquisitionSuperseded) {
 					s.lastContentID = ""
 					s.skipped.Add(1)
@@ -561,6 +576,13 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 				}
 				if ctx.Err() != nil {
 					return ctx.Err()
+				}
+				var storeErr *storage.StoreError
+				if errors.As(sightingErr, &storeErr) && storeErr.Code == storage.ObservationMissing {
+					// Do not re-use this acquisition: retry with a fresh read and fence.
+					state = HealthUnavailable
+					s.skipped.Add(1)
+					return nil
 				}
 				if s.rejectPolicyCommit(ctx, sightingErr, &state) {
 					if state == HealthStorageError {
@@ -604,13 +626,18 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 	if newObservation && s.onObservation != nil {
 		s.onObservation(observation.Clone(), capturedAt)
 	}
-	if (newObservation || sightingSaved) && s.onChronicleObservation != nil {
+	if (newObservation || sightingSaved) && (s.onChronicleObservation != nil || s.onAcquiredChronicleObservation != nil) {
 		var committed *chronicle.AcquisitionReceipt
 		if originEligible {
 			copy := origin
 			committed = &copy
 		}
-		s.onChronicleObservation(observation.Clone(), capturedAt, committed)
+		if s.onChronicleObservation != nil {
+			s.onChronicleObservation(observation.Clone(), capturedAt, committed)
+		}
+		if s.onAcquiredChronicleObservation != nil {
+			s.onAcquiredChronicleObservation(sourceCtx, observation.Clone(), capturedAt, committed)
+		}
 	}
 	return nil
 }

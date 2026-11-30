@@ -41,10 +41,12 @@ const (
 
 // appsCache holds the KnownApps result between memory changes.
 type appsCache struct {
-	apps       []assistant.KnownApp
-	at         time.Time
-	ok         bool
-	generation uint64
+	apps        []assistant.KnownApp
+	at          time.Time
+	ok          bool
+	generation  uint64
+	sourceFence capture.SourceAcquisitionFence
+	fenced      bool
 }
 
 func (c *Client) askClock() time.Time {
@@ -133,11 +135,32 @@ func (c *Client) KnownApps(ctx context.Context) ([]assistant.KnownApp, error) {
 		return nil, ErrNotConfigured
 	}
 	now := c.askClock()
+	provider, fenced := c.data.(interface {
+		TrySourceAcquisitionFence() (capture.SourceAcquisitionFence, bool)
+	})
+	var fence capture.SourceAcquisitionFence
+	if fenced {
+		var ok bool
+		fence, ok = provider.TrySourceAcquisitionFence()
+		if !ok {
+			return nil, ErrMemoryChanging
+		}
+	}
+	current := func() bool {
+		if !fenced {
+			return true
+		}
+		got, ok := provider.TrySourceAcquisitionFence()
+		return ok && got == fence
+	}
 	c.appsMu.Lock()
 	generation := c.apps.generation
-	if c.apps.ok && now.Sub(c.apps.at) < knownAppsTTL {
+	if c.apps.ok && now.Sub(c.apps.at) < knownAppsTTL && (!fenced || c.apps.fenced && c.apps.sourceFence == fence) {
 		apps := append([]assistant.KnownApp(nil), c.apps.apps...)
 		c.appsMu.Unlock()
+		if !current() {
+			return nil, ErrMemoryChanging
+		}
 		return apps, nil
 	}
 	c.appsMu.Unlock()
@@ -164,11 +187,17 @@ func (c *Client) KnownApps(ctx context.Context) ([]assistant.KnownApp, error) {
 		return nil, err
 	}
 	apps := knownAppsFromSegments(segments)
+	if !current() {
+		return nil, ErrMemoryChanging
+	}
 	c.appsMu.Lock()
 	if c.apps.generation == generation {
-		c.apps = appsCache{apps: append([]assistant.KnownApp(nil), apps...), at: now, ok: true, generation: generation}
+		c.apps = appsCache{apps: append([]assistant.KnownApp(nil), apps...), at: now, ok: true, generation: generation, sourceFence: fence, fenced: fenced}
 	}
 	c.appsMu.Unlock()
+	if !current() {
+		return nil, ErrMemoryChanging
+	}
 	return apps, nil
 }
 
@@ -194,6 +223,15 @@ func (c *Client) RememberCapturedDocument(summary capture.CaptureSummary) {
 }
 
 func (c *Client) rememberAppIdentity(appID, domain string) {
+	// A delayed capture callback may follow direct source erasure. For stores
+	// that expose source epochs, make this a data-free invalidation hint;
+	// the next read rebuilds from current authenticated source records.
+	if _, ok := c.data.(interface {
+		TrySourceAcquisitionFence() (capture.SourceAcquisitionFence, bool)
+	}); ok {
+		c.invalidateKnownApps()
+		return
+	}
 	added := knownAppsFromSegments([]activity.Segment{{AppID: appID, Domain: domain}})
 	if len(added) == 0 {
 		return

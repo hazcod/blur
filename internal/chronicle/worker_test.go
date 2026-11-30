@@ -36,6 +36,21 @@ func (r *workerRepo) GetChronicle(_ context.Context, id string) (Summary, bool, 
 	return s, ok, nil
 }
 
+// The in-memory fixture has no concurrent deletion; production stores provide
+// authenticated evidence authority instead of this simple hour-bound token.
+func (r *workerRepo) BeginChronicleGeneration(_ context.Context, hour string) (GenerationReceipt, error) {
+	return GenerationReceipt{HourID: hour}, nil
+}
+func (r *workerRepo) PrepareChronicleEvidence(_ context.Context, receipt GenerationReceipt, evidence []Evidence) ([]Evidence, any, error) {
+	return evidence, receipt, nil
+}
+func (r *workerRepo) PutPreparedChronicle(ctx context.Context, s Summary, receipt GenerationReceipt, proof any) error {
+	if got, ok := proof.(GenerationReceipt); !ok || got != receipt || receipt.HourID != s.HourID {
+		return ErrGenerationSuperseded
+	}
+	return r.PutChronicle(ctx, s)
+}
+
 type workerPolicy struct {
 	mu    sync.Mutex
 	value power.Effective

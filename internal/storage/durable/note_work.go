@@ -1,12 +1,10 @@
 package durable
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"sort"
 	"time"
 
 	"github.com/hazcod/blur/internal/notes"
@@ -79,23 +77,12 @@ func (tx *Tx) queueNoteWorkLocked(sourceID string, at time.Time, window noteSour
 	if !validHash(sourceID) || !validCaptureTime(at) || window.date == "" || at.Before(window.start) || !at.Before(window.end) {
 		return notes.ErrInvalid
 	}
-	key := tx.store.noteWorkKey(sourceID)
-	defer clear(key)
-	encoded, found, err := tx.searchIndexPlainLocked(key, noteWorkNamespace)
+	bucket, err := tx.noteWorkBucketLocked(sourceID, window.date)
 	if err != nil {
 		return err
 	}
-	var record noteWorkRecord
-	if found {
-		record, err = decodeNoteWork(encoded, sourceID)
-		clear(encoded)
-		if err != nil {
-			return err
-		}
-	} else {
-		record.SourceID = sourceID
-	}
-	i := sort.Search(len(record.Items), func(i int) bool { return record.Items[i].Date >= window.date })
+	defer clear(bucket.key)
+	record, i := bucket.record, bucket.index
 	if i < len(record.Items) && record.Items[i].Date == window.date {
 		item := &record.Items[i]
 		if item.Generation == ^uint64(0) {
@@ -119,7 +106,11 @@ func (tx *Tx) queueNoteWorkLocked(sourceID string, at time.Time, window noteSour
 			}
 		}
 	} else {
-		if len(record.Items) >= maxTodaySourceDates {
+		limit := maxTodaySourceDates
+		if bucket.namespace == noteWorkYearNamespace {
+			limit = 366
+		}
+		if len(record.Items) >= limit {
 			return notes.ErrSuggestionCapacity
 		}
 		var id [16]byte
@@ -134,13 +125,8 @@ func (tx *Tx) queueNoteWorkLocked(sourceID string, at time.Time, window noteSour
 		copy(record.Items[i+1:], record.Items[i:])
 		record.Items[i] = item
 	}
-	encoded, err = json.Marshal(record)
-	if err != nil || len(encoded) > maxNoteWorkBytes {
-		clear(encoded)
-		return notes.ErrInvalid
-	}
-	defer clear(encoded)
-	return tx.putSearchIndexValueLocked(key, noteWorkNamespace, encoded, true)
+	bucket.record = record
+	return tx.writeNoteWorkBucketLocked(bucket)
 }
 
 func hasNoteWorkSaveEvent(snapshot today.Snapshot, sourceID string, at time.Time) bool {
@@ -153,16 +139,11 @@ func hasNoteWorkSaveEvent(snapshot today.Snapshot, sourceID string, at time.Time
 }
 
 func (tx *Tx) removeNoteWorkLocked(sourceID string) error {
-	key := tx.store.noteWorkKey(sourceID)
-	defer clear(key)
-	found, err := tx.writer.Has(key)
-	if err != nil {
-		return mapStorePhysicalError(err)
+	done, err := tx.removeNoteWorkBatchLocked(sourceID, maxNoteWorkYearsPerAtomicRetirement)
+	if err == nil && !done {
+		return ErrTransactionBudget
 	}
-	if !found {
-		return nil
-	}
-	return tx.deleteEntryLocked(key)
+	return err
 }
 
 // AcknowledgeNoteWork removes only the exact completed receipt. A stale
@@ -174,37 +155,22 @@ func (s *Store) AcknowledgeNoteWork(ctx context.Context, item notes.PendingWork)
 	return s.Update(ctx, func(tx *Tx) error {
 		tx.mu.Lock()
 		defer tx.mu.Unlock()
-		key := s.noteWorkKey(item.SourceID)
-		defer clear(key)
-		encoded, found, err := tx.searchIndexPlainLocked(key, noteWorkNamespace)
-		if err != nil || !found {
-			clear(encoded)
-			return err
-		}
-		record, err := decodeNoteWork(encoded, item.SourceID)
-		clear(encoded)
+		bucket, err := tx.noteWorkBucketLocked(item.SourceID, item.Date)
 		if err != nil {
 			return err
 		}
-		i := sort.Search(len(record.Items), func(i int) bool { return record.Items[i].Date >= item.Date })
-		if i == len(record.Items) || record.Items[i].Date != item.Date {
+		defer clear(bucket.key)
+		if !bucket.found {
 			return nil
 		}
+		record, i := bucket.record, bucket.index
 		row := record.Items[i]
 		if row.At != item.At.UnixNano() || row.Start != item.Start.Unix() || row.End != item.End.Unix() || row.Generation != item.Generation || row.ReceiptID != item.ReceiptID {
 			return nil
 		}
 		record.Items = append(record.Items[:i], record.Items[i+1:]...)
-		if len(record.Items) == 0 {
-			return tx.deleteEntryLocked(key)
-		}
-		encoded, err = json.Marshal(record)
-		if err != nil || len(encoded) > maxNoteWorkBytes {
-			clear(encoded)
-			return ErrCorrupt
-		}
-		defer clear(encoded)
-		return tx.putSearchIndexValueLocked(key, noteWorkNamespace, encoded, true)
+		bucket.record = record
+		return tx.writeNoteWorkBucketLocked(bucket)
 	})
 }
 
@@ -220,34 +186,22 @@ func (s *Store) MarkNoteWorkFailed(ctx context.Context, item notes.PendingWork, 
 	err := s.Update(ctx, func(tx *Tx) error {
 		tx.mu.Lock()
 		defer tx.mu.Unlock()
-		key := s.noteWorkKey(item.SourceID)
-		defer clear(key)
-		encoded, found, err := tx.searchIndexPlainLocked(key, noteWorkNamespace)
-		if err != nil || !found {
-			clear(encoded)
-			return err
-		}
-		record, err := decodeNoteWork(encoded, item.SourceID)
-		clear(encoded)
+		bucket, err := tx.noteWorkBucketLocked(item.SourceID, item.Date)
 		if err != nil {
 			return err
 		}
-		i := sort.Search(len(record.Items), func(i int) bool { return record.Items[i].Date >= item.Date })
-		if i == len(record.Items) || record.Items[i].Date != item.Date {
+		defer clear(bucket.key)
+		if !bucket.found {
 			return nil
 		}
+		record, i := bucket.record, bucket.index
 		row := &record.Items[i]
 		if row.At != item.At.UnixNano() || row.Start != item.Start.Unix() || row.End != item.End.Unix() || row.Generation != item.Generation || row.ReceiptID != item.ReceiptID {
 			return nil
 		}
 		row.FailedRun, row.CapacityGeneration = run, generation
-		encoded, err = json.Marshal(record)
-		if err != nil || len(encoded) > maxNoteWorkBytes {
-			clear(encoded)
-			return ErrCorrupt
-		}
-		defer clear(encoded)
-		if err := tx.putSearchIndexValueLocked(key, noteWorkNamespace, encoded, true); err != nil {
+		bucket.record = record
+		if err := tx.writeNoteWorkBucketLocked(bucket); err != nil {
 			return err
 		}
 		applied = true
@@ -267,22 +221,15 @@ func (s *Store) RetryNoteWork(ctx context.Context, sourceID, date string) (notes
 	err := s.Update(ctx, func(tx *Tx) error {
 		tx.mu.Lock()
 		defer tx.mu.Unlock()
-		key := s.noteWorkKey(sourceID)
-		defer clear(key)
-		encoded, found, err := tx.searchIndexPlainLocked(key, noteWorkNamespace)
-		if err != nil || !found {
-			clear(encoded)
-			return err
-		}
-		record, err := decodeNoteWork(encoded, sourceID)
-		clear(encoded)
+		bucket, err := tx.noteWorkBucketLocked(sourceID, date)
 		if err != nil {
 			return err
 		}
-		i := sort.Search(len(record.Items), func(i int) bool { return record.Items[i].Date >= date })
-		if i == len(record.Items) || record.Items[i].Date != date {
+		defer clear(bucket.key)
+		if !bucket.found {
 			return nil
 		}
+		record, i := bucket.record, bucket.index
 		row := &record.Items[i]
 		item = pendingNoteWorkItem(sourceID, *row)
 		foundItem = true
@@ -290,13 +237,8 @@ func (s *Store) RetryNoteWork(ctx context.Context, sourceID, date string) (notes
 			return nil
 		}
 		row.FailedRun, row.CapacityGeneration = "", 0
-		encoded, err = json.Marshal(record)
-		if err != nil || len(encoded) > maxNoteWorkBytes {
-			clear(encoded)
-			return ErrCorrupt
-		}
-		defer clear(encoded)
-		return tx.putSearchIndexValueLocked(key, noteWorkNamespace, encoded, true)
+		bucket.record = record
+		return tx.writeNoteWorkBucketLocked(bucket)
 	})
 	return item, foundItem && err == nil, err
 }
@@ -331,13 +273,13 @@ func (s *Store) pendingNoteWork(ctx context.Context, after string, limit int, ru
 	if after != "" {
 		var err error
 		cursor, err = hex.DecodeString(after)
-		if err != nil || len(cursor) != physicalKeyBytes || cursor[0] != noteWorkGroup || cursor[1] != noteWorkKind {
+		if err != nil || len(cursor) != physicalKeyBytes || cursor[0] != noteWorkGroup || (cursor[1] != noteWorkKind && cursor[1] != noteWorkYearKind) {
 			return notes.PendingWorkPage{}, notes.ErrInvalid
 		}
 	}
 	var page notes.PendingWorkPage
 	err := s.view(ctx, func(reader bolt.Reader) error {
-		entries, more, err := reader.Scan([]byte{noteWorkGroup, noteWorkKind}, cursor, limit, limit*(maxNoteWorkBytes+1024))
+		entries, more, err := reader.Scan([]byte{noteWorkGroup}, cursor, limit, limit*(maxNoteWorkYearBytes+1024))
 		if err != nil {
 			return mapStorePhysicalError(err)
 		}
@@ -346,20 +288,9 @@ func (s *Store) pendingNoteWork(ctx context.Context, after string, limit int, ru
 			return ErrCorrupt
 		}
 		for _, entry := range entries {
-			plain, err := s.open(entry.Key, noteWorkNamespace, entry.Value)
-			if err != nil {
-				return ErrCorrupt
-			}
-			record, err := decodeNoteWork(plain, "")
-			clear(plain)
+			record, err := s.decodeNoteWorkScanned(entry)
 			if err != nil {
 				return err
-			}
-			expected := s.noteWorkKey(record.SourceID)
-			matches := bytes.Equal(expected, entry.Key)
-			clear(expected)
-			if !matches {
-				return ErrCorrupt
 			}
 			for _, item := range record.Items {
 				if run != "" && item.FailedRun == run && (item.CapacityGeneration == 0 || item.CapacityGeneration == generation) {

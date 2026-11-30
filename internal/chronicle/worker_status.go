@@ -99,7 +99,16 @@ func workerErrorCode(err error) string {
 		return "model_refused"
 	case errors.Is(err, model.ErrAppleConfig):
 		return "model_configuration"
-	default:
-		return "processing_failed"
 	}
+	// Only a closed set of storage categories may reach logs; errors can
+	// otherwise contain source text, paths, or provider messages.
+	var failure interface{ SafeFailureCode() string }
+	if errors.As(err, &failure) {
+		code := failure.SafeFailureCode()
+		switch code {
+		case "corrupt", "closed", "incomplete", "invalid", "transaction", "unavailable":
+			return "storage_" + code
+		}
+	}
+	return "processing_failed"
 }

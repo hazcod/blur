@@ -100,3 +100,38 @@ func TestRollupCancellationAndSupersessionAreNotFailures(t *testing.T) {
 		})
 	}
 }
+
+type classifiedRollupTestError string
+
+func (e classifiedRollupTestError) Error() string           { return "private source content" }
+func (e classifiedRollupTestError) SafeFailureCode() string { return string(e) }
+
+func TestRollupStorageDiagnosticsUseOnlyClosedCodes(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"corrupt", "storage_corrupt"},
+		{"closed", "storage_closed"},
+		{"transaction", "storage_transaction"},
+		{"private source content", "processing_failed"},
+	} {
+		if got := workerErrorCode(fmt.Errorf("private: %w", classifiedRollupTestError(tc.input))); got != tc.want {
+			t.Errorf("code = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+type changingRollupCode struct{ calls int }
+
+func (e *changingRollupCode) Error() string { return "private" }
+func (e *changingRollupCode) SafeFailureCode() string {
+	e.calls++
+	if e.calls == 1 {
+		return "corrupt"
+	}
+	return "private"
+}
+func TestRollupStorageDiagnosticReadsCodeOnce(t *testing.T) {
+	err := &changingRollupCode{}
+	if got := workerErrorCode(err); got != "storage_corrupt" || err.calls != 1 {
+		t.Fatalf("diagnostic leaked or re-read code: %q (%d calls)", got, err.calls)
+	}
+}

@@ -36,7 +36,7 @@ func TestGenerationReceiptCannotAuthorizeOldEvidence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.PutChronicleGeneration(ctx, row, origin.Generation); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
+			if err := s.PutPreparedChronicle(ctx, row, origin.Generation, nil); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
 				t.Fatalf("old evidence accepted: %v", err)
 			}
 			aa, _ := chronicle.NewEvidence(a, row.Start.Add(10*time.Minute), 1)

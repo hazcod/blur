@@ -84,10 +84,19 @@ func TestProductionChronicleRepositoryFencesInFlightErasure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	item, err := chronicle.NewEvidence(source, at, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared := repository.(chronicle.PreparedGenerationRepository)
+	_, proof, err := prepared.PrepareChronicleEvidence(ctx, receipt, []chronicle.Evidence{item})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := store.DeleteAllChronicles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := fenced.PutChronicleGeneration(ctx, row, receipt); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
+	if err := prepared.PutPreparedChronicle(ctx, row, receipt, proof); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
 		t.Fatal("wrapper accepted erased generation", err)
 	}
 	if _, found, err := store.GetChronicle(ctx, row.HourID); err != nil || found {

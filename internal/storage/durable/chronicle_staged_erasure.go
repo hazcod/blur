@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"sort"
 	"time"
 
 	"github.com/hazcod/blur/internal/chronicle"
@@ -184,16 +183,15 @@ func (tx *Tx) eraseChronicleProjectionStep(j *sourceErasure) (chronicle.Summary,
 		return chronicle.Summary{}, false, ErrCorrupt
 	}
 	if !j.RecapLinks {
-		dates, err := tx.chronicleFollowUpDates(summary)
+		date, next, found, err := tx.chronicleFollowUpNextDate(summary, j.RecapAfter)
 		if err != nil {
 			return chronicle.Summary{}, false, err
 		}
-		i := sort.Search(len(dates), func(i int) bool { return dates[i] > j.RecapAfter })
-		if i < len(dates) {
-			if err := tx.removeChronicleFollowUpDate(summary, dates[i]); err != nil {
+		if found {
+			if err := tx.removeChronicleFollowUpDate(summary, date); err != nil {
 				return chronicle.Summary{}, false, err
 			}
-			j.RecapAfter = dates[i]
+			j.RecapAfter = next
 			return summary, false, nil
 		}
 		j.RecapAfter = ""

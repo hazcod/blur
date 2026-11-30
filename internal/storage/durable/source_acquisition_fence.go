@@ -176,9 +176,38 @@ func incrementSourceAcquisitionCounter(counter *atomic.Uint64) bool {
 // The caller holds publicationMu. Exhaustion permanently rejects native
 // acquisitions for this store instance rather than wrapping its generation.
 func (s *storeState) advanceSourceAcquisitionEpoch() {
+	defer s.notifySourceErasureSubscribers()
 	if s.sourceAcquisitionEpoch.Load() == ^uint64(0) {
 		s.sourceAcquisitionExhausted.Store(true)
 	} else {
 		s.sourceAcquisitionEpoch.Add(1)
 	}
+}
+
+// PublishAcquiredNotification orders a bounded, in-memory publication with
+// source erasure. publish must never access storage, block on external work, or
+// invoke arbitrary callbacks: it runs while both store read locks are held.
+// Refusal is conservative; callers may rely on persisted-history repair.
+func (s *Store) PublishAcquiredNotification(ctx context.Context, publish func()) bool {
+	if ctx == nil {
+		return false
+	}
+	fence, ok := capture.SourceAcquisitionFenceFrom(ctx)
+	if !ok || ctx.Err() != nil || publish == nil || s == nil || s.state == nil {
+		return false
+	}
+	state := s.state
+	if !state.mu.TryRLock() {
+		return false
+	}
+	defer state.mu.RUnlock()
+	if state.closed || state.db == nil || !state.publicationMu.TryRLock() {
+		return false
+	}
+	defer state.publicationMu.RUnlock()
+	if ctx.Err() != nil || state.chronicleOriginClosed.Load() || state.deletionPending.Load() || state.sourceAcquisitionExhausted.Load() || state.sourceAcquisitionBulk.Load() != 0 || state.sourceAcquisitionBulkIntent.Load() != 0 || !fence.Matches(state.sourceAcquisitionDomain, state.sourceAcquisitionEpoch.Load()) {
+		return false
+	}
+	publish()
+	return true
 }

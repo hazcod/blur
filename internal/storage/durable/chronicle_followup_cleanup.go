@@ -20,7 +20,7 @@ import (
 // Every generated question includes its cited source, including legacy rows.
 // Its existing bounded reverse date index therefore finds all copies without
 // guessing the user's previous local zone or scanning the Today directory.
-func (tx *Tx) chronicleFollowUpDates(summary chronicle.Summary) ([]string, error) {
+func (tx *Tx) chronicleFollowUpLegacyDates(summary chronicle.Summary) ([]string, error) {
 	if summary.FollowUp == nil {
 		return nil, nil
 	}
@@ -39,6 +39,58 @@ func (tx *Tx) chronicleFollowUpDates(summary chronicle.Summary) ([]string, error
 		}
 	}
 	return dates, nil
+}
+
+// Atomic recap operations must either see every copy or roll back. Large
+// histories use the separately gated staged erasure path instead.
+func (tx *Tx) chronicleFollowUpDates(summary chronicle.Summary) ([]string, error) {
+	dates, err := tx.chronicleFollowUpLegacyDates(summary)
+	if err != nil || summary.FollowUp == nil {
+		return dates, err
+	}
+	cursor := ""
+	for {
+		date, next, found, err := tx.nextTodaySourceOverflow(summary.FollowUp.SourceID, cursor)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return dates, nil
+		}
+		i := sort.SearchStrings(dates, date)
+		if i == len(dates) || dates[i] != date {
+			if len(dates) >= maxTodaySourceDates {
+				return nil, ErrTransactionBudget
+			}
+			dates = append(dates, "")
+			copy(dates[i+1:], dates[i:])
+			dates[i] = date
+		}
+		cursor = next
+	}
+}
+
+// The journal visits old sorted dates first, then keyed physical rows. Its
+// cursor is bound to the source prefix before it is used for a scan.
+func (tx *Tx) chronicleFollowUpNextDate(summary chronicle.Summary, after string) (string, string, bool, error) {
+	if summary.FollowUp == nil {
+		return "", "", false, nil
+	}
+	if after == "" || validTodayDate(after) {
+		dates, err := tx.chronicleFollowUpLegacyDates(summary)
+		if err != nil {
+			return "", "", false, err
+		}
+		i := sort.SearchStrings(dates, after)
+		for i < len(dates) && dates[i] <= after {
+			i++
+		}
+		if i < len(dates) {
+			return dates[i], dates[i], true, nil
+		}
+		after = ""
+	}
+	return tx.nextTodaySourceOverflow(summary.FollowUp.SourceID, after)
 }
 
 func (tx *Tx) readChronicleFollowUpSnapshot(date string) (today.Snapshot, bool, error) {

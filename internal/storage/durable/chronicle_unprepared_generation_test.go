@@ -28,7 +28,7 @@ func TestAuditUnpreparedGenerationAfterDeleteRecreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := chronicle.Summary{HourID: receipt.HourID, Start: start, End: start.Add(time.Hour), Text: "Old synthetic generated summary", SourceIDs: []string{o.ContentID()}}
-	if err = s.PutChronicleGeneration(ctx, row, receipt); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
+	if err = s.PutPreparedChronicle(ctx, row, receipt, nil); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
 		t.Fatalf("unprepared stale generation was not rejected: %v", err)
 	}
 }

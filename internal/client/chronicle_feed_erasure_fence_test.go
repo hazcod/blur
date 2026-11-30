@@ -33,7 +33,7 @@ func TestLiveFeedDoesNotScheduleHourCollectedBeforeRecapErasure(t *testing.T) {
 			}
 			id := "hour:" + start.Format("20060102T15Z")
 			row := chronicle.Summary{HourID: id, Start: start, End: start.Add(time.Hour), Text: "Synthetic original recap.", SourceIDs: []string{o.ContentID()}}
-			if err = s.PutChronicle(ctx, row); err != nil {
+			if err = putTestChronicle(s, ctx, row); err != nil {
 				t.Fatal(err)
 			}
 			g := &recoveryEvidenceModel{}

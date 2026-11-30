@@ -87,11 +87,7 @@ func FuzzRollupWorkLifecycle(f *testing.F) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if proof == nil {
-				err = s.PutChronicleGeneration(ctx, r, receipt.Generation)
-			} else {
-				err = s.PutPreparedChronicle(ctx, r, receipt.Generation, proof)
-			}
+			err = s.PutPreparedChronicle(ctx, r, receipt.Generation, proof)
 			if err != nil {
 				t.Fatal(err)
 			}

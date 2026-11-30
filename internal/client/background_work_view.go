@@ -272,6 +272,10 @@ func backgroundWorkProblem(code string) string {
 		return "The model could not use this request format. Check the saved model below; saved text remains available in Search."
 	case "source_unavailable":
 		return "A saved source is no longer available."
+	case "storage_corrupt":
+		return "Memory storage could not verify some data. Check Blur's storage status."
+	case "storage_closed", "storage_incomplete", "storage_invalid", "storage_transaction", "storage_unavailable":
+		return "Memory storage could not complete processing. Try again or check Blur's storage status."
 	case "model_changed":
 		return "The model changed during processing. Retry Library updates below."
 	case "closed":

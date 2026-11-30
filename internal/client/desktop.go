@@ -119,6 +119,7 @@ func (d *desktop) watchCaptureChanges(done <-chan struct{}) {
 	changes := d.client.CaptureChanges()
 	captureStateChanges := d.client.CaptureStateChanges()
 	memoryChanges := d.client.MemoryChanges()
+	sourceErasureChanges, stopSourceErasure := d.client.subscribeSourceErasure()
 	indexChanges := d.client.MemoryIndexChanges()
 	taskChanges := d.client.TaskChanges()
 	noteProcessingChanges := d.client.NoteProcessingChanges()
@@ -128,10 +129,12 @@ func (d *desktop) watchCaptureChanges(done <-chan struct{}) {
 	if d.capture != nil {
 		controllerChanges = d.capture.Changes()
 	}
-	if changes == nil && captureStateChanges == nil && memoryChanges == nil && safariChanges == nil && controllerChanges == nil {
+	if changes == nil && captureStateChanges == nil && memoryChanges == nil && sourceErasureChanges == nil && safariChanges == nil && controllerChanges == nil {
+		stopSourceErasure()
 		return
 	}
 	go func() {
+		defer stopSourceErasure()
 		for {
 			select {
 			case <-done:
@@ -238,6 +241,13 @@ func (d *desktop) watchCaptureChanges(done <-chan struct{}) {
 					}
 					d.updateMenuBarCaptureState()
 				})
+			case _, ok := <-sourceErasureChanges:
+				if !ok {
+					sourceErasureChanges = nil
+					continue
+				}
+				// The renderer checks the source fence and removes stale drafts.
+				d.app.Post(d.app.RequestUpdate)
 			case _, ok := <-memoryChanges:
 				if !ok {
 					memoryChanges = nil
@@ -1358,9 +1368,10 @@ func askFailureKind(err error) string {
 	}
 	var classified storage.SafeFailureClassifier
 	if errors.As(err, &classified) {
-		switch classified.SafeFailureCode() {
+		code := classified.SafeFailureCode()
+		switch code {
 		case "corrupt", "closed", "incomplete", "invalid", "transaction", "unavailable":
-			return "storage_" + classified.SafeFailureCode()
+			return "storage_" + code
 		}
 	}
 	return "unknown"

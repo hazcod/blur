@@ -353,11 +353,11 @@ func (a *LocalApp) CaptureController(source *darwin.Adapter) *ingest.Controller 
 		if err != nil {
 			return nil, err
 		}
-		service.SetChronicleObservationNotify(a.notifyAcquiredChronicleEvidence)
+		service.SetAcquiredChronicleObservationNotify(a.publishAcquiredChronicleEvidence)
 		service.SetCaptureCycleNotify(a.Client.NotifyCaptureStateChanged)
 		service.SetHealthNotify(a.Client.setCaptureHealth)
 		service.SetDocumentNotify(a.notifyCapturedDocument)
-		service.SetChronicleDocumentNotify(a.notifyAcquiredChronicleDocument)
+		service.SetAcquiredChronicleDocumentNotify(a.publishAcquiredChronicleDocument)
 		service.SetPeriodicRefresh(6 * time.Second)
 		return func(ctx context.Context) error {
 			defer func() { _ = visual.Close() }()

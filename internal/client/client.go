@@ -533,6 +533,19 @@ func (c *Client) SafariCaptureChanges() <-chan struct{} {
 	return c.safariCaptureChanges
 }
 
+// subscribeSourceErasure observes direct durable deletions that bypass client
+// mutation notifications. Every observer receives its own coalescing channel.
+func (c *Client) subscribeSourceErasure() (<-chan struct{}, func()) {
+	if c != nil {
+		if source, ok := c.data.(interface {
+			SubscribeSourceErasure() (<-chan struct{}, func())
+		}); ok {
+			return source.SubscribeSourceErasure()
+		}
+	}
+	return nil, func() {}
+}
+
 // MemoryChanges returns a coalesced, payload-free signal emitted immediately
 // before stored memory is removed. It contains no observation text or IDs.
 func (c *Client) MemoryChanges() <-chan struct{} {
@@ -1884,6 +1897,17 @@ func (c *Client) HourSoFar(ctx context.Context, now time.Time) (chronicle.Draft,
 	if !stable {
 		return chronicle.Draft{}, nil
 	}
+	provider, fenced := c.data.(interface {
+		TrySourceAcquisitionFence() (capture.SourceAcquisitionFence, bool)
+	})
+	var sourceFence capture.SourceAcquisitionFence
+	if fenced {
+		var ok bool
+		sourceFence, ok = provider.TrySourceAcquisitionFence()
+		if !ok {
+			return chronicle.Draft{}, nil
+		}
+	}
 	now = now.UTC()
 	hour := chronicle.Hour{Start: now.Truncate(time.Hour), End: now.Truncate(time.Hour).Add(time.Hour)}
 	if c.localAI != nil {
@@ -1892,6 +1916,18 @@ func (c *Client) HourSoFar(ctx context.Context, now time.Time) (chronicle.Draft,
 		c.localAI.mu.RUnlock()
 		if current, ok := feed.CurrentHour(); ok && current.Start.Equal(hour.Start) {
 			hour = current
+			// The live feed may have accepted this source before a direct store
+			// erasure. Rebuild from the current authenticated hour rather than
+			// displaying an unverified in-memory copy after deletion.
+			if reader, ok := c.data.(interface {
+				CaptureHourEvidence(context.Context, time.Time) (chronicle.Hour, error)
+			}); ok {
+				var err error
+				hour, err = reader.CaptureHourEvidence(ctx, hour.Start)
+				if err != nil {
+					return chronicle.Draft{}, err
+				}
+			}
 		}
 	}
 	var lines []chronicle.ActivityLine
@@ -1936,6 +1972,12 @@ func (c *Client) HourSoFar(ctx context.Context, now time.Time) (chronicle.Draft,
 	draft := chronicle.DraftHour(hour, lines, now)
 	if !c.MemoryReadCurrent(epoch) {
 		return chronicle.Draft{}, nil
+	}
+	if fenced {
+		current, ok := provider.TrySourceAcquisitionFence()
+		if !ok || current != sourceFence {
+			return chronicle.Draft{}, nil
+		}
 	}
 	return draft, nil
 }

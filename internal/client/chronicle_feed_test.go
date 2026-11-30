@@ -211,6 +211,16 @@ func (r *feedRepo) PutChronicleGeneration(ctx context.Context, summary chronicle
 	return r.PutChronicle(ctx, summary)
 }
 
+func (r *feedRepo) PrepareChronicleEvidence(_ context.Context, receipt chronicle.GenerationReceipt, evidence []chronicle.Evidence) ([]chronicle.Evidence, any, error) {
+	return evidence, receipt, nil
+}
+func (r *feedRepo) PutPreparedChronicle(ctx context.Context, summary chronicle.Summary, receipt chronicle.GenerationReceipt, proof any) error {
+	if got, ok := proof.(chronicle.GenerationReceipt); !ok || got != receipt {
+		return chronicle.ErrGenerationSuperseded
+	}
+	return r.PutChronicleGeneration(ctx, summary, receipt)
+}
+
 func (r *feedRepo) BeginUnverifiedChronicleGeneration(ctx context.Context, start time.Time) (chronicle.GenerationReceipt, error) {
 	return r.BeginChronicleGeneration(ctx, "hour:"+start.UTC().Format("20060102T15Z"))
 }

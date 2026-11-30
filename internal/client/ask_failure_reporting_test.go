@@ -47,3 +47,20 @@ func TestAskFailuresDoNotBlameAppleWithoutEvidence(t *testing.T) {
 		t.Errorf("specific Apple error lost: %q", got)
 	}
 }
+
+type changingAskStorageCode struct{ calls int }
+
+func (e *changingAskStorageCode) Error() string { return "private" }
+func (e *changingAskStorageCode) SafeFailureCode() string {
+	e.calls++
+	if e.calls == 1 {
+		return "corrupt"
+	}
+	return "private"
+}
+func TestAskStorageDiagnosticReadsCodeOnce(t *testing.T) {
+	err := &changingAskStorageCode{}
+	if got := askFailureKind(err); got != "storage_corrupt" || err.calls != 1 {
+		t.Fatalf("diagnostic leaked or re-read code: %q (%d calls)", got, err.calls)
+	}
+}

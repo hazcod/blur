@@ -60,7 +60,7 @@ func TestCalendarPipelineNativeAskSearchMCPAndFollowup(t *testing.T) {
 		}
 		sources = append(sources, o.ContentID())
 		hour := chronicle.Summary{HourID: "hour:" + at.Format("20060102T15Z"), Start: at, End: at.Add(time.Hour), Text: "Reviewed calendar release evidence.", SourceIDs: []string{o.ContentID()}}
-		if err := s.PutChronicle(ctx, hour); err != nil {
+		if err := putTestChronicle(s, ctx, hour); err != nil {
 			t.Fatal(err)
 		}
 	}

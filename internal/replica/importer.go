@@ -55,6 +55,10 @@ type captureImportSink interface {
 	GetCapture(context.Context, string) (durable.CaptureEdition, bool, error)
 }
 
+type captureDeletionCoverage interface {
+	ReplicaCaptureDeletionCovers(context.Context, capture.CaptureSummary) (bool, error)
+}
+
 // Importer imports other devices' segments.
 type Importer struct {
 	Store    Sink
@@ -328,7 +332,12 @@ func (im *Importer) importCaptureSegment(ctx context.Context, key []byte, device
 			if !errors.Is(err, durable.ErrSourceDeleted) {
 				return 0, err
 			}
-			covered, checkErr := im.Store.ObservationDeletionCovers(ctx, summary.ContentID(), summary.Header().CapturedAt())
+			covered, checkErr := false, error(nil)
+			if checker, ok := im.Store.(captureDeletionCoverage); ok {
+				covered, checkErr = checker.ReplicaCaptureDeletionCovers(ctx, summary)
+			} else {
+				covered, checkErr = im.Store.ObservationDeletionCovers(ctx, summary.ContentID(), summary.Header().CapturedAt())
+			}
 			if checkErr != nil {
 				return 0, checkErr
 			}

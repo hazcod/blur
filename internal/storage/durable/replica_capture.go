@@ -6,11 +6,34 @@ import (
 
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/storage"
+	"github.com/hazcod/blur/internal/storage/physical/bolt"
 )
 
 // replicaCaptureEditionKey carries an authenticated edition only within the
 // bounded source write. Its cutoff must be rechecked inside each transaction.
 type replicaCaptureEditionKey struct{}
+
+// ReplicaCaptureDeletionCovers checks the same edition, family and retention
+// authorities used by capture admission for this exact authenticated summary.
+func (s *Store) ReplicaCaptureDeletionCovers(ctx context.Context, summary capture.CaptureSummary) (bool, error) {
+	if ctx == nil || summary.Validate() != nil {
+		return false, &storage.StoreError{Code: storage.Invalid}
+	}
+	var covered bool
+	err := s.view(ctx, func(r bolt.Reader) error {
+		for _, id := range []string{summary.ContentID(), summary.Header().FamilyID()} {
+			var err error
+			covered, err = s.deletionCoversReader(r, id, summary.Header().CapturedAt())
+			if err != nil || covered {
+				return err
+			}
+		}
+		var err error
+		covered, err = s.captureRetentionCoversReader(r, summary.Header().CapturedAt())
+		return err
+	})
+	return covered, err
+}
 
 func (tx *Tx) checkReplicaCaptureAdmissionLocked(ctx context.Context, header capture.CaptureHeader) error {
 	if id, ok := ctx.Value(replicaCaptureEditionKey{}).(string); ok {
@@ -35,7 +58,7 @@ func (s *Store) applyReplicaCapturePart(ctx context.Context, summary capture.Cap
 	if err != nil {
 		return &storage.StoreError{Code: storage.Invalid}
 	}
-	covered, err := s.ObservationDeletionCovers(ctx, summary.ContentID(), header.CapturedAt())
+	covered, err := s.ReplicaCaptureDeletionCovers(ctx, summary)
 	if err != nil {
 		return err
 	}
@@ -76,8 +99,12 @@ func (s *Store) applyReplicaCapturePart(ctx context.Context, summary capture.Cap
 		}
 		return nil
 	}
-	if err := s.BeginCapture(ctx, header); err != nil && err != ErrCaptureClosed {
-		return err
+	// Only the first part may create a stage. A missing prefix must fail
+	// without leaving a private orphan that a retry or deletion cannot identify.
+	if part.Index() == 0 {
+		if err := s.BeginCapture(ctx, header); err != nil && err != ErrCaptureClosed {
+			return err
+		}
 	}
 	if err := s.AppendCaptureParts(ctx, header, []capture.CapturePart{part}); err != nil {
 		return err

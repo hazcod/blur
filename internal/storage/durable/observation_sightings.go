@@ -360,7 +360,7 @@ func (tx *Tx) recordObservationSighting(observation capture.SanitizedObservation
 		return mapStorePhysicalError(err)
 	}
 	if !found {
-		return &storage.StoreError{Code: storage.Invalid}
+		return &storage.StoreError{Code: storage.ObservationMissing}
 	}
 	first, err := s.observationCapturedAtReader(tx.writer, id)
 	if err != nil {

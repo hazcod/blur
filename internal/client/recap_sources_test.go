@@ -81,7 +81,7 @@ func recapSourcesFixtureInZone(t *testing.T, zone string) (*Client, *recapSource
 	}
 	sort.Strings(ids)
 	hour := chronicle.Summary{HourID: "hour:20240206T09Z", Start: start, End: start.Add(time.Hour), Text: "Reviewed the saved release decision.", SourceIDs: slices.Clone(ids)}
-	if err := s.PutChronicle(ctx, hour); err != nil {
+	if err := putTestChronicle(s, ctx, hour); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ id, child string }{

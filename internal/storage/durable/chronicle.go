@@ -27,14 +27,6 @@ const (
 	maxChronicleRange   = 32 * 24 * time.Hour
 )
 
-func (s *Store) PutChronicle(ctx context.Context, summary chronicle.Summary) error {
-	return s.putChronicle(ctx, summary, nil)
-}
-
-func (s *Store) PutChronicleGeneration(ctx context.Context, summary chronicle.Summary, receipt chronicle.GenerationReceipt) error {
-	return s.putChronicle(ctx, summary, &receipt)
-}
-
 func (s *Store) putChronicle(ctx context.Context, summary chronicle.Summary, receipt *chronicle.GenerationReceipt) error {
 	if ctx == nil || !validChronicle(summary) {
 		return &storage.StoreError{Code: storage.Invalid}

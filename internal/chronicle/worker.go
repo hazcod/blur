@@ -26,12 +26,10 @@ var (
 )
 
 type SummaryRepository interface {
-	PutChronicle(context.Context, Summary) error
 	GetChronicle(context.Context, string) (Summary, bool, error)
 }
 
-// GenerationRepository fences in-flight jobs against recap erasure. Repositories
-// without this optional capability retain the legacy synchronous interface.
+// GenerationReceipt fences in-flight jobs against recap erasure.
 type GenerationReceipt struct {
 	HourID       string
 	Global, Hour uint64
@@ -52,7 +50,6 @@ type AcquisitionReceipt struct {
 
 type GenerationRepository interface {
 	BeginChronicleGeneration(context.Context, string) (GenerationReceipt, error)
-	PutChronicleGeneration(context.Context, Summary, GenerationReceipt) error
 }
 
 // PreparedGenerationRepository establishes input authority before inference.
@@ -284,7 +281,10 @@ func isProviderUnavailable(err error) bool {
 func (w *Worker) generationReceipt(ctx context.Context, hour string) (*GenerationReceipt, error) {
 	repository, ok := w.repository.(GenerationRepository)
 	if !ok {
-		return nil, nil
+		return nil, ErrWorkerUnavailable
+	}
+	if _, ok := w.repository.(PreparedGenerationRepository); !ok {
+		return nil, ErrWorkerUnavailable
 	}
 	receipt, err := repository.BeginChronicleGeneration(ctx, hour)
 	if err != nil {
@@ -294,7 +294,7 @@ func (w *Worker) generationReceipt(ctx context.Context, hour string) (*Generatio
 }
 
 // BeginHourGeneration fences an in-memory hour before the feed retains its
-// first item. It performs no model work. Legacy repositories return nil.
+// first item. It performs no model work.
 func (w *Worker) BeginHourGeneration(ctx context.Context, start time.Time) (*GenerationReceipt, error) {
 	if w == nil || ctx == nil || ctx.Err() != nil || !w.enabled() {
 		return nil, ErrWorkerDisabled
@@ -343,6 +343,9 @@ func (w *Worker) receiptForHour(ctx context.Context, start time.Time, hour strin
 		return w.generationReceipt(ctx, hour)
 	}
 	if _, ok := w.repository.(GenerationRepository); !ok {
+		return nil, ErrWorkerUnavailable
+	}
+	if _, ok := w.repository.(PreparedGenerationRepository); !ok {
 		return nil, ErrWorkerUnavailable
 	}
 	if acquired.HourID != hour {
@@ -412,17 +415,17 @@ func (w *Worker) processAttempt(parent context.Context, packed Packed, receipts 
 	if err != nil {
 		return err
 	}
+	prepared, ok := w.repository.(PreparedGenerationRepository)
+	if receipt == nil || !ok {
+		return ErrWorkerUnavailable
+	}
 	var authority any
-	if receipt != nil {
-		if prepared, ok := w.repository.(PreparedGenerationRepository); ok {
-			packed.Evidence, authority, err = prepared.PrepareChronicleEvidence(ctx, *receipt, packed.Evidence)
-			if err != nil {
-				return err
-			}
-			if !validPacked(packed) {
-				return ErrWorkerUnavailable
-			}
-		}
+	packed.Evidence, authority, err = prepared.PrepareChronicleEvidence(ctx, *receipt, packed.Evidence)
+	if err != nil {
+		return err
+	}
+	if authority == nil || !validPacked(packed) {
+		return ErrWorkerUnavailable
 	}
 	inputLimit := min(MaxEvidenceBytes, effective.MaxBackgroundTokens-MaxChronicleOutputTokens, capacity-MaxChronicleOutputTokens-model.PromptTemplateReserve)
 	if inputLimit < 1 {
@@ -481,15 +484,7 @@ func (w *Worker) processAttempt(parent context.Context, packed Packed, receipts 
 	}
 	summary.InputReceipt = input
 	summary.InputSourceIDs = append([]string(nil), packed.SourceIDs...)
-	if receipt != nil {
-		if authority != nil {
-			if err := w.repository.(PreparedGenerationRepository).PutPreparedChronicle(ctx, summary, *receipt, authority); err != nil {
-				return err
-			}
-		} else if err := w.repository.(GenerationRepository).PutChronicleGeneration(ctx, summary, *receipt); err != nil {
-			return err
-		}
-	} else if err := w.repository.PutChronicle(ctx, summary); err != nil {
+	if err := prepared.PutPreparedChronicle(ctx, summary, *receipt, authority); err != nil {
 		return err
 	}
 	w.logger.Info("chronicle summary stored", "result", "stored", "source_count", len(summary.SourceIDs))

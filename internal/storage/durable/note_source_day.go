@@ -3,6 +3,7 @@ package durable
 import (
 	"context"
 	"encoding/json"
+	"sort"
 	"time"
 
 	"github.com/hazcod/blur/internal/notes"
@@ -96,20 +97,35 @@ func (s *Store) legacyNoteSourceDayReader(r bolt.Reader, sourceID string, captur
 	if err != nil {
 		return noteSourceDay{}, err
 	}
-	if !found {
-		return noteSourceDay{}, notes.ErrWindowedSuggestionsUnavailable
-	}
 	var dates []string
-	if json.Unmarshal(encoded, &dates) != nil || len(dates) > maxTodaySourceDates {
+	if found && (json.Unmarshal(encoded, &dates) != nil || len(dates) > maxTodaySourceDates) {
 		return noteSourceDay{}, ErrCorrupt
 	}
-	minimum := capturedAt.UTC().Add(-48 * time.Hour).Format("2006-01-02")
-	maximum := capturedAt.UTC().Add(48 * time.Hour).Format("2006-01-02")
-	var selected noteSourceDay
 	for i, date := range dates {
 		if !validTodayDate(date) || i > 0 && dates[i-1] >= date {
 			return noteSourceDay{}, ErrCorrupt
 		}
+	}
+	minimum := capturedAt.UTC().Add(-48 * time.Hour).Format("2006-01-02")
+	maximum := capturedAt.UTC().Add(48 * time.Hour).Format("2006-01-02")
+	day, _ := time.Parse("2006-01-02", minimum)
+	for ; day.Format("2006-01-02") <= maximum; day = day.AddDate(0, 0, 1) {
+		date := day.Format("2006-01-02")
+		found, err := s.readTodaySourceOverflow(r, sourceID, date)
+		if err != nil {
+			return noteSourceDay{}, err
+		}
+		if found {
+			i := sort.SearchStrings(dates, date)
+			if i == len(dates) || dates[i] != date {
+				dates = append(dates, "")
+				copy(dates[i+1:], dates[i:])
+				dates[i] = date
+			}
+		}
+	}
+	var selected noteSourceDay
+	for _, date := range dates {
 		if date < minimum || date > maximum {
 			continue
 		}

@@ -3,6 +3,7 @@ package durable
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -10,10 +11,9 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 )
 
-// This is a regression for the current schema's bounded format. When the
-// format is replaced, replace the failed-save assertion with continuation
-// coverage; never weaken the rollback and interruption checks.
-func TestTodayCapacityFailureRollsBackAndErasureResumes(t *testing.T) {
+// A rejected queue generation must roll back its source sighting and Today
+// update, and interrupted erasure must resume before reads are admitted.
+func TestNoteWorkGenerationFailureRollsBackAndErasureResumes(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	ctx := context.Background()
 	path, key := durableTestPath(t), durableTestKey(t, 0xb4)
@@ -36,17 +36,37 @@ func TestTodayCapacityFailureRollsBackAndErasureResumes(t *testing.T) {
 			t.Fatalf("save day %d: %v", i+1, err)
 		}
 	}
-	rejected := first.AddDate(0, 0, maxTodaySourceDates)
+	if err := s.Update(ctx, func(tx *Tx) error {
+		tx.mu.Lock()
+		defer tx.mu.Unlock()
+		bucket, err := tx.noteWorkBucketLocked(source.ContentID(), first.Format("2006-01-02"))
+		if err != nil {
+			return err
+		}
+		defer clear(bucket.key)
+		if !bucket.found {
+			return ErrCorrupt
+		}
+		bucket.record.Items[bucket.index].Generation = ^uint64(0)
+		return tx.writeNoteWorkBucketLocked(bucket)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, found, err := s.GetTodaySnapshot(ctx, first.Format("2006-01-02"))
+	if err != nil || !found {
+		t.Fatal(found, err)
+	}
+	rejected := first.Add(time.Minute)
 	if err := s.SaveNoteForProcessing(ctx, source, rejected); err == nil {
-		t.Fatal("expected the current bounded reverse index to reject day 65")
+		t.Fatal("expected exhausted receipt generation to reject save")
 	}
 	page, err := s.PendingNoteWork(ctx, "", 1)
 	if err != nil || len(page.Items) != maxTodaySourceDates {
 		t.Fatalf("failed save changed pending work: %d %v", len(page.Items), err)
 	}
 	snapshot, found, err := s.GetTodaySnapshot(ctx, rejected.Format("2006-01-02"))
-	if err != nil || found {
-		t.Fatalf("failed save published Today: %+v %t %v", snapshot, found, err)
+	if err != nil || !found || !reflect.DeepEqual(before, snapshot) {
+		t.Fatalf("failed save changed Today: %t %v", found, err)
 	}
 	visit, found, err := s.ObservationSightingAt(ctx, source.ContentID(), rejected, rejected.Add(time.Nanosecond))
 	if err != nil || found {

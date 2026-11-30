@@ -33,10 +33,10 @@ import (
 )
 
 const (
-	// Schema 21 requires prepared input authority for recap recovery. Older
-	// readers cannot enforce it and are rejected before recovery or mutation.
+	// Schema 22 adds paged Today source links and note work. Older readers
+	// cannot erase or process those records and must reject the store.
 	// Existing primary and derivative payload ciphertext remains unchanged.
-	OpenSchemaVersion = 21
+	OpenSchemaVersion = 22
 	valueVersion      = 1
 	recordRevision    = 1
 	storedValueHeader = 1 + 4
@@ -148,6 +148,8 @@ type storeState struct {
 	sourceAcquisitionExhausted  atomic.Bool
 	sourceAcquisitionBulk       atomic.Uint64
 	sourceAcquisitionBulkIntent atomic.Uint64
+	sourceErasureSubscribersMu  sync.Mutex
+	sourceErasureSubscribers    map[chan struct{}]struct{}
 	// rollupZone names the zone that dates hour recaps into local day rollups.
 	rollupZone atomic.Pointer[func() string]
 }
@@ -417,7 +419,7 @@ func (s *Store) validateAndMigrate(ctx context.Context, migrationHook func() err
 	}
 	for version < OpenSchemaVersion {
 		switch version {
-		case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20:
+		case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21:
 			if err := s.migrateSchema(ctx, version, OpenSchemaVersion, migrationHook); err != nil {
 				return err
 			}
@@ -885,7 +887,7 @@ func sanitizeCallbackError(err error) error {
 	var storeErr *storage.StoreError
 	if errors.As(err, &storeErr) && storeErr != nil {
 		switch storeErr.Code {
-		case storage.Invalid, storage.Duplicate, storage.Closed, storage.Incomplete:
+		case storage.Invalid, storage.Duplicate, storage.Closed, storage.Incomplete, storage.ObservationMissing:
 			return &storage.StoreError{Code: storeErr.Code}
 		default:
 			return ErrTransaction
@@ -945,6 +947,7 @@ func (s *Store) Close() error {
 	}
 	state.closed = true
 	state.chronicleOriginClosed.Store(true)
+	state.closeSourceErasureSubscribers()
 	state.chronicleOriginCache.Store(nil)
 	state.chronicleOriginNext.Store(nil)
 	state.deletionPending.Store(false)

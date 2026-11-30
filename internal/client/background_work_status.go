@@ -204,7 +204,7 @@ func (c *Client) BackgroundWorkStatus() BackgroundWorkSnapshot {
 
 func backgroundStatusReason(reason string) string {
 	switch reason {
-	case "", "foreground", "policy", "provider_unavailable", "settings_invalid", "model_unavailable", "local_model_required", "queue_full", "timeout", "source_unavailable", "suggestions_unavailable", "suggestions_incomplete", "model_budget_exceeded", "model_refused", "model_configuration", "model_unsupported_language", "invalid_output", "local_processing_failed", "model_missing", "model_changed", "capacity", "processing_failed":
+	case "", "foreground", "policy", "provider_unavailable", "settings_invalid", "model_unavailable", "local_model_required", "queue_full", "timeout", "source_unavailable", "suggestions_unavailable", "suggestions_incomplete", "model_budget_exceeded", "model_refused", "model_configuration", "model_unsupported_language", "invalid_output", "local_processing_failed", "model_missing", "model_changed", "capacity", "processing_failed", "storage_corrupt", "storage_closed", "storage_incomplete", "storage_invalid", "storage_transaction", "storage_unavailable":
 		return reason
 	default:
 		return "processing_failed"

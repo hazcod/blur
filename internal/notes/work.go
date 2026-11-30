@@ -14,8 +14,8 @@ type PendingWork struct {
 	ReceiptID  string    `json:"receipt_id,omitempty"`
 }
 
-// PendingWorkPage bounds a read by source records. A source can contain up to
-// the existing per-source Today-date limit of work items.
+// PendingWorkPage bounds a read by encrypted source records; continuation may
+// include additional year records for the same source.
 type PendingWorkPage struct {
 	Items []PendingWork
 	Next  string

@@ -76,3 +76,65 @@ func readClosedChronicleHour(ctx context.Context, reader closedHourReader, start
 	}
 	return chronicle.Hour{}, chronicle.ErrEvidenceChanged
 }
+
+// chronicleRecoveryCursor rotates over the previous day in small batches. Its
+// position is deliberately process-local: after restart it safely starts again
+// from authenticated evidence, without keeping private metadata in a journal.
+type chronicleRecoveryCursor struct {
+	next time.Time
+}
+
+const chronicleRecoveryBatch = 4
+const chronicleRecoveryInterval = 5 * time.Minute
+
+func (c *chronicleRecoveryCursor) recover(ctx context.Context, now time.Time, reader closedHourReader, scheduler closedHourScheduler) {
+	if ctx == nil || reader == nil || scheduler == nil || !scheduler.BackgroundSummariesEnabled() {
+		return
+	}
+	current := now.UTC().Truncate(time.Hour)
+	oldest := current.Add(-maxChronicleRecoveryHours * time.Hour)
+	if c.next.Before(oldest) || !c.next.Before(current) {
+		c.next = oldest
+	}
+	for i := 0; i < chronicleRecoveryBatch && c.next.Before(current); i++ {
+		if ctx.Err() != nil || !scheduler.BackgroundSummariesEnabled() {
+			return
+		}
+		start := c.next
+		hour, err := readClosedChronicleHour(ctx, reader, start)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			slog.Warn("chronicle recovery skipped", "result", "evidence_unavailable")
+			c.next = start.Add(time.Hour)
+			continue
+		}
+		if len(hour.Evidence) > 0 {
+			err = scheduler.ScheduleClosedHour(ctx, hour)
+			if errors.Is(err, chronicle.ErrWorkerBusy) || errors.Is(err, chronicle.ErrWorkerDisabled) || ctx.Err() != nil {
+				return
+			}
+			if err != nil && !errors.Is(err, chronicle.ErrWorkerDuplicate) {
+				slog.Debug("chronicle recovery hour skipped", "result", "not_scheduled")
+			}
+		}
+		c.next = start.Add(time.Hour)
+	}
+}
+
+func runChronicleRecovery(ctx context.Context, reader closedHourReader, scheduler closedHourScheduler) {
+	ticker := time.NewTicker(chronicleRecoveryInterval)
+	defer ticker.Stop()
+	var cursor chronicleRecoveryCursor
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			passCtx, cancel := context.WithTimeout(ctx, chronicleRecoveryTimeout)
+			cursor.recover(passCtx, now, reader, scheduler)
+			cancel()
+		}
+	}
+}

@@ -386,6 +386,12 @@ func (tx *Tx) eraseSourceStep(journal *sourceErasure) (bool, error) {
 		}
 	case 7:
 		tx.mu.Lock()
+		workDrained, workErr := tx.removeNoteWorkBatchLocked(sourceID, 1)
+		tx.mu.Unlock()
+		if workErr != nil || !workDrained {
+			return false, workErr
+		}
+		tx.mu.Lock()
 		unlinkErr := tx.removeMeetingSourceLocked(sourceID)
 		tx.mu.Unlock()
 		if unlinkErr != nil {
