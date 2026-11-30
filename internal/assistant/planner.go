@@ -448,6 +448,32 @@ func detectTimeKind(ws []word) bool {
 	return hasWord(ws, "spent", "spend", "spending") && hasWord(ws, "time", "hours", "minutes", "hrs")
 }
 
+// readingHistoryVerb finds the action in a personal reading-history question.
+// It leaves a second "read" in the subject (e.g. read receipts) searchable.
+func readingHistoryVerb(ws []word) int {
+	if len(ws) < 4 || ws[0].s != "what" {
+		return -1
+	}
+	switch ws[1].s {
+	case "did", "have", "was", "were", "am", "are":
+	default:
+		return -1
+	}
+	if ws[2].s != "i" && ws[2].s != "we" {
+		return -1
+	}
+	for i := 3; i < len(ws) && i < 7; i++ {
+		switch ws[i].s {
+		case "read", "reading":
+			return i
+		case "just", "recently", "last", "been", "actually":
+		default:
+			return -1
+		}
+	}
+	return -1
+}
+
 func detectCaptureKind(ws []word) bool {
 	if hasWord(ws, "capture", "captured", "captures", "capturing") {
 		return true

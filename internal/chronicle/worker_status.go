@@ -91,8 +91,10 @@ func workerErrorCode(err error) string {
 		return "source_unavailable"
 	case errors.Is(err, model.ErrAppleBudget), errors.Is(err, model.ErrOllamaBudget):
 		return "model_budget_exceeded"
-	case errors.Is(err, model.ErrAppleResponse), errors.Is(err, model.ErrOllamaResponse), errors.Is(err, ErrInvalid):
+	case errors.Is(err, model.ErrAppleResponse), errors.Is(err, model.ErrAppleInvalidOutput), errors.Is(err, model.ErrOllamaResponse), errors.Is(err, ErrInvalid):
 		return "invalid_output"
+	case errors.Is(err, model.ErrAppleUnsupportedLanguage):
+		return "model_unsupported_language"
 	case errors.Is(err, model.ErrAppleRefused):
 		return "model_refused"
 	case errors.Is(err, model.ErrAppleConfig):

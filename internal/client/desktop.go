@@ -32,6 +32,9 @@ import (
 	"github.com/hazcod/blur/internal/power"
 	"github.com/hazcod/blur/internal/preferences"
 	"github.com/hazcod/blur/internal/reminders"
+	"github.com/hazcod/blur/internal/search"
+	"github.com/hazcod/blur/internal/storage"
+	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/tasks"
 	"github.com/hazcod/blur/internal/today"
 )
@@ -1216,7 +1219,7 @@ func (d *desktop) askMemoryWithDraftRevision(quickDraftRevision uint64) {
 				}
 				d.resizeQuickPanel(d.quickPanelExpanded())
 			}
-			slog.Debug("assistant request completed", "surface", surface, "elapsed_ms", time.Since(started).Milliseconds(), "ok", err == nil, "source_count", len(result.Sources), "direct", result.Direct, "plan_kind", result.Plan.Kind, "generation_issue", result.GenerationIssue)
+			slog.Debug("assistant request completed", "surface", surface, "elapsed_ms", time.Since(started).Milliseconds(), "ok", err == nil, "source_count", len(result.Sources), "direct", result.Direct, "plan_kind", result.Plan.Kind, "generation_issue", result.GenerationIssue, "failure_kind", askFailureKind(err))
 			d.app.RequestUpdate()
 		})
 	}()
@@ -1269,7 +1272,17 @@ func askErrorMessage(err error, configuredProvider ...string) string {
 	apple := len(configuredProvider) > 0 && configuredProvider[0] == ProviderApple
 	switch {
 	case errors.Is(err, ErrMemoryChanging):
-		return "Memory is being pruned. Try your question again in a moment."
+		return "Memory changed or is busy. Try your question again in a moment."
+	case errors.Is(err, durable.ErrDeletionPending):
+		return "Memory deletion is still being completed. Try your question again shortly."
+	case errors.Is(err, search.ErrIndexUnavailable):
+		return "Memory search is temporarily unavailable. Try again shortly."
+	case errors.Is(err, search.ErrIndexBudget):
+		return "Memory search reached its limit. Try a shorter date range or a more specific question."
+	case errors.Is(err, search.ErrIndexCorrupt):
+		return "Memory search could not read its index. Try again or check Blur's storage status."
+	case errors.Is(err, context.Canceled):
+		return "Ask was cancelled. Try your question again."
 	case errors.Is(err, assistant.ErrAskUnavailable):
 		if remote {
 			return "AI is not ready for this question. Review the provider and Remote Ask permissions in Settings. You can still search saved sources without AI."
@@ -1292,7 +1305,7 @@ func askErrorMessage(err error, configuredProvider ...string) string {
 		return "That question and its matching evidence are too large. Try a shorter question."
 	case errors.Is(err, model.ErrOllamaUnavailable):
 		return "Ollama is unavailable. Make sure it’s running and the selected model is installed in Settings."
-	case errors.Is(err, model.ErrOllamaResponse), errors.Is(err, model.ErrAppleResponse), errors.Is(err, model.ErrCompatibleResponse), errors.Is(err, assistant.ErrGeneratorResponse), errors.Is(err, assistant.ErrAnswer):
+	case errors.Is(err, model.ErrOllamaResponse), errors.Is(err, model.ErrAppleResponse), errors.Is(err, model.ErrAppleInvalidOutput), errors.Is(err, model.ErrCompatibleResponse), errors.Is(err, assistant.ErrGeneratorResponse), errors.Is(err, assistant.ErrAnswer):
 		if remote {
 			return "The configured provider returned an answer Blur couldn’t verify. Try again or choose another model."
 		}
@@ -1303,22 +1316,54 @@ func askErrorMessage(err error, configuredProvider ...string) string {
 	case errors.Is(err, model.ErrCompatibleUnavailable):
 		return "The configured AI endpoint is unavailable. Check its address and connection in Settings."
 	case errors.Is(err, context.DeadlineExceeded):
-		if remote {
-			return "The configured provider took too long to answer. Check the endpoint in Settings, then try again."
-		}
-		if apple {
-			return "Apple’s on-device model took too long to answer. Try again or check Apple Intelligence in Settings."
-		}
-		return "Ollama took too long to answer. Check that the selected model is loaded, then try again."
+		return "That request took too long. Try a shorter question or a narrower search."
 	default:
-		if remote {
-			return "Could not answer from local memory. Check the configured provider in Settings or try a shorter question."
-		}
-		if apple {
-			return "Could not answer with Apple’s on-device model. Try a shorter question or check Apple Intelligence in Settings."
-		}
-		return "Could not answer from local memory. Try a shorter question or check Ollama in Settings."
+		return "Blur could not answer that question. Try again or search your saved sources."
+
 	}
+}
+
+// askFailureKind contains only fixed, non-sensitive categories; errors may
+// include source text or paths and must never be logged directly.
+func askFailureKind(err error) string {
+	switch {
+	case err == nil:
+		return "none"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, ErrMemoryChanging):
+		return "memory_changing"
+	case errors.Is(err, durable.ErrDeletionPending):
+		return "deletion_pending"
+	case errors.Is(err, search.ErrIndexUnavailable):
+		return "index_unavailable"
+	case errors.Is(err, search.ErrIndexBudget):
+		return "index_budget"
+	case errors.Is(err, search.ErrIndexCorrupt):
+		return "index_corrupt"
+	case errors.Is(err, assistant.ErrContext):
+		return "context"
+	case errors.Is(err, assistant.ErrTokenBudget), errors.Is(err, model.ErrAppleBudget):
+		return "token_budget"
+	case errors.Is(err, assistant.ErrAskUnavailable), errors.Is(err, model.ErrAppleUnavailable), errors.Is(err, model.ErrOllamaUnavailable), errors.Is(err, model.ErrCompatibleUnavailable):
+		return "provider_unavailable"
+	case errors.Is(err, model.ErrAppleRefused):
+		return "provider_refused"
+	case errors.Is(err, model.ErrAppleUnsupportedLanguage):
+		return "unsupported_language"
+	case errors.Is(err, model.ErrOllamaResponse), errors.Is(err, model.ErrAppleResponse), errors.Is(err, model.ErrAppleInvalidOutput), errors.Is(err, model.ErrCompatibleResponse), errors.Is(err, assistant.ErrGeneratorResponse), errors.Is(err, assistant.ErrAnswer):
+		return "invalid_response"
+	}
+	var classified storage.SafeFailureClassifier
+	if errors.As(err, &classified) {
+		switch classified.SafeFailureCode() {
+		case "corrupt", "closed", "incomplete", "invalid", "transaction", "unavailable":
+			return "storage_" + classified.SafeFailureCode()
+		}
+	}
+	return "unknown"
 }
 
 func askResultUsesSource(result *assistant.Result, sourceID string) bool {

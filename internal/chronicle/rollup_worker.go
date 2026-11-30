@@ -192,7 +192,7 @@ func (w *Worker) ProcessRollups(ctx context.Context) error {
 }
 
 func (w *Worker) recordRollupError(err error) {
-	if err != nil && !errors.Is(err, model.ErrBackgroundPreempted) {
+	if err != nil && !errors.Is(err, model.ErrBackgroundPreempted) && !errors.Is(err, context.Canceled) && !errors.Is(err, ErrGenerationSuperseded) {
 		w.logger.Warn("chronicle rollup failed", "result", "failed", "code", workerErrorCode(err))
 	}
 	w.recordAttempt(err)

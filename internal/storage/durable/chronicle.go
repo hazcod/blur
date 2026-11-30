@@ -61,16 +61,16 @@ func (s *Store) putChronicle(ctx context.Context, summary chronicle.Summary, rec
 		} else if pending && j.Hours {
 			return errChronicleErasurePending
 		}
-		if receipt == nil {
-			// A direct writer supplies no acquisition evidence. After an
-			// explicit erasure, retained sources alone cannot authorize
-			// rebuilding the deleted hour.
-			epochs, err := s.chronicleRecoveryEpochsReader(tx.writer, summary.HourID)
-			if err != nil {
+		epochs, err := s.chronicleRecoveryEpochsReader(tx.writer, summary.HourID)
+		if err != nil {
+			return err
+		}
+		p, _ := ctx.Value(preparedChronicleKey{}).(*preparedChronicleEvidence)
+		// Generated summaries require prepared input authority even before an
+		// explicit hour erasure: a source may have been deleted and recreated.
+		if receipt != nil || epochs.required() || p != nil {
+			if err := s.validatePreparedChronicle(tx.writer, summary, p, epochs); err != nil {
 				return err
-			}
-			if epochs.required() {
-				return chronicle.ErrGenerationSuperseded
 			}
 		}
 		var followUpAt time.Time

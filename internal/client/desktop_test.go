@@ -339,7 +339,7 @@ func TestAskErrorMessageGivesUsefulLocalRecovery(t *testing.T) {
 	if got := askErrorMessage(model.ErrOllamaResponse); got != "Ollama returned an answer Blur couldn’t verify. Try a different local model or update it." {
 		t.Fatalf("invalid response guidance = %q", got)
 	}
-	if got := askErrorMessage(errors.New("transport details must stay private")); got != "Could not answer from local memory. Try a shorter question or check Ollama in Settings." {
+	if got := askErrorMessage(errors.New("transport details must stay private")); got != "Blur could not answer that question. Try again or search your saved sources." {
 		t.Fatalf("generic failure leaked or misreported: %q", got)
 	}
 }
@@ -351,7 +351,7 @@ func TestAskErrorMessageGivesProviderNeutralRemoteRecovery(t *testing.T) {
 	if got := askErrorMessage(model.ErrCompatibleUnavailable, ProviderOpenAICompatible); got != "The configured AI endpoint is unavailable. Check its address and connection in Settings." {
 		t.Fatalf("compatible endpoint recovery = %q", got)
 	}
-	if got := askErrorMessage(errors.New("private transport details"), ProviderOpenAICompatible); !strings.Contains(got, "configured provider in Settings") {
+	if got := askErrorMessage(errors.New("private transport details"), ProviderOpenAICompatible); !strings.Contains(got, "search your saved sources") {
 		t.Fatalf("compatible generic recovery is not actionable: %q", got)
 	}
 }

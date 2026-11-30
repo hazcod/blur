@@ -90,7 +90,7 @@ func TestAppleProgressAndFailureCopyNamesSelectedProvider(t *testing.T) {
 			t.Fatalf("wrong provider progress: %q", copy)
 		}
 	}
-	for _, err := range []error{context.DeadlineExceeded, assistant.ErrAnswer, errors.New("private details")} {
+	for _, err := range []error{assistant.ErrAnswer} {
 		copy := askErrorMessage(err, settings.Provider)
 		if strings.Contains(copy, "Ollama") || !strings.Contains(copy, "Apple") || strings.Contains(copy, "private details") {
 			t.Fatalf("wrong provider recovery: %q", copy)

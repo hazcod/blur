@@ -73,6 +73,9 @@ func (s *Store) BeginCapture(ctx context.Context, header capture.CaptureHeader) 
 		if err := tx.checkCaptureAdmissionLocked(header); err != nil {
 			return err
 		}
+		if err := tx.checkReplicaCaptureAdmissionLocked(ctx, header); err != nil {
+			return err
+		}
 		if _, found, err := s.captureReceiptReader(tx.writer, header.CaptureID()); err != nil {
 			return err
 		} else if found {
@@ -117,6 +120,9 @@ func (s *Store) AppendCaptureParts(ctx context.Context, header capture.CaptureHe
 			return &storage.StoreError{Code: storage.Invalid}
 		}
 		err = s.captureUpdate(ctx, func(tx *Tx) error {
+			if err := tx.checkReplicaCaptureAdmissionLocked(ctx, header); err != nil {
+				return err
+			}
 			stage, err := tx.captureOpenStageLocked(header, headerBytes)
 			if err != nil {
 				return err

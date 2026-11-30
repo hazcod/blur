@@ -461,6 +461,22 @@ func (r sourceVerifiedRepository) PutChronicleGeneration(ctx context.Context, su
 	return r.putChronicleVerified(ctx, summary, func() error { return inner.PutChronicleGeneration(ctx, summary, receipt) })
 }
 
+func (r sourceVerifiedRepository) PrepareChronicleEvidence(ctx context.Context, receipt chronicle.GenerationReceipt, evidence []chronicle.Evidence) ([]chronicle.Evidence, any, error) {
+	inner, ok := r.inner.(chronicle.PreparedGenerationRepository)
+	if !ok {
+		return nil, nil, chronicle.ErrWorkerUnavailable
+	}
+	return inner.PrepareChronicleEvidence(ctx, receipt, evidence)
+}
+
+func (r sourceVerifiedRepository) PutPreparedChronicle(ctx context.Context, summary chronicle.Summary, receipt chronicle.GenerationReceipt, authority any) error {
+	inner, ok := r.inner.(chronicle.PreparedGenerationRepository)
+	if !ok {
+		return chronicle.ErrWorkerUnavailable
+	}
+	return r.putChronicleVerified(ctx, summary, func() error { return inner.PutPreparedChronicle(ctx, summary, receipt, authority) })
+}
+
 func (r sourceVerifiedRepository) PutChronicle(ctx context.Context, summary chronicle.Summary) error {
 	return r.putChronicleVerified(ctx, summary, func() error { return r.inner.PutChronicle(ctx, summary) })
 }

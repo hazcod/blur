@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"github.com/hazcod/blur/internal/storage"
+	"time"
 )
 
 // memoryReadPublication binds loaded values to both Client mutations and the
@@ -11,6 +12,32 @@ type memoryReadPublication struct {
 	memoryEpoch uint64
 	fence       storage.ReadPublicationFence
 	epoch       uint64
+}
+
+// validateAskRead retries only the original token in background Ask work. A
+// failed TryRLock can mean contention or an invalid epoch; preserving the token
+// ensures a later success cannot re-authorize evidence after an erasure.
+func (r memoryReadPublication) validateAskRead(ctx context.Context, c *Client) bool {
+	if ctx == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	for {
+		if ctx.Err() != nil {
+			return false
+		}
+		if r.publish(c, func() {}) {
+			return true
+		}
+		timer := time.NewTimer(5 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+	}
 }
 
 func (c *Client) beginMemoryPublication() (memoryReadPublication, bool) {

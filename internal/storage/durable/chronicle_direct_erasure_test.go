@@ -87,6 +87,7 @@ func publishChronicleAfterFreshVisits(ctx context.Context, s *Store, row chronic
 	if err != nil {
 		return err
 	}
+	var evidence []chronicle.Evidence
 	for _, id := range row.DependencyIDs() {
 		source, found, err := s.GetObservation(ctx, id)
 		if err != nil {
@@ -102,6 +103,15 @@ func publishChronicleAfterFreshVisits(ctx context.Context, s *Store, row chronic
 		if !ok {
 			return errors.New("fixture visit not accepted")
 		}
+		item, err := chronicle.NewEvidence(source, row.Start.Add(20*time.Minute), 1)
+		if err != nil {
+			return err
+		}
+		evidence = append(evidence, item)
 	}
-	return s.PutChronicleGeneration(ctx, row, receipt.Generation)
+	_, proof, err := s.PrepareChronicleEvidence(ctx, receipt.Generation, evidence)
+	if err != nil {
+		return err
+	}
+	return s.PutPreparedChronicle(ctx, row, receipt.Generation, proof)
 }

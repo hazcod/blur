@@ -55,6 +55,13 @@ type GenerationRepository interface {
 	PutChronicleGeneration(context.Context, Summary, GenerationReceipt) error
 }
 
+// PreparedGenerationRepository establishes input authority before inference.
+// A proof binds the model-visible source incarnations to publication.
+type PreparedGenerationRepository interface {
+	PrepareChronicleEvidence(context.Context, GenerationReceipt, []Evidence) ([]Evidence, any, error)
+	PutPreparedChronicle(context.Context, Summary, GenerationReceipt, any) error
+}
+
 type SummaryGenerator interface {
 	CountInputTokens(context.Context, Packed) (int, error)
 	Generate(context.Context, Packed, int) (Summary, error)
@@ -375,6 +382,8 @@ func (w *Worker) processAttempt(parent context.Context, packed Packed, receipts 
 			return ErrGenerationSuperseded
 		}
 	}
+	// This receipt identifies the queued request for deduplication; preparation
+	// and token admission may rebase or shrink the eventual model input.
 	input := inputReceipt(packed)
 	if receipts == nil {
 		receipts = make(map[string]time.Time, len(packed.SourceIDs))
@@ -402,6 +411,18 @@ func (w *Worker) processAttempt(parent context.Context, packed Packed, receipts 
 	capacity, err := model.RuntimeContextLimit(ctx, w.generator, model.ContextTokenLimit)
 	if err != nil {
 		return err
+	}
+	var authority any
+	if receipt != nil {
+		if prepared, ok := w.repository.(PreparedGenerationRepository); ok {
+			packed.Evidence, authority, err = prepared.PrepareChronicleEvidence(ctx, *receipt, packed.Evidence)
+			if err != nil {
+				return err
+			}
+			if !validPacked(packed) {
+				return ErrWorkerUnavailable
+			}
+		}
 	}
 	inputLimit := min(MaxEvidenceBytes, effective.MaxBackgroundTokens-MaxChronicleOutputTokens, capacity-MaxChronicleOutputTokens-model.PromptTemplateReserve)
 	if inputLimit < 1 {
@@ -461,7 +482,11 @@ func (w *Worker) processAttempt(parent context.Context, packed Packed, receipts 
 	summary.InputReceipt = input
 	summary.InputSourceIDs = append([]string(nil), packed.SourceIDs...)
 	if receipt != nil {
-		if err := w.repository.(GenerationRepository).PutChronicleGeneration(ctx, summary, *receipt); err != nil {
+		if authority != nil {
+			if err := w.repository.(PreparedGenerationRepository).PutPreparedChronicle(ctx, summary, *receipt, authority); err != nil {
+				return err
+			}
+		} else if err := w.repository.(GenerationRepository).PutChronicleGeneration(ctx, summary, *receipt); err != nil {
 			return err
 		}
 	} else if err := w.repository.PutChronicle(ctx, summary); err != nil {

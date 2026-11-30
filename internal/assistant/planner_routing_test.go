@@ -85,7 +85,7 @@ func TestDayPartsCombineWithDays(t *testing.T) {
 		{"what did I do last night", KindRecap, "last night", at(10, 20), at(11, 6)},
 		{"what did I do yesterday night", KindRecap, "yesterday night", at(10, 20), at(11, 6)},
 		{"what did I do on 8 November in the afternoon", KindRecap, "8 November afternoon", at(8, 12), at(8, 18)},
-		{"what did I read on November 9 morning", KindLookup, "9 November morning", at(9, 6), at(9, 12)},
+		{"what did I read on November 9 morning", KindCapture, "9 November morning", at(9, 6), at(9, 12)},
 		{"what did I do the afternoon of yesterday", KindRecap, "yesterday afternoon", at(10, 12), at(10, 18)},
 	}
 	for _, tt := range tests {

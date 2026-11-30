@@ -42,11 +42,7 @@ func TestChronicleGenerationFenceBindsHourAndSurvivesReopen(t *testing.T) {
 	if err := s.PutChronicleGeneration(ctx, row, receipt); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
 		t.Fatal("old receipt accepted after reopen", err)
 	}
-	fresh, err := s.BeginChronicleGeneration(ctx, row.HourID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.PutChronicleGeneration(ctx, row, fresh); err != nil {
+	if err := publishChronicleAfterFreshVisits(ctx, s, row); err != nil {
 		t.Fatal("fresh job was rejected", err)
 	}
 }

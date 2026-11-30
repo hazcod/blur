@@ -156,13 +156,14 @@ func (s *Service) AskWithHistoryModeProgress(ctx context.Context, question strin
 	return s.askWithHistoryMode(ctx, question, history, mode, progress)
 }
 
-func (s *Service) askWithHistoryMode(ctx context.Context, question string, history []Turn, mode string, progress func(DocumentProgress)) (Result, error) {
+func (s *Service) askWithHistoryMode(ctx context.Context, question string, history []Turn, mode string, progress func(DocumentProgress)) (result Result, retErr error) {
 	started := time.Now()
 	stage := "validation"
 	plan := Plan{}
 	evidenceCount := -1
+	personalFactCount := -1
 	defer func() {
-		slog.Debug("assistant Ask phase timing", "elapsed_ms", time.Since(started).Milliseconds(), "stage", stage, "plan_kind", plan.Kind, "evidence_count", evidenceCount)
+		slog.Debug("assistant Ask phase timing", "elapsed_ms", time.Since(started).Milliseconds(), "stage", stage, "plan_kind", plan.Kind, "evidence_count", evidenceCount, "personal_fact_count", personalFactCount, "ok", retErr == nil)
 	}()
 	if mode != "" && mode != "general" && mode != "memory" {
 		return Result{}, ErrContext
@@ -354,6 +355,7 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 			}
 		}
 	}
+	personalFactCount = len(personal.Facts)
 	if plan.Kind == KindGeneral {
 		if s.generator == nil || s.counter == nil {
 			return Result{}, ErrAskUnavailable

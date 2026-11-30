@@ -325,7 +325,19 @@ func (im *Importer) importCaptureSegment(ctx context.Context, key []byte, device
 			return 0, ErrFormat
 		}
 		if err := sink.ApplyReplicaCapturePart(ctx, summary, item.Publication, part); err != nil {
-			return 0, err
+			if !errors.Is(err, durable.ErrSourceDeleted) {
+				return 0, err
+			}
+			covered, checkErr := im.Store.ObservationDeletionCovers(ctx, summary.ContentID(), summary.Header().CapturedAt())
+			if checkErr != nil {
+				return 0, checkErr
+			}
+			if !covered {
+				return 0, err
+			}
+			// A committed cutoff covers this exact edition and capture time.
+			// Do not mark an unrelated newer publication as imported.
+			continue
 		}
 		if edition, found, err := sink.GetCapture(ctx, item.EditionID); err != nil {
 			return 0, err

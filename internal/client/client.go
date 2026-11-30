@@ -994,8 +994,16 @@ func (c *Client) askMemoryWithModeProgress(ctx context.Context, question string,
 	if historyStable {
 		c.recordAskedQuestion(askCtx, historyEpoch, question, result)
 	}
-	if result.Publication != nil && !result.Publication.Publish(func() {}) {
-		return assistant.Result{}, ErrMemoryChanging
+	if result.Publication != nil {
+		valid := false
+		if publication, ok := result.Publication.(*memoryAnswerPublication); ok && publication != nil {
+			valid = publication.read.validateAskRead(askCtx, publication.client)
+		} else {
+			valid = result.Publication.Publish(func() {})
+		}
+		if !valid {
+			return assistant.Result{}, ErrMemoryChanging
+		}
 	}
 	return result, nil
 }

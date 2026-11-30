@@ -164,3 +164,18 @@ func (e Evidence) valid() bool {
 	x := e.excerpt
 	return x.originalBytes > len(x.text)-len(excerptGap) && x.originalBytes <= capture.MaxObservationTextBytes && x.headEnd > 0 && x.tailStart > x.headEnd && x.tailStart < x.originalBytes && x.headEnd+len(excerptGap)+(x.originalBytes-x.tailStart) == len(x.text) && len(x.text) <= MaxEvidenceItemBytes && utf8.ValidString(x.text)
 }
+
+// MatchesSource verifies the model-visible projection against a source read
+// from authenticated storage. A multipart source ID alone does not bind its
+// text, so even structurally valid detached parts must not be trusted.
+func (e Evidence) MatchesSource(source capture.Evidence) bool {
+	if !e.valid() || source.Validate() != nil || e.SourceID() != source.SourceID() || e.AppID() != source.AppID() || e.Domain() != source.Domain() || e.CapturedPartial() != source.Truncated() || e.OriginalBytes() != len(source.Text()) {
+		return false
+	}
+	text := source.Text()
+	if e.excerpt == nil {
+		return e.Text() == text
+	}
+	x := e.excerpt
+	return x.headEnd <= len(text) && x.tailStart <= len(text) && x.text == text[:x.headEnd]+excerptGap+text[x.tailStart:]
+}

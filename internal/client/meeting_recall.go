@@ -249,7 +249,7 @@ func (c *Client) recordedContentEvidence(ctx context.Context, plan assistant.Pla
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	if !read.publish(c, func() {}) {
+	if !read.validateAskRead(ctx, c) {
 		return nil, false, ErrMemoryChanging
 	}
 	return evidence, limited, nil

@@ -79,7 +79,20 @@ func FuzzRollupWorkLifecycle(f *testing.F) {
 			}
 			id := "hour:" + at.Format("20060102T15Z")
 			r := chronicle.Summary{HourID: id, Start: at, End: at.Add(time.Hour), Text: text, SourceIDs: []string{o.ContentID()}}
-			if err := s.PutChronicleGeneration(ctx, r, receipt.Generation); err != nil {
+			e, err := chronicle.NewEvidence(o, at.Add(time.Minute), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, proof, err := s.PrepareChronicleEvidence(ctx, receipt.Generation, []chronicle.Evidence{e})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if proof == nil {
+				err = s.PutChronicleGeneration(ctx, r, receipt.Generation)
+			} else {
+				err = s.PutPreparedChronicle(ctx, r, receipt.Generation, proof)
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			live[id] = input{at, o.ContentID()}

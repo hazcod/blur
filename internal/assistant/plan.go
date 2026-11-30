@@ -240,6 +240,10 @@ func planQuestion(question string, now time.Time, apps []KnownApp, searchMode bo
 	}
 	question = maskTechnicalSubjects(question, plan.TechnicalSubjects)
 	ws := splitWords(question)
+	readingVerb := -1
+	if !searchMode {
+		readingVerb = readingHistoryVerb(ws)
+	}
 	scopeQuestion := question
 	if !searchMode {
 		if grammar, _, maskErr := searchGrammar(question); maskErr == nil {
@@ -350,7 +354,12 @@ func planQuestion(question string, now time.Time, apps []KnownApp, searchMode bo
 		plan.MatchOnly = true
 	}
 	if strings.TrimSpace(question) != "" {
-		plan.Terms, err = planTerms(question, consumed, !scope.IsZero() && !plan.EventTime)
+		termsQuestion := question
+		if readingVerb >= 0 {
+			verb := ws[readingVerb]
+			termsQuestion = question[:verb.start] + strings.Repeat(" ", verb.end-verb.start) + question[verb.end:]
+		}
+		plan.Terms, err = planTerms(termsQuestion, consumed, !scope.IsZero() && !plan.EventTime)
 	}
 	if err != nil {
 		return Plan{}, err
@@ -363,9 +372,16 @@ func planQuestion(question string, now time.Time, apps []KnownApp, searchMode bo
 			return Plan{}, err
 		}
 	}
+	// A topic attached to reading history remains a topic lookup; never
+	// fall back to unrelated recent captures when the requested topic misses.
+	if readingVerb >= 0 && len(plan.Terms) > 0 {
+		plan.MatchOnly = true
+	}
 	switch {
 	case plan.WholeDocument:
 		plan.Kind = KindLookup
+	case readingVerb >= 0 && len(plan.Terms) == 0:
+		plan.Kind = KindCapture
 	case detectTimeKind(ws):
 		plan.Kind = KindTime
 		// Time-query grammar is not an activity subject. Keep project/topic

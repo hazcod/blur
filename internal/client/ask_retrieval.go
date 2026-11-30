@@ -675,7 +675,7 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 			break
 		}
 	}
-	if topicReadActive && !topicRead.publish(c, func() {}) {
+	if topicReadActive && !topicRead.validateAskRead(ctx, c) {
 		return assistant.Retrieval{}, ErrMemoryChanging
 	}
 	return retrieval, nil
@@ -1494,7 +1494,7 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 		if err != nil || !handled || out.Publication != nil {
 			return
 		}
-		if !read.publish(c, func() {}) {
+		if !read.validateAskRead(ctx, c) {
 			out, handled, err = assistant.DirectAnswer{}, false, ErrMemoryChanging
 			return
 		}

@@ -266,6 +266,8 @@ func backgroundWorkProblem(code string) string {
 		return "The model could not process a source or returned an unusable result. Saved text is still available."
 	case "model_refused":
 		return "The local model declined this request. Saved text remains available in Search."
+	case "model_unsupported_language":
+		return "The local model does not support a language in this request. Saved text remains available in Search."
 	case "model_configuration":
 		return "The model could not use this request format. Check the saved model below; saved text remains available in Search."
 	case "source_unavailable":
