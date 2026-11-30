@@ -197,9 +197,16 @@ func (s *Service) captureDocumentCurrent(ctx context.Context) (bool, HealthState
 	}
 	now := time.Now()
 	if s.activity != nil && receipt.SourceID != "" {
-		segments, err := s.activity.Apply(activity.Event{Kind: activity.Seen, Monotonic: now.Sub(s.activityEpoch).Nanoseconds(), Wall: now.UTC(), SourceID: receipt.SourceID, AppID: summary.Header().AppID(), Domain: summary.Header().Domain()})
+		segments, err := s.applyAcquiredActivity(writeCtx, activity.Event{Kind: activity.Seen, Monotonic: now.Sub(s.activityEpoch).Nanoseconds(), Wall: now.UTC(), SourceID: receipt.SourceID, AppID: summary.Header().AppID(), Domain: summary.Header().Domain()})
+		if errors.Is(err, capture.ErrSourceAcquisitionSuperseded) {
+			return true, HealthUnchanged, false, nil
+		}
+		if err != nil && ctx.Err() != nil {
+			return true, HealthStorageError, false, ctx.Err()
+		}
 		if err == nil {
 			s.enqueueActivity(segments)
+			s.activeActivityFence = activitySourceFence{fence: s.documentFence, fenced: s.documentFenced}
 			if err := s.flushPendingActivity(ctx); err != nil {
 				return true, HealthStorageError, false, activityWriteError(ctx, err)
 			}

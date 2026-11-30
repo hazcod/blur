@@ -275,3 +275,60 @@ func TestSourceAcquisitionBulkErasureCancellationWhileWaitingForPublication(t *t
 		t.Fatal("cancelled wait left acquisition blocked")
 	}
 }
+
+func TestAcquiredActivityWaitsForOrdinaryStoreContention(t *testing.T) {
+	ctx := context.Background()
+	s := openReplicaTestStore(t)
+	fence, ok := s.TrySourceAcquisitionFence()
+	if !ok {
+		t.Fatal("could not acquire source fence")
+	}
+	locked, release := make(chan struct{}), make(chan struct{})
+	updateDone := make(chan error, 1)
+	go func() { updateDone <- s.Update(ctx, func(*Tx) error { close(locked); <-release; return nil }) }()
+	<-locked
+	engine := activity.New(activity.Config{})
+	applied := make(chan error, 1)
+	go func() {
+		_, err := s.TryApplyAcquiredActivity(capture.WithSourceAcquisitionFence(ctx, fence), engine, activity.Event{Kind: activity.Seen, Monotonic: 1, Wall: time.Now(), AppID: "reader.app"})
+		applied <- err
+	}()
+	select {
+	case err := <-applied:
+		close(release)
+		<-updateDone
+		t.Fatalf("ordinary contention rejected capture: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-updateDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-applied; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAcquiredActivityContentionHonorsCancellation(t *testing.T) {
+	s := openReplicaTestStore(t)
+	fence, ok := s.TrySourceAcquisitionFence()
+	if !ok {
+		t.Fatal("could not acquire source fence")
+	}
+	locked, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- s.Update(context.Background(), func(*Tx) error { close(locked); <-release; return nil })
+	}()
+	<-locked
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := s.TryApplyAcquiredActivity(capture.WithSourceAcquisitionFence(ctx, fence), activity.New(activity.Config{}), activity.Event{Kind: activity.Seen, Monotonic: 1, Wall: time.Now(), AppID: "reader.app"})
+	close(release)
+	if updateErr := <-done; updateErr != nil {
+		t.Fatal(updateErr)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled admission = %v", err)
+	}
+}

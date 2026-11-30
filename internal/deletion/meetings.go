@@ -24,6 +24,11 @@ func (s *Service) DeleteMeeting(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	releaseAcquisition, err := s.beginSourceAcquisitionErasure(ctx)
+	if err != nil {
+		return err
+	}
+	defer releaseAcquisition()
 	store, ok := s.store.(meetingDeleter)
 	if !ok {
 		return ErrUnavailable

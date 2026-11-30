@@ -70,6 +70,11 @@ func (s *Service) ForgetCaptureFamily(ctx context.Context, familyID string, cuto
 	if ctx == nil || s == nil || s.store == nil {
 		return 0, ErrInvalid
 	}
+	release, err := s.beginSourceAcquisitionErasure(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
 	store, ok := s.store.(captureFamilyDeleter)
 	if !ok {
 		return 0, ErrUnavailable

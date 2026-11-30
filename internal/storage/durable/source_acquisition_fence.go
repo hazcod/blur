@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hazcod/blur/internal/activity"
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/storage"
 )
@@ -25,6 +26,66 @@ func (s *Store) TrySourceAcquisitionFence() (capture.SourceAcquisitionFence, boo
 		return capture.SourceAcquisitionFence{}, false
 	}
 	return state.sourceAcquisitionDomain.Fence(epoch), true
+}
+
+// TryApplyAcquiredActivity orders a capture's in-memory effect with source
+// erasure. It only calls the bounded activity engine, never caller callbacks or
+// storage, while holding the publication fence.
+func (s *Store) TryApplyAcquiredActivity(ctx context.Context, engine *activity.Engine, event activity.Event) ([]activity.Segment, error) {
+	fence, ok := capture.SourceAcquisitionFenceFrom(ctx)
+	if !ok || s == nil || s.state == nil || engine == nil {
+		return nil, capture.ErrSourceAcquisitionSuperseded
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	state := s.state
+	delay := time.Millisecond
+	timer := time.NewTimer(delay)
+	if !timer.Stop() {
+		<-timer.C
+	}
+	defer timer.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if state.chronicleOriginClosed.Load() || state.deletionPending.Load() || state.sourceAcquisitionExhausted.Load() || state.sourceAcquisitionBulk.Load() != 0 || state.sourceAcquisitionBulkIntent.Load() != 0 || !fence.Matches(state.sourceAcquisitionDomain, state.sourceAcquisitionEpoch.Load()) {
+			return nil, capture.ErrSourceAcquisitionSuperseded
+		}
+		if state.mu.TryRLock() {
+			if state.closed || state.db == nil {
+				state.mu.RUnlock()
+				return nil, capture.ErrSourceAcquisitionSuperseded
+			}
+			if state.publicationMu.TryRLock() {
+				if state.deletionPending.Load() || state.sourceAcquisitionExhausted.Load() || state.sourceAcquisitionBulk.Load() != 0 || state.sourceAcquisitionBulkIntent.Load() != 0 || !fence.Matches(state.sourceAcquisitionDomain, state.sourceAcquisitionEpoch.Load()) {
+					state.publicationMu.RUnlock()
+					state.mu.RUnlock()
+					return nil, capture.ErrSourceAcquisitionSuperseded
+				}
+				if err := ctx.Err(); err != nil {
+					state.publicationMu.RUnlock()
+					state.mu.RUnlock()
+					return nil, err
+				}
+				segments, err := engine.Apply(event)
+				state.publicationMu.RUnlock()
+				state.mu.RUnlock()
+				return segments, err
+			}
+			state.mu.RUnlock()
+		}
+		timer.Reset(delay)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+		if delay < 16*time.Millisecond {
+			delay *= 2
+		}
+	}
 }
 
 func (tx *Tx) markSourceErasure() {

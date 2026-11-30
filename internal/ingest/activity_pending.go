@@ -2,10 +2,17 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"reflect"
 
 	"github.com/hazcod/blur/internal/activity"
+	"github.com/hazcod/blur/internal/capture"
 )
+
+type activitySourceFence struct {
+	fence  capture.SourceAcquisitionFence
+	fenced bool
+}
 
 // The outbox may sit behind the same policy admission adapter as captures.
 // Stage success means durable acceptance; final writes acknowledge atomically.
@@ -38,6 +45,18 @@ func (s *Service) removePendingActivityHead() {
 	copy(s.pendingActivity, s.pendingActivity[1:])
 	s.pendingActivity[len(s.pendingActivity)-1] = activity.Segment{}
 	s.pendingActivity = s.pendingActivity[:len(s.pendingActivity)-1]
+	if len(s.pendingActivityFences) > 0 {
+		copy(s.pendingActivityFences, s.pendingActivityFences[1:])
+		s.pendingActivityFences[len(s.pendingActivityFences)-1] = activitySourceFence{}
+		s.pendingActivityFences = s.pendingActivityFences[:len(s.pendingActivityFences)-1]
+	}
+}
+
+func (s *Service) pendingActivityContext(ctx context.Context) context.Context {
+	if len(s.pendingActivityFences) > 0 && s.pendingActivityFences[0].fenced {
+		return capture.WithSourceAcquisitionFence(ctx, s.pendingActivityFences[0].fence)
+	}
+	return ctx
 }
 
 func (s *Service) flushPendingActivity(ctx context.Context) error {
@@ -49,7 +68,11 @@ func (s *Service) flushPendingActivity(ctx context.Context) error {
 		// At most one Engine.Apply batch remains in memory in the real capture
 		// loop. A staging failure stops before any subsequent Apply or capture.
 		for len(s.pendingActivity) > 0 {
-			if err := journal.StageActivitySegment(ctx, s.pendingActivity[0]); err != nil {
+			if err := journal.StageActivitySegment(s.pendingActivityContext(ctx), s.pendingActivity[0]); err != nil {
+				if errors.Is(err, capture.ErrSourceAcquisitionSuperseded) {
+					s.removePendingActivityHead()
+					continue
+				}
 				if !isPermanentActivityWriteError(err) {
 					s.logger.Error("encrypted activity staging failed", "operation", "activity", "result", safeActivityWriteResult(err))
 					return err
@@ -113,7 +136,11 @@ func (s *Service) flushPendingActivity(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := s.activitySink.PutActivitySegment(ctx, s.pendingActivity[0]); err != nil {
+		if err := s.activitySink.PutActivitySegment(s.pendingActivityContext(ctx), s.pendingActivity[0]); err != nil {
+			if errors.Is(err, capture.ErrSourceAcquisitionSuperseded) {
+				s.removePendingActivityHead()
+				continue
+			}
 			if !isPermanentActivityWriteError(err) {
 				s.logger.Error("encrypted activity write failed", "operation", "activity", "result", safeActivityWriteResult(err), "retry_pending", len(s.pendingActivity))
 				return err

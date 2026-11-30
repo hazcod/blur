@@ -196,6 +196,15 @@ func (s *nativeCaptureCommitSink) TrySourceAcquisitionFence() (capture.SourceAcq
 	return capture.SourceAcquisitionFence{}, false
 }
 
+func (s *nativeCaptureCommitSink) TryApplyAcquiredActivity(ctx context.Context, engine *activity.Engine, event activity.Event) ([]activity.Segment, error) {
+	if s != nil {
+		if store, ok := s.store.(*durable.Store); ok {
+			return store.TryApplyAcquiredActivity(ctx, engine, event)
+		}
+	}
+	return nil, capture.ErrSourceAcquisitionSuperseded
+}
+
 func (*nativeCaptureCommitSink) UseChronicleSnapshotClock() {}
 
 func (s *nativeCaptureCommitSink) TryChronicleAcquisitionNow() (time.Time, chronicle.AcquisitionReceipt, bool) {

@@ -84,6 +84,19 @@ func sourceAcquisition(ctx context.Context, sink ObservationSink) (context.Conte
 	return capture.WithSourceAcquisitionFence(ctx, fence), fence, true, true
 }
 
+func (s *Service) applyAcquiredActivity(ctx context.Context, event activity.Event) ([]activity.Segment, error) {
+	if _, fenced := capture.SourceAcquisitionFenceFrom(ctx); fenced {
+		owner, ok := s.sink.(interface {
+			TryApplyAcquiredActivity(context.Context, *activity.Engine, activity.Event) ([]activity.Segment, error)
+		})
+		if !ok {
+			return nil, capture.ErrSourceAcquisitionSuperseded
+		}
+		return owner.TryApplyAcquiredActivity(ctx, s.activity, event)
+	}
+	return s.activity.Apply(event)
+}
+
 type ActivitySink interface {
 	EncryptedAtRest() bool
 	PutActivitySegment(context.Context, activity.Segment) error
@@ -107,6 +120,8 @@ type Service struct {
 	activitySink           ActivitySink
 	activityEpoch          time.Time
 	pendingActivity        []activity.Segment
+	pendingActivityFences  []activitySourceFence
+	activeActivityFence    activitySourceFence
 	activityReplay         bool
 	onChange               func()
 	onObservation          func(capture.SanitizedObservation, time.Time)
@@ -325,6 +340,7 @@ func (s *Service) closeActivitySession() error {
 		return ErrActivityFailed
 	}
 	s.enqueueActivity(segments)
+	s.activeActivityFence = activitySourceFence{}
 	if err := s.flushPendingActivity(ctx); err != nil {
 		s.logger.Error("final encrypted activity write failed", "operation", "activity", "result", safeActivityWriteResult(err))
 		return ErrActivityFailed
@@ -333,9 +349,13 @@ func (s *Service) closeActivitySession() error {
 }
 
 func (s *Service) enqueueActivity(segments []activity.Segment) {
+	for len(s.pendingActivityFences) < len(s.pendingActivity) {
+		s.pendingActivityFences = append(s.pendingActivityFences, activitySourceFence{})
+	}
 	for _, segment := range segments {
 		segment.SourceIDs = append([]string(nil), segment.SourceIDs...)
 		s.pendingActivity = append(s.pendingActivity, segment)
+		s.pendingActivityFences = append(s.pendingActivityFences, s.activeActivityFence)
 	}
 }
 
@@ -459,7 +479,7 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 		// toward activity timing (without evidence links).
 		state = HealthEmpty
 		s.droppedShort.Add(1)
-		if err := s.recordShortVisit(ctx, observation); err != nil {
+		if err := s.recordShortVisit(ctx, observation, sourceCtx); err != nil {
 			state = HealthStorageError
 			return err
 		}
@@ -557,11 +577,21 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 	}
 	if s.activity != nil {
 		monotonic := observedAt.Sub(s.activityEpoch).Nanoseconds()
-		segments, err := s.activity.Apply(activity.Event{Kind: activity.Seen, Monotonic: monotonic, Wall: capturedAt, SourceID: contentID, AppID: observation.AppID(), Domain: observation.Domain()})
+		segments, err := s.applyAcquiredActivity(sourceCtx, activity.Event{Kind: activity.Seen, Monotonic: monotonic, Wall: capturedAt, SourceID: contentID, AppID: observation.AppID(), Domain: observation.Domain()})
+		if errors.Is(err, capture.ErrSourceAcquisitionSuperseded) {
+			s.lastContentID = ""
+			s.skipped.Add(1)
+			return nil
+		}
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			s.logger.Error("activity event rejected", "operation", "activity", "result", "invalid")
 		} else {
 			s.enqueueActivity(segments)
+			fence, fenced := capture.SourceAcquisitionFenceFrom(sourceCtx)
+			s.activeActivityFence = activitySourceFence{fence: fence, fenced: fenced}
 			if err := s.flushPendingActivity(ctx); err != nil {
 				state = HealthStorageError
 				return activityWriteError(ctx, err)
@@ -598,6 +628,7 @@ func (s *Service) pauseActivity(ctx context.Context) error {
 		return ErrActivityFailed
 	}
 	s.enqueueActivity(segments)
+	s.activeActivityFence = activitySourceFence{}
 	return activityWriteError(ctx, s.flushPendingActivity(ctx))
 }
 
@@ -664,7 +695,7 @@ func (s *Service) rejectPolicyCommit(ctx context.Context, err error, state *Heal
 	return true
 }
 
-func (s *Service) recordShortVisit(ctx context.Context, observation capture.SanitizedObservation) error {
+func (s *Service) recordShortVisit(ctx context.Context, observation capture.SanitizedObservation, sourceCtx context.Context) error {
 	if s.activity == nil || ctx.Err() != nil {
 		return nil
 	}
@@ -672,11 +703,19 @@ func (s *Service) recordShortVisit(ctx context.Context, observation capture.Sani
 		return activityWriteError(ctx, err)
 	}
 	now := time.Now().UTC()
-	segments, err := s.activity.Apply(activity.Event{Kind: activity.Seen, Monotonic: now.Sub(s.activityEpoch).Nanoseconds(), Wall: now, AppID: observation.AppID(), Domain: observation.Domain()})
+	segments, err := s.applyAcquiredActivity(sourceCtx, activity.Event{Kind: activity.Seen, Monotonic: now.Sub(s.activityEpoch).Nanoseconds(), Wall: now, AppID: observation.AppID(), Domain: observation.Domain()})
+	if errors.Is(err, capture.ErrSourceAcquisitionSuperseded) {
+		return nil
+	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		s.logger.Error("activity event rejected", "operation", "activity", "result", "invalid")
 		return ErrActivityFailed
 	}
 	s.enqueueActivity(segments)
+	fence, fenced := capture.SourceAcquisitionFenceFrom(sourceCtx)
+	s.activeActivityFence = activitySourceFence{fence: fence, fenced: fenced}
 	return activityWriteError(ctx, s.flushPendingActivity(ctx))
 }

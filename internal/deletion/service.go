@@ -122,6 +122,11 @@ func (s *Service) DeleteSource(ctx context.Context, sourceID string) (int, error
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	releaseAcquisition, err := s.beginSourceAcquisitionErasure(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer releaseAcquisition()
 	if err := s.recoverCommittedDeletion(ctx); err != nil {
 		return 0, err
 	}
@@ -159,6 +164,14 @@ type conditionalNotificationCleanup interface {
 // DeleteSourceThrough applies an original replicated cutoff, preserving any
 // primary captured later. It never invents a newer deletion timestamp.
 func (s *Service) DeleteSourceThrough(ctx context.Context, sourceID string, cutoff time.Time) (int, error) {
+	if s == nil || s.store == nil || ctx == nil || !durable.ValidCapturedAt(cutoff) {
+		return 0, ErrInvalid
+	}
+	release, err := s.beginSourceAcquisitionErasure(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
 	return s.deleteSourceAtCutoff(ctx, sourceID, cutoff, true)
 }
 
