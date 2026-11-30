@@ -7,6 +7,24 @@ The deleted observation is saved again. The same failure was reproduced with
 the direct observation deletion API. This is separate from recap authority:
 rejecting the chronicle receipt alone still saves the source.
 
+A second regression (`/tmp/blur-postcommit-erasure-overlay.json`) deletes the
+source after its write commits but before its notification and shows that the
+old source is still emitted. A fence checked only inside the write transaction
+does not fix this ordering. Activity and feed admission need a shared ordering
+with deletion's live-memory purge, or their own validated acquisition identity;
+a standalone pre-callback check is still vulnerable to an intervening delete.
+Any lock-based solution must avoid reentrant callbacks, maintain lock order with
+store and preference operations, and not make the capture event loop wait on a
+slow deletion. In particular, the client's current memory/feed purge precedes
+entry into the deletion service; a guard acquired only by that service is too
+late unless purge is repeated inside it. An RWMutex try-lock loop needs explicit
+writer intent to prevent deletion starvation. Caller-supplied callbacks may
+reenter deletion, and activity flushing can block on storage; neither is safe
+to execute indiscriminately under a read lock. Pending in-memory activity also
+needs erasure ordering. Cleanup failure while the erasure gate is held needs a
+durable or app-lifetime retry that does not stall unrelated capture; the
+existing startup cleanup alone can leave private stage parts until reopen.
+
 A candidate repair is a process- and store-instance-bound capture generation,
 acquired without blocking before any native content read and checked under the
 same publication lock and transaction as every native source or sighting write.

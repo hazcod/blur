@@ -42,9 +42,14 @@ pre-schema-18 deletion intent remains unknown. Schema-19 readers reject the
 new store; direct recap publication can still bypass the selection policy. Source erasure during capture needs its own
 ordering. A synthetic encrypted-store ingest regression deletes an existing
 observation during the capture read and shows that the in-flight write saves it
-again (`/tmp/blur-source-erasure-race-overlay.json`). The same fixture also reproduces the normal deletion-service path; it does
-not establish behavior for every erase operation or multipart capture.
-See [capture origin and deleted recap recovery](superpowers/specs/2026-11-29-capture-origin-provenance.md).
+again (`/tmp/blur-source-erasure-race-overlay.json`). The same fixture also
+reproduces the normal deletion-service path; it does not establish behavior for
+every erase operation or multipart capture. A second
+synthetic regression (`/tmp/blur-postcommit-erasure-overlay.json`) deletes the
+source immediately after its write commits and before the callback; the callback
+still emits the erased source. Coordinating the source write alone will not
+close that separate post-commit race. See the [source erasure acquisition design](superpowers/specs/2026-11-30-source-erasure-acquisition-design.md) and
+[capture origin and deleted recap recovery](superpowers/specs/2026-11-29-capture-origin-provenance.md).
 
 The direct-download `make macos-app-stable` bundle inspected on 2026-11-29 has
 no embedded Safari extension or shared-group configuration. Its active browser
@@ -58,13 +63,14 @@ use a prepared receipt. The optional read does not wait for the store's state
 or publication lock; stale receipts remain subject to transactional deletion
 checks. A cold cache, contention, sleep across multiple hours, a clock change,
 source-driven invalidation, or a capture read crossing an hour can still
-omit recap eligibility. The macOS native capture adapter now snapshots available receipts before
-sampling its acquisition time, avoiding a cache-replacement race that previously
+omit recap eligibility. The macOS native capture adapter now snapshots available
+receipts before sampling its acquisition time, avoiding a cache-replacement race that previously
 could omit the first visit at rollover; adapters using the older timestamped
 lookup retain that race. In those cases the source remains saved without
 claiming stale authority. This is not a guarantee of complete recap coverage.
-The full suite for `210742f` passed (`/tmp/blur-next-hour-full.log`), including
-client, ingest and durable storage; it predates the snapshot-clock change.
+The full suite for `b6563e4` passed (`/tmp/blur-snapshot-clock-full.log`),
+including client, ingest and durable storage. The prior full suite for `210742f`
+passed (`/tmp/blur-next-hour-full.log`) and predates the snapshot-clock change.
 The full suite on `4c2d519` exposed an obsolete ingest assertion that expected
 the first post-deletion visit to be unverified even after the cache refresh; it
 now checks the new generation, while deletion during a read remains covered
