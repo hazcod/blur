@@ -89,7 +89,7 @@ func (s *Store) saveNoteLocked(ctx context.Context, observation capture.Sanitize
 		if processing && window.date != "" && hasSource(snapshot.SourceIDs, observation.ContentID()) {
 			tx.mu.Lock()
 			defer tx.mu.Unlock()
-			return tx.queueNoteWorkLocked(observation.ContentID(), at, window)
+			return tx.queueNoteWorkLocked(observation.ContentID(), at, window, snapshot)
 		}
 		return nil
 	})

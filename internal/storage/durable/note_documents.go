@@ -259,7 +259,7 @@ func (s *Store) saveNoteDocument(ctx context.Context, id string, expected uint64
 		if processing && window.date != "" && hasSource(snapshot.SourceIDs, o.ContentID()) {
 			tx.mu.Lock()
 			defer tx.mu.Unlock()
-			return tx.queueNoteWorkLocked(o.ContentID(), at, window)
+			return tx.queueNoteWorkLocked(o.ContentID(), at, window, snapshot)
 		}
 		return nil
 	})

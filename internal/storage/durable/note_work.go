@@ -11,6 +11,7 @@ import (
 
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
+	"github.com/hazcod/blur/internal/today"
 )
 
 const (
@@ -74,7 +75,7 @@ func decodeNoteWork(data []byte, sourceID string) (noteWorkRecord, error) {
 	return record, nil
 }
 
-func (tx *Tx) queueNoteWorkLocked(sourceID string, at time.Time, window noteSourceDay) error {
+func (tx *Tx) queueNoteWorkLocked(sourceID string, at time.Time, window noteSourceDay, snapshot today.Snapshot) error {
 	if !validHash(sourceID) || !validCaptureTime(at) || window.date == "" || at.Before(window.start) || !at.Before(window.end) {
 		return notes.ErrInvalid
 	}
@@ -102,6 +103,21 @@ func (tx *Tx) queueNoteWorkLocked(sourceID string, at time.Time, window noteSour
 		}
 		item.Generation++
 		item.FailedRun, item.CapacityGeneration = "", 0
+		// A repeat is publishable only while its explicit save event is in the
+		// bounded Today projection. Keep the original receipt while it remains
+		// there, but refresh to the newly accepted save if it has been evicted.
+		// The generation change fences any work still using the old occurrence.
+		if !hasNoteWorkSaveEvent(snapshot, sourceID, time.Unix(0, item.At)) && hasNoteWorkSaveEvent(snapshot, sourceID, at) {
+			first, err := tx.store.observationCapturedAtReader(tx.writer, sourceID)
+			if err != nil {
+				return err
+			}
+			// The original capture is independently authenticated by its source
+			// record and does not need a surviving explicit repeat-save event.
+			if !first.Equal(time.Unix(0, item.At)) {
+				item.At, item.Start, item.End = at.UnixNano(), window.start.Unix(), window.end.Unix()
+			}
+		}
 	} else {
 		if len(record.Items) >= maxTodaySourceDates {
 			return notes.ErrSuggestionCapacity
@@ -125,6 +141,15 @@ func (tx *Tx) queueNoteWorkLocked(sourceID string, at time.Time, window noteSour
 	}
 	defer clear(encoded)
 	return tx.putSearchIndexValueLocked(key, noteWorkNamespace, encoded, true)
+}
+
+func hasNoteWorkSaveEvent(snapshot today.Snapshot, sourceID string, at time.Time) bool {
+	for _, change := range snapshot.RecentChanges {
+		if change.Origin == today.ChangeOriginUser && change.At.Equal(at) && len(change.SourceIDs) == 1 && change.SourceIDs[0] == sourceID {
+			return true
+		}
+	}
+	return false
 }
 
 func (tx *Tx) removeNoteWorkLocked(sourceID string) error {
