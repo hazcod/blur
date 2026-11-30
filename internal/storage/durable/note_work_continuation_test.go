@@ -137,35 +137,6 @@ func TestPendingNoteWorkLargeErasureResumes(t *testing.T) {
 			t.Fatalf("year %d: %v", i, err)
 		}
 	}
-	// A revision must fail atomically if the old receipt set cannot be retired
-	// inside the bounded transaction; it must never erase only a prefix.
-	doc, found, err := s.GetNoteDocument(ctx, source.ContentID())
-	if err != nil || !found {
-		t.Fatal(found, err)
-	}
-	_, err = s.UpdateNoteDocumentForProcessing(ctx, doc.ID, doc.Revision, "Synthetic attempted update", first.AddDate(130, 0, 0))
-	if !errors.Is(err, ErrTransactionBudget) {
-		t.Fatalf("large atomic retirement should fail safely: %v", err)
-	}
-	current, found, err := s.GetNoteDocument(ctx, doc.ID)
-	if err != nil || !found || current.Revision != doc.Revision || current.SourceID != doc.SourceID {
-		t.Fatalf("failed retirement changed the document head: %+v %t %v", current, found, err)
-	}
-	remaining := 0
-	for cursor := ""; ; {
-		page, err := s.PendingNoteWork(ctx, cursor, 1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		remaining += len(page.Items)
-		if page.Next == "" {
-			break
-		}
-		cursor = page.Next
-	}
-	if remaining != 130 {
-		t.Fatalf("failed retirement removed a receipt prefix: %d", remaining)
-	}
 	stop := errors.New("interrupted")
 	steps := 0
 	err = s.deleteSourceStaged(ctx, source.ContentID(), func() error {

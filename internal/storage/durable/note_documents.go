@@ -234,7 +234,7 @@ func (s *Store) saveNoteDocument(ctx context.Context, id string, expected uint64
 		}
 		if found {
 			tx.mu.Lock()
-			err = tx.removeNoteWorkLocked(old.SourceID)
+			err = tx.retireNoteWorkLocked(old.SourceID)
 			tx.mu.Unlock()
 			if err != nil {
 				return err
@@ -266,6 +266,7 @@ func (s *Store) saveNoteDocument(ctx context.Context, id string, expected uint64
 	if err != nil {
 		return notes.Document{}, err
 	}
+	s.wakeNoteWorkRetirement()
 	return saved, nil
 }
 

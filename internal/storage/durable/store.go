@@ -33,10 +33,10 @@ import (
 )
 
 const (
-	// Schema 22 adds paged Today source links and note work. Older readers
+	// Schema 23 adds restartable note-work retirement. Older readers
 	// cannot erase or process those records and must reject the store.
 	// Existing primary and derivative payload ciphertext remains unchanged.
-	OpenSchemaVersion = 22
+	OpenSchemaVersion = 23
 	valueVersion      = 1
 	recordRevision    = 1
 	storedValueHeader = 1 + 4
@@ -150,6 +150,10 @@ type storeState struct {
 	sourceAcquisitionBulkIntent atomic.Uint64
 	sourceErasureSubscribersMu  sync.Mutex
 	sourceErasureSubscribers    map[chan struct{}]struct{}
+	noteRetirementWake          chan struct{}
+	noteRetirementDone          chan struct{}
+	noteRetirementStop          sync.Once
+	noteRetirementStopped       chan struct{}
 	// rollupZone names the zone that dates hour recaps into local day rollups.
 	rollupZone atomic.Pointer[func() string]
 }
@@ -261,6 +265,7 @@ func openDurableWithHooks(path string, key securestore.Key, mode OpenMode, migra
 		store.publishChronicleAcquisition(receipt, store.state.chronicleOriginSequence.Add(1))
 	}
 	store.warmChronicleAcquisition(context.Background())
+	store.startNoteWorkRetirement()
 	return store, nil
 }
 
@@ -292,7 +297,7 @@ func newStoreState(key securestore.Key, createNew bool) (*storeState, error) {
 		_ = codec.Close()
 		return nil, err
 	}
-	state := &storeState{codec: codec, idKey: idKey, manifestKey: manifestKey, sourceAcquisitionDomain: capture.NewSourceAcquisitionDomain()}
+	state := &storeState{codec: codec, idKey: idKey, manifestKey: manifestKey, sourceAcquisitionDomain: capture.NewSourceAcquisitionDomain(), noteRetirementWake: make(chan struct{}, 1), noteRetirementDone: make(chan struct{}), noteRetirementStopped: make(chan struct{})}
 	if _, err := io.ReadFull(rand.Reader, state.titleCursorNonce[:]); err != nil {
 		clear(idKey)
 		clear(manifestKey)
@@ -419,7 +424,7 @@ func (s *Store) validateAndMigrate(ctx context.Context, migrationHook func() err
 	}
 	for version < OpenSchemaVersion {
 		switch version {
-		case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21:
+		case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22:
 			if err := s.migrateSchema(ctx, version, OpenSchemaVersion, migrationHook); err != nil {
 				return err
 			}
@@ -946,6 +951,9 @@ func (s *Store) Close() error {
 		return nil
 	}
 	state.closed = true
+	if state.noteRetirementDone != nil {
+		state.noteRetirementStop.Do(func() { close(state.noteRetirementDone) })
+	}
 	state.chronicleOriginClosed.Store(true)
 	state.closeSourceErasureSubscribers()
 	state.chronicleOriginCache.Store(nil)

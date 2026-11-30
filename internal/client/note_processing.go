@@ -411,11 +411,36 @@ func (c *Client) refreshNoteWorkPresence() {
 	go func() {
 		defer done()
 		for {
-			page, err := repo.PendingNoteWork(ctx, "", 1)
+			var err error
+			pending, after := false, ""
+			for pages := 0; pages < 64; pages++ {
+				var page notes.PendingWorkPage
+				page, err = repo.PendingNoteWork(ctx, after, 8)
+				if err != nil {
+					break
+				}
+				if len(page.Items) > 0 {
+					pending = true
+					break
+				}
+				if page.Next == "" {
+					break
+				}
+				if page.Next == after {
+					err = errors.New("note work cursor did not advance")
+					break
+				}
+				after = page.Next
+				// If more than the bounded scan remains, do not claim the queue
+				// is empty until a later refresh can establish that.
+				if pages == 63 {
+					pending = true
+				}
+			}
 			c.noteProcessingMu.Lock()
-			changed := err == nil && c.noteWorkPresenceSeq == seq && c.noteWorkPending != (len(page.Items) > 0)
+			changed := err == nil && c.noteWorkPresenceSeq == seq && c.noteWorkPending != pending
 			if err == nil && c.noteWorkPresenceSeq == seq {
-				c.noteWorkPending = len(page.Items) > 0
+				c.noteWorkPending = pending
 			}
 			retry := c.noteWorkPresenceDirty && ctx.Err() == nil
 			if retry {

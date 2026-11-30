@@ -77,6 +77,17 @@ func (tx *Tx) queueNoteWorkLocked(sourceID string, at time.Time, window noteSour
 	if !validHash(sourceID) || !validCaptureTime(at) || window.date == "" || at.Before(window.start) || !at.Before(window.end) {
 		return notes.ErrInvalid
 	}
+	retired, err := tx.store.noteWorkRetiredReader(tx.writer, sourceID)
+	if err != nil {
+		return err
+	}
+	current, err := tx.store.isCurrentNoteSourceReader(tx.writer, sourceID)
+	if err != nil {
+		return err
+	}
+	if retired || !current {
+		return notes.ErrSourceUnavailable
+	}
 	bucket, err := tx.noteWorkBucketLocked(sourceID, window.date)
 	if err != nil {
 		return err
@@ -155,6 +166,10 @@ func (s *Store) AcknowledgeNoteWork(ctx context.Context, item notes.PendingWork)
 	return s.Update(ctx, func(tx *Tx) error {
 		tx.mu.Lock()
 		defer tx.mu.Unlock()
+		retired, err := tx.store.noteWorkRetiredReader(tx.writer, item.SourceID)
+		if err != nil || retired {
+			return err
+		}
 		bucket, err := tx.noteWorkBucketLocked(item.SourceID, item.Date)
 		if err != nil {
 			return err
@@ -186,6 +201,10 @@ func (s *Store) MarkNoteWorkFailed(ctx context.Context, item notes.PendingWork, 
 	err := s.Update(ctx, func(tx *Tx) error {
 		tx.mu.Lock()
 		defer tx.mu.Unlock()
+		retired, err := tx.store.noteWorkRetiredReader(tx.writer, item.SourceID)
+		if err != nil || retired {
+			return err
+		}
 		bucket, err := tx.noteWorkBucketLocked(item.SourceID, item.Date)
 		if err != nil {
 			return err
@@ -221,6 +240,10 @@ func (s *Store) RetryNoteWork(ctx context.Context, sourceID, date string) (notes
 	err := s.Update(ctx, func(tx *Tx) error {
 		tx.mu.Lock()
 		defer tx.mu.Unlock()
+		retired, err := tx.store.noteWorkRetiredReader(tx.writer, sourceID)
+		if err != nil || retired {
+			return err
+		}
 		bucket, err := tx.noteWorkBucketLocked(sourceID, date)
 		if err != nil {
 			return err
@@ -291,6 +314,13 @@ func (s *Store) pendingNoteWork(ctx context.Context, after string, limit int, ru
 			record, err := s.decodeNoteWorkScanned(entry)
 			if err != nil {
 				return err
+			}
+			retired, err := s.noteWorkRetiredReader(reader, record.SourceID)
+			if err != nil {
+				return err
+			}
+			if retired {
+				continue
 			}
 			for _, item := range record.Items {
 				if run != "" && item.FailedRun == run && (item.CapacityGeneration == 0 || item.CapacityGeneration == generation) {
