@@ -209,7 +209,11 @@ func (im *Importer) Run(parent context.Context) (res Result, err error) {
 					return res, err
 				}
 			}
+			budget--
 			parts, err := im.importCaptureSegment(ctx, target.Key, device, file, captureSink)
+			if errors.Is(err, durable.ErrCaptureConflict) {
+				parts, err = im.repairCapturePrefix(ctx, target.Key, device, file, captureSink, &budget)
+			}
 			if err != nil {
 				if ctx.Err() != nil {
 					return res, ctx.Err()
@@ -224,7 +228,6 @@ func (im *Importer) Run(parent context.Context) (res Result, err error) {
 				break
 			}
 			lastCapture = file.seq
-			budget--
 			res.Segments++
 			res.CaptureParts += parts
 			if err := im.State.updateCurrent(ctx, st, func(s *State) {
@@ -289,14 +292,11 @@ func listSegmentsWithExtension(dir, extension string) []segmentFile {
 }
 
 func (im *Importer) importCaptureSegment(ctx context.Context, key []byte, device string, file segmentFile, sink captureImportSink) (int, error) {
-	info, err := os.Stat(file.path)
-	if err != nil {
-		return 0, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > MaxSegmentPlaintext+headerSize+64 {
-		return 0, ErrFormat
-	}
-	data, err := os.ReadFile(file.path)
+	return im.importCaptureSegmentMatching(ctx, key, device, file, sink, nil)
+}
+
+func (im *Importer) importCaptureSegmentMatching(ctx context.Context, key []byte, device string, file segmentFile, sink captureImportSink, match *captureRepairIdentity) (int, error) {
+	data, err := readBoundedFile(file.path, MaxSegmentPlaintext+headerSize+64)
 	if err != nil {
 		return 0, err
 	}
@@ -319,6 +319,12 @@ func (im *Importer) importCaptureSegment(ctx context.Context, key []byte, device
 			clear(items[i].Part)
 		}
 	}()
+	if match != nil {
+		boundary, err := captureRepairBoundary(items)
+		if err != nil || boundary.identity != *match {
+			return 0, ErrImportFailed
+		}
+	}
 	for _, item := range items {
 		summary, err := capture.RestoreAuthenticatedCaptureSummary(item.Summary)
 		if err != nil {
