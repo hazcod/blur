@@ -38,14 +38,14 @@ func (s *Service) deletePreparedCapture(ctx context.Context, sourceID string) (i
 	}
 	removed, err := s.withCaptureDeletionGuard(ctx, func(guardCtx context.Context, prepare func(string, []tasks.Item) error) (int, error) {
 		at := time.Now()
-		if err := s.recordTombstone(guardCtx, sourceID, at); err != nil {
-			return 0, err
-		}
-		if parent != sourceID {
-			if err := s.recordTombstone(guardCtx, parent, at); err != nil {
+		if parent == sourceID {
+			if err := s.recordTombstone(guardCtx, sourceID, at); err != nil {
 				return 0, err
 			}
+		} else if err := s.recordCaptureTombstones(guardCtx, parent, sourceID, at); err != nil {
+			return 0, err
 		}
+
 		if err := store.DeleteSourceRecordWithPrepare(guardCtx, sourceID, prepare); err != nil {
 			return 0, err
 		}

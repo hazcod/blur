@@ -42,14 +42,40 @@ type Tombstone struct {
 // replaced only by a later deletion, which keeps relayed deletions (same time)
 // from echoing between devices forever.
 func (s *Store) RecordTombstone(ctx context.Context, t Tombstone) error {
-	if ctx == nil || t.At.IsZero() || !validCaptureTime(t.At) || !validTombstoneID(t.SourceID) {
+	return s.RecordTombstones(ctx, []Tombstone{t})
+}
+
+// RecordTombstones commits one or two ordered cutoffs atomically. Capture
+// deletion uses a pair so peers see the parent before the child without a
+// partially committed deletion if recording the second cutoff fails.
+func (s *Store) RecordTombstones(ctx context.Context, ts []Tombstone) error {
+	return s.recordTombstonesWithHook(ctx, ts, nil)
+}
+
+func (s *Store) recordTombstonesWithHook(ctx context.Context, ts []Tombstone, after func(int) error) error {
+	if ctx == nil || len(ts) < 1 || len(ts) > 2 {
 		return &storage.StoreError{Code: storage.Invalid}
+	}
+	for i, t := range ts {
+		if t.At.IsZero() || !validCaptureTime(t.At) || !validTombstoneID(t.SourceID) || i > 0 && ts[0].SourceID == t.SourceID {
+			return &storage.StoreError{Code: storage.Invalid}
+		}
 	}
 	return s.Update(ctx, func(tx *Tx) error {
 		tx.mu.Lock()
 		defer tx.mu.Unlock()
 		tx.sourceErasure = true
-		return tx.putDeletionCutoffLocked(t)
+		for i, t := range ts {
+			if err := tx.putDeletionCutoffLocked(t); err != nil {
+				return err
+			}
+			if after != nil {
+				if err := after(i); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/hazcod/blur/internal/activity"
 	"github.com/hazcod/blur/internal/securestore"
+	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/tasks"
 )
@@ -113,5 +114,88 @@ func TestDeleteCapturePartPreparesSiblingNotificationsAndVolatileActivity(t *tes
 				}
 			}
 		})
+	}
+}
+
+func TestCapturePartDeletionExportsParentTombstoneFirst(t *testing.T) {
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	at := time.Now().UTC().Add(-time.Hour)
+	parent := publishDeletionCapture(t, store, strings.Repeat("captured passage for ordering ", 4000), at)
+	for range 64 {
+		more, err := store.IndexPendingCaptures(ctx, 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			break
+		}
+	}
+	ids, _, err := store.ListCaptureSourceIDs(ctx, parent, -1, 64)
+	if err != nil || len(ids) < 1 {
+		t.Fatalf("source ids: %d %v", len(ids), err)
+	}
+	service, err := NewService(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.DeleteSource(ctx, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := store.DeletionChanges(ctx, 0, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes.Changes) != 2 || changes.Changes[0].Tombstone.SourceID != parent || changes.Changes[1].Tombstone.SourceID != ids[0] {
+		t.Fatalf("unexpected order: %+v", changes.Changes)
+	}
+}
+
+type singleOnlyCaptureStore struct {
+	storage.EncryptedStore
+	captureSourceResolver
+	preparedSourceDeleter
+	tombstoneRecorder
+}
+
+func TestCapturePartDeletionFailsClosedWithoutAtomicTombstonePair(t *testing.T) {
+	ctx := context.Background()
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	parent := publishDeletionCapture(t, store, strings.Repeat("captured passage for atomic refusal ", 4000), time.Now().UTC().Add(-time.Hour))
+	for range 64 {
+		more, err := store.IndexPendingCaptures(ctx, 16)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			break
+		}
+	}
+	ids, _, err := store.ListCaptureSourceIDs(ctx, parent, -1, 64)
+	if err != nil || len(ids) == 0 {
+		t.Fatalf("part ids: %v %v", ids, err)
+	}
+	wrapper := singleOnlyCaptureStore{EncryptedStore: store, captureSourceResolver: store, preparedSourceDeleter: store, tombstoneRecorder: store}
+	service, err := NewService(wrapper, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.DeleteSource(ctx, ids[0]); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("non-atomic store accepted: %v", err)
+	}
+	page, err := store.DeletionChanges(ctx, 0, 4)
+	if err != nil || len(page.Changes) != 0 {
+		t.Fatalf("partial tombstone escaped: %+v %v", page, err)
+	}
+	if _, found, err := store.GetCapture(ctx, parent); err != nil || !found {
+		t.Fatalf("capture erased after refusal: %v %v", found, err)
 	}
 }

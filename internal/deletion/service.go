@@ -56,6 +56,23 @@ type tombstoneRecorder interface {
 	RecordTombstone(context.Context, durable.Tombstone) error
 }
 
+type tombstoneBatchRecorder interface {
+	RecordTombstones(context.Context, []durable.Tombstone) error
+}
+
+func (s *Service) recordCaptureTombstones(ctx context.Context, parent, child string, at time.Time) error {
+	if replayed, _ := ctx.Value(replicatedKey{}).(bool); replayed {
+		return nil
+	}
+	if recorder, ok := s.store.(tombstoneBatchRecorder); ok {
+		return recorder.RecordTombstones(ctx, []durable.Tombstone{{SourceID: parent, At: at.UTC()}, {SourceID: child, At: at.UTC()}})
+	}
+	if _, ok := s.store.(tombstoneRecorder); ok {
+		return ErrUnavailable
+	}
+	return nil
+}
+
 var (
 	ErrInvalid     = errors.New("deletion: invalid source ID or context")
 	ErrUnavailable = errors.New("deletion: encrypted store unavailable")
