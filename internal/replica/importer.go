@@ -16,6 +16,11 @@ import (
 // MaxSegmentsPerRun bounds one import pass.
 const MaxSegmentsPerRun = 200
 
+// ErrImportFailed means at least one segment could not be applied or was
+// malformed. It is intentionally content-free and distinct from ErrAuth,
+// which indicates an actual authentication failure.
+var ErrImportFailed = errors.New("replica: segment could not be imported")
+
 // Sink is the store surface the importer writes through. Observations go
 // through the normal put path so indexes and derived state update.
 type Sink interface {
@@ -122,6 +127,7 @@ func (im *Importer) Run(parent context.Context) (res Result, err error) {
 		}
 	}()
 	budget := MaxSegmentsPerRun
+	authFailed, importFailed := false, false
 	for _, device := range devices {
 		if budget == 0 || ctx.Err() != nil {
 			break
@@ -155,6 +161,11 @@ func (im *Importer) Run(parent context.Context) (res Result, err error) {
 					return res, ctx.Err()
 				}
 				res.Rejected++
+				if errors.Is(err, ErrAuth) {
+					authFailed = true
+				} else {
+					importFailed = true
+				}
 				slog.Warn("replica segment rejected", "result", classify(err))
 				break // fail closed: never skip past a bad segment
 			}
@@ -200,6 +211,11 @@ func (im *Importer) Run(parent context.Context) (res Result, err error) {
 					return res, ctx.Err()
 				}
 				res.Rejected++
+				if errors.Is(err, ErrAuth) {
+					authFailed = true
+				} else {
+					importFailed = true
+				}
 				slog.Warn("replica capture segment rejected", "result", classify(err))
 				break
 			}
@@ -221,7 +237,13 @@ func (im *Importer) Run(parent context.Context) (res Result, err error) {
 		slog.Info("replica import finished", "result", "ok", "segments", res.Segments, "observations", res.Observations, "rejected", res.Rejected)
 	}
 	if res.Rejected > 0 {
-		return res, ErrAuth
+		if authFailed && importFailed {
+			return res, errors.Join(ErrAuth, ErrImportFailed)
+		}
+		if authFailed {
+			return res, ErrAuth
+		}
+		return res, ErrImportFailed
 	}
 	if err := ctx.Err(); err != nil {
 		return res, err
