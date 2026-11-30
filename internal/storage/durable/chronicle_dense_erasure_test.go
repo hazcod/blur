@@ -190,7 +190,7 @@ func TestStaleChronicleRecoveryDoesNotEraseRegeneratedRecap(t *testing.T) {
 		if callbackErr = s.DeleteChronicle(ctx, row.HourID); callbackErr != nil {
 			return
 		}
-		callbackErr = s.PutChronicle(ctx, row)
+		callbackErr = publishChronicleAfterFreshVisits(ctx, s, row)
 	})
 	if callbackErr != nil || err != nil {
 		t.Fatal("recovery failed", callbackErr, err)

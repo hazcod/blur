@@ -61,6 +61,18 @@ func (s *Store) putChronicle(ctx context.Context, summary chronicle.Summary, rec
 		} else if pending && j.Hours {
 			return errChronicleErasurePending
 		}
+		if receipt == nil {
+			// A direct writer supplies no acquisition evidence. After an
+			// explicit erasure, retained sources alone cannot authorize
+			// rebuilding the deleted hour.
+			epochs, err := s.chronicleRecoveryEpochsReader(tx.writer, summary.HourID)
+			if err != nil {
+				return err
+			}
+			if epochs.required() {
+				return chronicle.ErrGenerationSuperseded
+			}
+		}
 		var followUpAt time.Time
 		var priorSources []string
 		admission := &chronicleAdmissionReader{Reader: tx.writer}

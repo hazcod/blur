@@ -128,7 +128,7 @@ func TestStaleBulkHandoffCannotEraseNewRecap(t *testing.T) {
 	if err := s.DeleteAllChronicles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutChronicle(ctx, row); err != nil {
+	if err := publishChronicleAfterFreshVisits(ctx, s, row); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.beginChronicleErasure(ctx, true); err != nil {

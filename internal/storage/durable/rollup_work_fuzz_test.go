@@ -70,12 +70,16 @@ func FuzzRollupWorkLifecycle(f *testing.F) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.PutObservationAt(ctx, o, at.Add(time.Minute)); err != nil {
+			receipt, err := s.BeginChronicleAcquisition(ctx, at.Add(30*time.Second))
+			if err != nil {
 				t.Fatal(err)
+			}
+			if ok, err := s.PutObservationAtWithChronicleOrigin(ctx, o, at.Add(time.Minute), receipt); err != nil || !ok {
+				t.Fatal("verified fixture visit not accepted", err)
 			}
 			id := "hour:" + at.Format("20060102T15Z")
 			r := chronicle.Summary{HourID: id, Start: at, End: at.Add(time.Hour), Text: text, SourceIDs: []string{o.ContentID()}}
-			if err := s.PutChronicle(ctx, r); err != nil {
+			if err := s.PutChronicleGeneration(ctx, r, receipt.Generation); err != nil {
 				t.Fatal(err)
 			}
 			live[id] = input{at, o.ContentID()}

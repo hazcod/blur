@@ -127,7 +127,7 @@ func (w *Worker) Schedule(ctx context.Context, hour Hour) error {
 	if err != nil {
 		return err
 	}
-	receipt, err := w.receiptForHour(ctx, packed.HourID, hour.Generation)
+	receipt, err := w.receiptForHour(ctx, packed.Start, packed.HourID, hour.Generation)
 	if err != nil {
 		return err
 	}
@@ -159,7 +159,7 @@ func (w *Worker) Process(ctx context.Context, hour Hour) error {
 	if err != nil {
 		return err
 	}
-	receipt, err := w.receiptForHour(ctx, packed.HourID, hour.Generation)
+	receipt, err := w.receiptForHour(ctx, packed.Start, packed.HourID, hour.Generation)
 	if err != nil {
 		return err
 	}
@@ -319,8 +319,20 @@ func (w *Worker) BeginUnverifiedHourGeneration(ctx context.Context, start time.T
 	return nil, ErrWorkerUnavailable
 }
 
-func (w *Worker) receiptForHour(ctx context.Context, hour string, acquired *GenerationReceipt) (*GenerationReceipt, error) {
+func (w *Worker) receiptForHour(ctx context.Context, start time.Time, hour string, acquired *GenerationReceipt) (*GenerationReceipt, error) {
 	if acquired == nil {
+		if repository, ok := w.repository.(interface {
+			BeginUnverifiedChronicleGeneration(context.Context, time.Time) (GenerationReceipt, error)
+		}); ok {
+			if _, ok := w.repository.(GenerationRepository); !ok {
+				return nil, ErrWorkerUnavailable
+			}
+			receipt, err := repository.BeginUnverifiedChronicleGeneration(ctx, start)
+			if err != nil {
+				return nil, err
+			}
+			return &receipt, nil
+		}
 		return w.generationReceipt(ctx, hour)
 	}
 	if _, ok := w.repository.(GenerationRepository); !ok {
@@ -334,7 +346,7 @@ func (w *Worker) receiptForHour(ctx context.Context, hour string, acquired *Gene
 }
 
 func (w *Worker) process(parent context.Context, packed Packed) error {
-	receipt, err := w.generationReceipt(parent, packed.HourID)
+	receipt, err := w.receiptForHour(parent, packed.Start, packed.HourID, nil)
 	if err != nil {
 		return err
 	}
