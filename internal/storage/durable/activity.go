@@ -1,6 +1,7 @@
 package durable
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -23,6 +24,22 @@ const (
 // intervals are coalesced into one durable record to bound reverse-index growth.
 // IDs, source references, labels, and timestamps are encrypted and keyed on disk.
 func (s *Store) PutActivitySegment(ctx context.Context, segment activity.Segment) error {
+	return s.putActivitySegment(ctx, segment, false)
+}
+
+// AtomicPendingActivityOwner binds this capability to this exact adapter.
+// Wrappers embedding a Store must explicitly opt in to avoid bypassing their
+// own activity-write policies.
+func (s *Store) AtomicPendingActivityOwner() any { return s }
+
+// PutPendingActivitySegment publishes only the exact segment still present in
+// the encrypted outbox. A deletion can remove it after a caller peeks, so
+// checking its existence outside this transaction would permit resurrection.
+func (s *Store) PutPendingActivitySegment(ctx context.Context, segment activity.Segment) error {
+	return s.putActivitySegment(ctx, segment, true)
+}
+
+func (s *Store) putActivitySegment(ctx context.Context, segment activity.Segment, requirePending bool) error {
 	if ctx == nil || segment.Validate() != nil {
 		return &storage.StoreError{Code: storage.Invalid}
 	}
@@ -34,6 +51,20 @@ func (s *Store) PutActivitySegment(ctx context.Context, segment activity.Segment
 	defer clear(encoded)
 	duplicate := false
 	err = s.Update(ctx, func(tx *Tx) error {
+		if requirePending {
+			pending, found, err := tx.activityPendingRecord(segment.ID)
+			if err != nil || !found {
+				return err
+			}
+			pendingBytes, err := json.Marshal(pending.Segment)
+			if err != nil {
+				return ErrCorrupt
+			}
+			defer clear(pendingBytes)
+			if !bytes.Equal(encoded, pendingBytes) {
+				return ErrCorrupt
+			}
+		}
 		if err := tx.validateActivitySources(segment, false); err != nil {
 			return err
 		}
@@ -68,7 +99,7 @@ func (s *Store) PutActivitySegment(ctx context.Context, segment activity.Segment
 		}
 		return tx.discardPendingActivity(segment.ID)
 	})
-	if err == nil && duplicate {
+	if err == nil && duplicate && !requirePending {
 		return &storage.StoreError{Code: storage.Duplicate}
 	}
 	return err

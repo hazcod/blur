@@ -296,3 +296,46 @@ func TestNativeCaptureForwardsDirectStoreSnapshotClock(t *testing.T) {
 		t.Fatalf("direct store clock unavailable: %v %+v %v", at, receipt, ok)
 	}
 }
+
+func TestNativePendingActivityCommitRechecksCapturePolicy(t *testing.T) {
+	ctx := context.Background()
+	prefs, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := preferences.DefaultConfig()
+	config.CaptureEnabled = true
+	if err := prefs.Save(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	sink := &nativeCaptureCommitSink{store: store, preferences: prefs}
+	if sink.AtomicPendingActivityOwner() != sink {
+		t.Fatal("durable sink did not advertise atomic outbox commit")
+	}
+	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	segment := activity.Segment{ID: "policy-pending", WallStart: at, WallEnd: at.Add(time.Second), Duration: int64(time.Second), AppID: "reader.app"}
+	if err := sink.StageActivitySegment(ctx, segment); err != nil {
+		t.Fatal(err)
+	}
+	config.CaptureEnabled = false
+	if err := prefs.Save(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.PutPendingActivitySegment(ctx, segment); err == nil {
+		t.Fatal("disabled capture accepted pending activity")
+	}
+	if rows, err := store.GetActivitySegments(ctx, []string{segment.ID}); err != nil || len(rows) != 0 {
+		t.Fatalf("rejected activity published: %v %v", rows, err)
+	}
+	if err := sink.DiscardPendingActivityIfMatch(ctx, segment); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.PeekPendingActivity(ctx); err != nil || found {
+		t.Fatalf("rejected row not discarded: %v %v", found, err)
+	}
+}

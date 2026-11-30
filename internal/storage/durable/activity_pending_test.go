@@ -175,3 +175,39 @@ func TestActivityPendingSurvivesEncryptedReopenAndCommitsExactlyOnce(t *testing.
 		t.Fatalf("durable intervals missing: %+v %v", stored, err)
 	}
 }
+
+func TestPendingActivityPublishRequiresMatchingJournalRecord(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0xe6), CreateNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	segment := activity.Segment{ID: "pending-compare", WallStart: at, WallEnd: at.Add(time.Second), Duration: int64(time.Second), AppID: "reader.app"}
+	if err := s.StageActivitySegment(ctx, segment); err != nil {
+		t.Fatal(err)
+	}
+	mismatch := segment
+	mismatch.AppID = "other.app"
+	if err := s.PutPendingActivitySegment(ctx, mismatch); err == nil {
+		t.Fatal("published a different segment under the pending ID")
+	}
+	if err := s.DiscardPendingActivityIfMatch(ctx, mismatch); err == nil {
+		t.Fatal("discarded a different segment under the pending ID")
+	}
+	pending, found, err := s.PeekPendingActivity(ctx)
+	if err != nil || !found || pending.AppID != segment.AppID {
+		t.Fatalf("original pending row lost: found=%v err=%v", found, err)
+	}
+	if err := s.PutPendingActivitySegment(ctx, segment); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetActivitySegments(ctx, []string{segment.ID})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("pending row not published: rows=%d err=%v", len(got), err)
+	}
+	if _, found, err := s.PeekPendingActivity(ctx); err != nil || found {
+		t.Fatalf("pending row not consumed: found=%v err=%v", found, err)
+	}
+}

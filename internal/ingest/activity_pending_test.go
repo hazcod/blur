@@ -195,3 +195,87 @@ func TestActivityStorageFailureStopsAdvancingBeforeAnotherCapture(t *testing.T) 
 		t.Fatalf("failure did not backpressure capture: captures=%d segments=%d pending=%d health=%s", calls, len(s.activity.Segments()), len(s.pendingActivity), s.health.State)
 	}
 }
+
+type deleteAfterPendingPeekSink struct {
+	*durable.Store
+	source  capture.SanitizedObservation
+	at      time.Time
+	deleted bool
+}
+
+func (s *deleteAfterPendingPeekSink) AtomicPendingActivityOwner() any { return s }
+
+func (s *deleteAfterPendingPeekSink) PeekPendingActivity(ctx context.Context) (activity.Segment, bool, error) {
+	segment, found, err := s.Store.PeekPendingActivity(ctx)
+	if err != nil || !found || s.deleted {
+		return segment, found, err
+	}
+	s.deleted = true
+	if err := s.Store.DeleteObservationRecord(ctx, s.source.ContentID()); err != nil {
+		return activity.Segment{}, false, err
+	}
+	if err := s.Store.PutObservationAt(ctx, s.source, s.at.Add(time.Hour)); err != nil {
+		return activity.Segment{}, false, err
+	}
+	return segment, found, nil
+}
+
+func TestPendingReplayCannotRestoreDeletedActivityAfterRecapture(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	source, err := capture.SanitizeObservation("reader.app", "", "Synthetic source for pending replay deletion", 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutObservationAt(ctx, source, at); err != nil {
+		t.Fatal(err)
+	}
+	segment := activity.Segment{ID: "deleted-replay", WallStart: at, WallEnd: at.Add(time.Second), Duration: int64(time.Second), AppID: source.AppID(), SourceIDs: []string{source.ContentID()}}
+	if err := store.StageActivitySegment(ctx, segment); err != nil {
+		t.Fatal(err)
+	}
+	sink := &deleteAfterPendingPeekSink{Store: store, source: source, at: at}
+	service := &Service{sink: sink, activitySink: sink, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if err := service.flushPendingActivity(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetActivitySegments(ctx, []string{segment.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatal("replay restored activity after its source was deleted")
+	}
+}
+
+type restrictedPendingWrapper struct {
+	*durable.Store
+	putCalls int
+}
+
+func (s *restrictedPendingWrapper) PutActivitySegment(context.Context, activity.Segment) error {
+	s.putCalls++
+	return errors.New("restricted by wrapper")
+}
+
+func TestPendingReplayDoesNotBypassEmbeddedWrapperPolicy(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	segment := activity.Segment{ID: "wrapped-policy", WallStart: at, WallEnd: at.Add(time.Second), Duration: int64(time.Second), AppID: "reader.app"}
+	if err := store.StageActivitySegment(ctx, segment); err != nil {
+		t.Fatal(err)
+	}
+	sink := &restrictedPendingWrapper{Store: store}
+	s := &Service{sink: sink, activitySink: sink, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if err := s.flushPendingActivity(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sink.putCalls != 1 {
+		t.Fatalf("wrapper policy bypassed: called %d times", sink.putCalls)
+	}
+	if _, found, err := store.PeekPendingActivity(ctx); err != nil || !found {
+		t.Fatalf("restricted activity was consumed: found=%v err=%v", found, err)
+	}
+}

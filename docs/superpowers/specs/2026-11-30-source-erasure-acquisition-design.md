@@ -32,8 +32,10 @@ retains an unstaged activity interval, directly deletes its source, then saves
 the same source again. The old interval is accepted for staging because source
 membership alone no longer distinguishes it from the fresh acquisition. The
 original acquisition identity must survive pending activity batches and
-retries, and the store must validate it atomically with staging. A similar
-ordering must cover work read from the durable pending journal before erasure.
+retries, and the store must validate it atomically with staging. For native
+work read from the durable pending journal, publication now atomically checks
+and consumes the exact still-pending row. This does not cover batches still in
+memory before staging or adapters that do not opt in.
 The client memory epoch can order short controlled feed and activity admissions
 against client-coordinated deletions, but direct store deletions do not purge
 client state. Arbitrary notification callbacks cannot safely run under that

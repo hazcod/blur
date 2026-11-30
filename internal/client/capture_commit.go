@@ -243,6 +243,43 @@ func (s *nativeCaptureCommitSink) PutActivitySegment(ctx context.Context, segmen
 	return err
 }
 
+// Keep the journal's transactional presence check under the same capture
+// preference admission as a normal activity publication.
+func (s *nativeCaptureCommitSink) AtomicPendingActivityOwner() any {
+	if s == nil {
+		return nil
+	}
+	if _, ok := s.store.(*durable.Store); ok {
+		return s
+	}
+	return nil
+}
+
+func (s *nativeCaptureCommitSink) DiscardPendingActivityIfMatch(ctx context.Context, segment activity.Segment) error {
+	if s == nil || s.store == nil || ctx == nil {
+		return ErrNotConfigured
+	}
+	store, ok := s.store.(*durable.Store)
+	if !ok {
+		return ErrNotConfigured
+	}
+	return store.DiscardPendingActivityIfMatch(ctx, segment)
+}
+
+func (s *nativeCaptureCommitSink) PutPendingActivitySegment(ctx context.Context, segment activity.Segment) error {
+	err := s.admit(ctx, segment.AppID, segment.Domain, func(ctx context.Context) error {
+		if store, ok := s.store.(*durable.Store); ok {
+			return store.PutPendingActivitySegment(ctx, segment)
+		}
+		return ErrNotConfigured
+	})
+	var rejected *capture.CaptureError
+	if errors.As(err, &rejected) && rejected.Code == capture.Excluded {
+		return &storage.StoreError{Code: storage.Invalid}
+	}
+	return err
+}
+
 // The final native acquisition runs under the same Save mutex as commits.
 // A preference change during AX verification is checked before any pixels;
 // once Save returns no capture admitted under the old policy can still begin.

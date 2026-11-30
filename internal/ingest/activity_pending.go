@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"reflect"
 
 	"github.com/hazcod/blur/internal/activity"
 )
@@ -12,6 +13,13 @@ type activityJournal interface {
 	StageActivitySegment(context.Context, activity.Segment) error
 	PeekPendingActivity(context.Context) (activity.Segment, bool, error)
 	DiscardPendingActivity(context.Context, string) error
+}
+
+// A pending writer atomically verifies and consumes the original journal row.
+type pendingActivityWriter interface {
+	AtomicPendingActivityOwner() any
+	PutPendingActivitySegment(context.Context, activity.Segment) error
+	DiscardPendingActivityIfMatch(context.Context, activity.Segment) error
 }
 
 const maxActivityDrain = 32
@@ -59,7 +67,23 @@ func (s *Service) flushPendingActivity(ctx context.Context) error {
 				s.activityReplay = false
 				return nil
 			}
-			if err := s.activitySink.PutActivitySegment(ctx, segment); err != nil {
+			writer, atomic := s.activitySink.(pendingActivityWriter)
+			_, sameJournal := s.activitySink.(activityJournal)
+			if atomic && sameJournal {
+				owner := writer.AtomicPendingActivityOwner()
+				ownerValue := reflect.ValueOf(owner)
+				sinkValue := reflect.ValueOf(s.activitySink)
+				atomic = ownerValue.IsValid() && ownerValue.Comparable() && sinkValue.IsValid() && sinkValue.Comparable() && owner == any(s.activitySink)
+			} else {
+				atomic = false
+			}
+			var writeErr error
+			if atomic {
+				writeErr = writer.PutPendingActivitySegment(ctx, segment)
+			} else {
+				writeErr = s.activitySink.PutActivitySegment(ctx, segment)
+			}
+			if err := writeErr; err != nil {
 				if !isPermanentActivityWriteError(err) {
 					s.activityReplay = true
 					s.logger.Warn("encrypted activity replay deferred", "operation", "activity", "result", safeActivityWriteResult(err))
@@ -67,8 +91,16 @@ func (s *Service) flushPendingActivity(ctx context.Context) error {
 				}
 				s.logger.Error("encrypted activity write rejected", "operation", "activity", "result", safeActivityWriteResult(err), "dropped", 1)
 			}
-			if err := journal.DiscardPendingActivity(ctx, segment.ID); err != nil {
-				return err
+			if !atomic || writeErr != nil {
+				var err error
+				if atomic {
+					err = writer.DiscardPendingActivityIfMatch(ctx, segment)
+				} else {
+					err = journal.DiscardPendingActivity(ctx, segment.ID)
+				}
+				if err != nil {
+					return err
+				}
 			}
 			clear(segment.SourceIDs)
 		}

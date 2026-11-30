@@ -190,6 +190,27 @@ func (s *Store) DiscardPendingActivity(ctx context.Context, id string) error {
 	return s.Update(ctx, func(tx *Tx) error { return tx.discardPendingActivity(id) })
 }
 
+// DiscardPendingActivityIfMatch cannot remove a different row installed after
+// a consumer observed the original one.
+func (s *Store) DiscardPendingActivityIfMatch(ctx context.Context, segment activity.Segment) error {
+	if ctx == nil || segment.Validate() != nil {
+		return &storage.StoreError{Code: storage.Invalid}
+	}
+	return s.Update(ctx, func(tx *Tx) error {
+		record, found, err := tx.activityPendingRecord(segment.ID)
+		if err != nil || !found {
+			return err
+		}
+		before, after := mustJSON(record.Segment), mustJSON(segment)
+		defer clear(before)
+		defer clear(after)
+		if !bytes.Equal(before, after) {
+			return ErrCorrupt
+		}
+		return tx.discardPendingActivity(segment.ID)
+	})
+}
+
 func (tx *Tx) discardPendingActivity(id string) error {
 	record, found, err := tx.activityPendingRecord(id)
 	if err != nil || !found {
