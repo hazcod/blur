@@ -1,0 +1,123 @@
+package durable
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/hazcod/blur/internal/capture"
+	"github.com/hazcod/blur/internal/storage"
+)
+
+// TrySourceAcquisitionFence must be called before reading any native content.
+// It never waits for storage. An unavailable fence prevents that acquisition.
+func (s *Store) TrySourceAcquisitionFence() (capture.SourceAcquisitionFence, bool) {
+	if s == nil || s.state == nil {
+		return capture.SourceAcquisitionFence{}, false
+	}
+	state := s.state
+	if state.sourceAcquisitionDomain == nil || state.chronicleOriginClosed.Load() || state.deletionPending.Load() || state.sourceAcquisitionExhausted.Load() || state.sourceAcquisitionBulk.Load() != 0 || state.sourceAcquisitionBulkIntent.Load() != 0 {
+		return capture.SourceAcquisitionFence{}, false
+	}
+	epoch := state.sourceAcquisitionEpoch.Load()
+	if state.chronicleOriginClosed.Load() || state.deletionPending.Load() || state.sourceAcquisitionExhausted.Load() || state.sourceAcquisitionBulk.Load() != 0 || state.sourceAcquisitionBulkIntent.Load() != 0 {
+		return capture.SourceAcquisitionFence{}, false
+	}
+	return state.sourceAcquisitionDomain.Fence(epoch), true
+}
+
+func (tx *Tx) markSourceErasure() {
+	tx.mu.Lock()
+	tx.sourceErasure = true
+	tx.mu.Unlock()
+}
+
+// BeginSourceAcquisitionErasure blocks new fenced acquisitions for the whole
+// multi-page erasure. The returned release is idempotent and must be deferred.
+// No store locks remain held while the caller enumerates and deletes records.
+func (s *Store) BeginSourceAcquisitionErasure(ctx context.Context) (func(), error) {
+	if ctx == nil {
+		return nil, &storage.StoreError{Code: storage.Invalid}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s == nil || s.state == nil {
+		return nil, &storage.StoreError{Code: storage.Closed}
+	}
+	state := s.state
+	// Announce writer intent before trying locks: new capture writes cannot
+	// continually overtake a waiting erasure. A cancelled attempt removes only
+	// its own intent and never leaves the gate closed.
+	if !incrementSourceAcquisitionCounter(&state.sourceAcquisitionBulkIntent) {
+		return nil, &storage.StoreError{Code: storage.Incomplete}
+	}
+	defer state.sourceAcquisitionBulkIntent.Add(^uint64(0))
+	delay := time.Millisecond
+	timer := time.NewTimer(delay)
+	if !timer.Stop() {
+		<-timer.C
+	}
+	defer timer.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if state.mu.TryRLock() {
+			if state.closed || state.db == nil {
+				state.mu.RUnlock()
+				return nil, &storage.StoreError{Code: storage.Closed}
+			}
+			if state.publicationMu.TryLock() {
+				if err := ctx.Err(); err != nil {
+					state.publicationMu.Unlock()
+					state.mu.RUnlock()
+					return nil, err
+				}
+				if !incrementSourceAcquisitionCounter(&state.sourceAcquisitionBulk) {
+					state.publicationMu.Unlock()
+					state.mu.RUnlock()
+					return nil, &storage.StoreError{Code: storage.Incomplete}
+				}
+				state.advanceSourceAcquisitionEpoch()
+				state.publicationMu.Unlock()
+				state.mu.RUnlock()
+				var once sync.Once
+				return func() { once.Do(func() { state.sourceAcquisitionBulk.Add(^uint64(0)) }) }, nil
+			}
+			state.mu.RUnlock()
+		}
+		timer.Reset(delay)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+		if delay < 16*time.Millisecond {
+			delay *= 2
+		}
+	}
+}
+
+func incrementSourceAcquisitionCounter(counter *atomic.Uint64) bool {
+	for {
+		value := counter.Load()
+		if value == ^uint64(0) {
+			return false
+		}
+		if counter.CompareAndSwap(value, value+1) {
+			return true
+		}
+	}
+}
+
+// The caller holds publicationMu. Exhaustion permanently rejects native
+// acquisitions for this store instance rather than wrapping its generation.
+func (s *storeState) advanceSourceAcquisitionEpoch() {
+	if s.sourceAcquisitionEpoch.Load() == ^uint64(0) {
+		s.sourceAcquisitionExhausted.Store(true)
+	} else {
+		s.sourceAcquisitionEpoch.Add(1)
+	}
+}

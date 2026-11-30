@@ -1,11 +1,13 @@
 # Source erasure and in-flight acquisition
 
 An encrypted temporary-store regression (`/tmp/blur-source-erasure-race-overlay.json`)
-starts native bounded acquisition, deletes the existing observation during the
-capture read through the ordinary deletion service, then completes the read.
-The deleted observation is saved again. The same failure was reproduced with
-the direct observation deletion API. This is separate from recap authority:
-rejecting the chronicle receipt alone still saves the source.
+reproduced a source being saved again when deletion completed during its read.
+The native macOS sink now opts into a store-instance acquisition fence checked
+atomically with observation, sighting and multipart writes. Focused tests cover
+normal, direct and bulk deletion, fresh revisits, and the native adapter. Bulk
+deletion also gates new fenced reads for the duration of enumeration; concurrent
+bulk operations and cancellation are covered. Other adapters that do not opt in
+remain outside this protection. This is separate from recap authority.
 
 A second regression (`/tmp/blur-postcommit-erasure-overlay.json`) deletes the
 source after its write commits but before its notification and shows that the
@@ -73,11 +75,11 @@ publication fence alone. Startup currently resumes source erasure and drains
 pending capture stages before opening the store, but all alternate publication
 and recovery routes must be checked before relying on that lifecycle.
 
-Regression coverage must include barriers before read, after deletion commit,
+Remaining regression coverage must include barriers before read, after deletion commit,
 during staged intent, before gate release, and at source/publication commit;
 normal deletion, bulk and conditional paths; rollback and cancellation; a new
 post-deletion visit; unrelated captures; multipart partial stages and cleanup;
 restart and store replacement; and no callbacks or background indexing for
 rejected acquisitions. Add encrypted-store and native-sink integration tests,
-then run focused race checks and a fresh full suite. This is a design candidate,
-not a claim that the race or in-flight stage erasure has been fixed.
+then run focused race checks and a fresh full suite. The native write fence is a
+partial repair; post-commit effects and in-flight stage erasure are not fixed.

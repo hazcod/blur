@@ -186,6 +186,16 @@ func (s *nativeCaptureCommitSink) TryChronicleAcquisition(at time.Time) (chronic
 	}
 	return chronicle.AcquisitionReceipt{}, false
 }
+func (*nativeCaptureCommitSink) UseSourceAcquisitionFence() {}
+func (s *nativeCaptureCommitSink) TrySourceAcquisitionFence() (capture.SourceAcquisitionFence, bool) {
+	if s != nil {
+		if store, ok := s.store.(*durable.Store); ok {
+			return store.TrySourceAcquisitionFence()
+		}
+	}
+	return capture.SourceAcquisitionFence{}, false
+}
+
 func (*nativeCaptureCommitSink) UseChronicleSnapshotClock() {}
 
 func (s *nativeCaptureCommitSink) TryChronicleAcquisitionNow() (time.Time, chronicle.AcquisitionReceipt, bool) {

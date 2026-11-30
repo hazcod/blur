@@ -48,6 +48,7 @@ func (s *Store) RecordTombstone(ctx context.Context, t Tombstone) error {
 	return s.Update(ctx, func(tx *Tx) error {
 		tx.mu.Lock()
 		defer tx.mu.Unlock()
+		tx.sourceErasure = true
 		return tx.putDeletionCutoffLocked(t)
 	})
 }

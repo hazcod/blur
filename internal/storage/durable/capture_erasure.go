@@ -123,6 +123,7 @@ func (s *Store) deleteCapturesWithHook(ctx context.Context, familyID string, cut
 			return 0, err
 		}
 		if err := s.updateLocked(ctx, func(tx *Tx) error {
+			tx.markSourceErasure()
 			if familyID != "" {
 				tx.mu.Lock()
 				err := tx.putDeletionCutoffLocked(Tombstone{SourceID: familyID, At: cutoff.UTC()})

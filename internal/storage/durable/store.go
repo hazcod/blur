@@ -136,13 +136,18 @@ type storeState struct {
 	schemaVer             uint32
 	// Immutable after OpenDurable publishes the store. This retention baseline
 	// is not proof of a historical capture at the same timestamp.
-	captureTimeBaseline     time.Time
-	closed                  bool
-	deletionPending         atomic.Bool
-	chronicleOriginCache    atomic.Pointer[chronicleAcquisitionCacheEntry]
-	chronicleOriginNext     atomic.Pointer[chronicleAcquisitionCacheEntry]
-	chronicleOriginClosed   atomic.Bool
-	chronicleOriginSequence atomic.Uint64
+	captureTimeBaseline         time.Time
+	closed                      bool
+	deletionPending             atomic.Bool
+	chronicleOriginCache        atomic.Pointer[chronicleAcquisitionCacheEntry]
+	chronicleOriginNext         atomic.Pointer[chronicleAcquisitionCacheEntry]
+	chronicleOriginClosed       atomic.Bool
+	chronicleOriginSequence     atomic.Uint64
+	sourceAcquisitionDomain     *capture.SourceAcquisitionDomain
+	sourceAcquisitionEpoch      atomic.Uint64
+	sourceAcquisitionExhausted  atomic.Bool
+	sourceAcquisitionBulk       atomic.Uint64
+	sourceAcquisitionBulkIntent atomic.Uint64
 	// rollupZone names the zone that dates hour recaps into local day rollups.
 	rollupZone atomic.Pointer[func() string]
 }
@@ -161,6 +166,7 @@ type Tx struct {
 	active              bool
 	dirty               bool
 	voiceDirty          bool
+	sourceErasure       bool
 	exactInline         []capture.SanitizedObservation
 	importedObservation bool
 }
@@ -284,7 +290,7 @@ func newStoreState(key securestore.Key, createNew bool) (*storeState, error) {
 		_ = codec.Close()
 		return nil, err
 	}
-	state := &storeState{codec: codec, idKey: idKey, manifestKey: manifestKey}
+	state := &storeState{codec: codec, idKey: idKey, manifestKey: manifestKey, sourceAcquisitionDomain: capture.NewSourceAcquisitionDomain()}
 	if _, err := io.ReadFull(rand.Reader, state.titleCursorNonce[:]); err != nil {
 		clear(idKey)
 		clear(manifestKey)
@@ -739,7 +745,14 @@ func (s *Store) Update(ctx context.Context, callback func(*Tx) error) error {
 		return &storage.StoreError{Code: storage.Closed}
 	}
 	state := s.state
+	if _, fenced := capture.SourceAcquisitionFenceFrom(ctx); fenced &&
+		(state.sourceAcquisitionBulkIntent.Load() != 0 || state.sourceAcquisitionBulk.Load() != 0) {
+		return capture.ErrSourceAcquisitionSuperseded
+	}
 	if state.deletionPending.Load() {
+		if _, fenced := capture.SourceAcquisitionFenceFrom(ctx); fenced {
+			return capture.ErrSourceAcquisitionSuperseded
+		}
 		return ErrDeletionPending
 	}
 	var inline []capture.SanitizedObservation
@@ -750,6 +763,9 @@ func (s *Store) Update(ctx context.Context, callback func(*Tx) error) error {
 			return &storage.StoreError{Code: storage.Closed}
 		}
 		if state.deletionPending.Load() {
+			if _, fenced := capture.SourceAcquisitionFenceFrom(ctx); fenced {
+				return capture.ErrSourceAcquisitionSuperseded
+			}
 			return ErrDeletionPending
 		}
 		return s.updateLocked(ctx, func(tx *Tx) error {
@@ -774,9 +790,14 @@ func (s *Store) Update(ctx context.Context, callback func(*Tx) error) error {
 func (s *Store) updateLocked(ctx context.Context, callback func(*Tx) error) error {
 	s.state.publicationMu.Lock()
 	defer s.state.publicationMu.Unlock()
+	if fence, present := capture.SourceAcquisitionFenceFrom(ctx); present &&
+		(s.state.sourceAcquisitionExhausted.Load() || s.state.sourceAcquisitionBulk.Load() != 0 || s.state.sourceAcquisitionBulkIntent.Load() != 0 || !fence.Matches(s.state.sourceAcquisitionDomain, s.state.sourceAcquisitionEpoch.Load())) {
+		return capture.ErrSourceAcquisitionSuperseded
+	}
 	var callbackErr error
 	var dirty bool
 	var voiceDirty bool
+	var sourceErasure bool
 	err := s.state.db.Update(ctx, func(writer bolt.Writer) error {
 		tx := &Tx{store: s, writer: writer, active: true}
 		tx.importedObservation, _ = ctx.Value(importedObservationKey{}).(bool)
@@ -798,6 +819,7 @@ func (s *Store) updateLocked(ctx context.Context, callback func(*Tx) error) erro
 		}
 		dirty = tx.dirty
 		voiceDirty = tx.voiceDirty
+		sourceErasure = tx.sourceErasure
 		if tx.failure == nil {
 			if err := tx.flushManifestLocked(); err != nil {
 				tx.failure = err
@@ -813,6 +835,9 @@ func (s *Store) updateLocked(ctx context.Context, callback func(*Tx) error) erro
 	})
 	if callbackErr != nil {
 		return callbackErr
+	}
+	if sourceErasure {
+		s.state.advanceSourceAcquisitionEpoch()
 	}
 	if err == nil && dirty {
 		s.state.publicationEpoch++

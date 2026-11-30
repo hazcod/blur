@@ -122,6 +122,7 @@ func (s *Store) deleteNoteDocument(ctx context.Context, id string, expected uint
 		err = s.updateLocked(ctx, func(tx *Tx) error {
 			tx.mu.Lock()
 			defer tx.mu.Unlock()
+			tx.sourceErasure = true
 			if err := tx.removeNoteDocumentHeadLocked(d); err != nil {
 				return err
 			}

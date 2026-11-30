@@ -39,16 +39,23 @@ bulk erasure. Exact per-input authority at atomic recap publication remains
 unimplemented. Existing
 incorrectly recreated recaps and downstream rollups are not cleaned up, and
 pre-schema-18 deletion intent remains unknown. Schema-19 readers reject the
-new store; direct recap publication can still bypass the selection policy. Source erasure during capture needs its own
-ordering. A synthetic encrypted-store ingest regression deletes an existing
-observation during the capture read and shows that the in-flight write saves it
-again (`/tmp/blur-source-erasure-race-overlay.json`). The same fixture also
-reproduces the normal deletion-service path; it does not establish behavior for
-every erase operation or multipart capture. A second
+new store. Direct unverified publication and unverified workers now reject a
+known applicable explicit deletion. A caller can still mint a fresh generation
+receipt for older evidence, so exact per-input authority at publication remains
+open.
+
+Native macOS capture now carries a store-instance acquisition fence across
+bounded reads and multipart staging/publication. A matching source erasure
+invalidates an earlier read, and a bulk erasure gates new fenced acquisitions
+through its scan. An unrelated erasure can conservatively discard an in-flight
+read; a new visit can be captured later. Focused encrypted-store, native-sink,
+bulk-scan, cancellation and race tests exercise these paths. Unfenced adapters,
+including the optional Safari bridge, are not covered. A second
 synthetic regression (`/tmp/blur-postcommit-erasure-overlay.json`) deletes the
 source immediately after its write commits and before the callback; the callback
 still emits the erased source. Coordinating the source write alone will not
-close that separate post-commit race. See the [source erasure acquisition design](superpowers/specs/2026-11-30-source-erasure-acquisition-design.md) and
+close that separate post-commit race. Delayed activity and synchronous cleanup of
+private unfinished stages remain open. See the [source erasure acquisition design](superpowers/specs/2026-11-30-source-erasure-acquisition-design.md) and
 [capture origin and deleted recap recovery](superpowers/specs/2026-11-29-capture-origin-provenance.md).
 
 The direct-download `make macos-app-stable` bundle inspected on 2026-11-29 has

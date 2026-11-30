@@ -156,6 +156,7 @@ func (s *Store) deleteMeeting(ctx context.Context, id string, afterStep func() e
 				skipped = true
 				return nil
 			}
+			tx.sourceErasure = true
 			if !live {
 				// Fencing an unknown ID also makes a replayed create fail closed.
 				return tx.putIndexValueLocked(meetingFenceNS, id, []byte{1})

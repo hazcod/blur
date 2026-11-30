@@ -50,6 +50,8 @@ func (s *Service) SetDocumentNotify(notify func(capture.CaptureSummary, bool)) {
 
 func (s *Service) closeDocument() {
 	s.documentOrigin = chronicle.AcquisitionReceipt{}
+	s.documentFence = capture.SourceAcquisitionFence{}
+	s.documentFenced = false
 	if s.document == nil {
 		return
 	}
@@ -68,6 +70,13 @@ func (s *Service) closeDocument() {
 	}
 }
 
+func (s *Service) discardSupersededDocument() (bool, HealthState, bool, error) {
+	s.closeDocument()
+	s.lastContentID = ""
+	s.skipped.Add(1)
+	return true, HealthUnavailable, false, nil
+}
+
 // One round per event-loop turn. New focus, pause, policy changes and idle state
 // are serviced between rounds instead of letting a large document monopolize
 // the capture goroutine. No part is visible before the checked final summary.
@@ -77,7 +86,16 @@ func (s *Service) captureDocumentCurrent(ctx context.Context) (bool, HealthState
 	if !capable || !writable {
 		return false, "", false, nil
 	}
+	writeCtx := ctx
 	if s.document == nil {
+		var fence capture.SourceAcquisitionFence
+		var fenced, available bool
+		writeCtx, fence, fenced, available = sourceAcquisition(ctx, s.sink)
+		if !available {
+			s.lastContentID = ""
+			s.skipped.Add(1)
+			return true, HealthUnavailable, false, nil
+		}
 		at := time.Now().UTC()
 		var origin chronicle.AcquisitionReceipt
 		if _, canPublish := s.sink.(chronicleDocumentSink); canPublish {
@@ -104,18 +122,31 @@ func (s *Service) captureDocumentCurrent(ctx context.Context) (bool, HealthState
 		}
 		s.document = job
 		s.documentOrigin = origin
-		if err := sink.BeginCapture(ctx, job.Header()); err != nil {
+		s.documentFence, s.documentFenced = fence, fenced
+		if err := sink.BeginCapture(writeCtx, job.Header()); err != nil {
+			if errors.Is(err, capture.ErrSourceAcquisitionSuperseded) {
+				return s.discardSupersededDocument()
+			}
 			s.closeDocument()
 			return true, "", false, documentWriteError(err)
 		}
 	}
+	if s.documentFenced {
+		writeCtx = capture.WithSourceAcquisitionFence(ctx, s.documentFence)
+	}
 	job := s.document
 	var writeErr error
 	progress, err := job.Read(ctx, func(round context.Context, parts []capture.CapturePart) error {
+		if s.documentFenced {
+			round = capture.WithSourceAcquisitionFence(round, s.documentFence)
+		}
 		writeErr = sink.AppendCaptureParts(round, job.Header(), parts)
 		return writeErr
 	})
 	if err != nil {
+		if errors.Is(writeErr, capture.ErrSourceAcquisitionSuperseded) {
+			return s.discardSupersededDocument()
+		}
 		s.closeDocument()
 		if writeErr != nil {
 			return true, "", false, documentWriteError(writeErr)
@@ -135,11 +166,14 @@ func (s *Service) captureDocumentCurrent(ctx context.Context) (bool, HealthState
 	}
 	var receipt DocumentPublication
 	if originSink, ok := s.sink.(chronicleDocumentSink); ok {
-		receipt, err = originSink.PublishDocumentCaptureWithChronicleOrigin(ctx, summary, s.documentOrigin)
+		receipt, err = originSink.PublishDocumentCaptureWithChronicleOrigin(writeCtx, summary, s.documentOrigin)
 	} else {
-		receipt, err = sink.PublishDocumentCapture(ctx, summary)
+		receipt, err = sink.PublishDocumentCapture(writeCtx, summary)
 	}
 	if err != nil && !receipt.Committed {
+		if errors.Is(err, capture.ErrSourceAcquisitionSuperseded) {
+			return s.discardSupersededDocument()
+		}
 		s.closeDocument()
 		return true, "", false, documentWriteError(err)
 	}

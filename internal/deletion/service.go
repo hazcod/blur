@@ -26,6 +26,17 @@ type observationBatchSizer interface {
 
 type sourceDeletionRecovery interface{ RecoverSourceDeletion(context.Context) error }
 
+type sourceAcquisitionErasureGate interface {
+	BeginSourceAcquisitionErasure(context.Context) (func(), error)
+}
+
+func (s *Service) beginSourceAcquisitionErasure(ctx context.Context) (func(), error) {
+	if gate, ok := s.store.(sourceAcquisitionErasureGate); ok {
+		return gate.BeginSourceAcquisitionErasure(ctx)
+	}
+	return func() {}, nil
+}
+
 func (s *Service) recoverCommittedDeletion(ctx context.Context) error {
 	if recovery, ok := s.store.(sourceDeletionRecovery); ok {
 		return recovery.RecoverSourceDeletion(ctx)
@@ -210,6 +221,11 @@ func (s *Service) DeleteAll(ctx context.Context) (removed int, err error) {
 	if s == nil || s.store == nil || ctx == nil {
 		return 0, ErrInvalid
 	}
+	releaseAcquisition, err := s.beginSourceAcquisitionErasure(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer releaseAcquisition()
 	if err := s.recoverCommittedDeletion(ctx); err != nil {
 		return 0, err
 	}
@@ -301,9 +317,14 @@ func (s *Service) recordTombstone(ctx context.Context, sourceID string, at time.
 // strictly earlier than cutoff. Unknown timestamps fail closed; callers must
 // not silently interpret missing metadata as expired.
 func (s *Service) DeleteBefore(ctx context.Context, cutoff time.Time) (int, error) {
-	if cutoff.IsZero() {
+	if s == nil || s.store == nil || ctx == nil || cutoff.IsZero() {
 		return 0, ErrInvalid
 	}
+	releaseAcquisition, err := s.beginSourceAcquisitionErasure(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer releaseAcquisition()
 	cutoff = cutoff.UTC()
 	removed, err := s.deleteMatching(ctx, &cutoff)
 	if err != nil {

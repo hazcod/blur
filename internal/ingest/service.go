@@ -65,6 +65,25 @@ func acquireChronicleOrigin(sink chronicleOriginSink) (time.Time, chronicle.Acqu
 	return at, receipt, ok
 }
 
+// sourceAcquisitionFenceSink opts in explicitly; embedding a durable store
+// alone does not bypass a wrapper's acquisition policy.
+type sourceAcquisitionFenceSink interface {
+	UseSourceAcquisitionFence()
+	TrySourceAcquisitionFence() (capture.SourceAcquisitionFence, bool)
+}
+
+func sourceAcquisition(ctx context.Context, sink ObservationSink) (context.Context, capture.SourceAcquisitionFence, bool, bool) {
+	fenced, ok := sink.(sourceAcquisitionFenceSink)
+	if !ok {
+		return ctx, capture.SourceAcquisitionFence{}, false, true
+	}
+	fence, ok := fenced.TrySourceAcquisitionFence()
+	if !ok {
+		return ctx, capture.SourceAcquisitionFence{}, true, false
+	}
+	return capture.WithSourceAcquisitionFence(ctx, fence), fence, true, true
+}
+
 type ActivitySink interface {
 	EncryptedAtRest() bool
 	PutActivitySegment(context.Context, activity.Segment) error
@@ -78,6 +97,8 @@ type Service struct {
 	capture                Capturer
 	document               capture.DocumentJob
 	documentOrigin         chronicle.AcquisitionReceipt
+	documentFence          capture.SourceAcquisitionFence
+	documentFenced         bool
 	onDocument             func(capture.CaptureSummary, bool)
 	onChronicleDocument    func(capture.CaptureSummary, bool, string, *chronicle.AcquisitionReceipt)
 	sink                   ObservationSink
@@ -358,8 +379,16 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 	}
 	var observation capture.SanitizedObservation
 	var origin chronicle.AcquisitionReceipt
+	sourceCtx := ctx
 	originSink, originCapable := s.sink.(chronicleOriginSink)
 	if !handled {
+		var available bool
+		sourceCtx, _, _, available = sourceAcquisition(ctx, s.sink)
+		if !available {
+			s.lastContentID = ""
+			s.skipped.Add(1)
+			return nil
+		}
 		if originCapable {
 			// Copy only a receipt already available before reading the content.
 			// A cold or stale cache never delays ordinary capture.
@@ -451,15 +480,20 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 	} else {
 		var putErr error
 		if originCapable {
-			originEligible, putErr = originSink.PutObservationAtWithChronicleOrigin(ctx, observation, capturedAt, origin)
+			originEligible, putErr = originSink.PutObservationAtWithChronicleOrigin(sourceCtx, observation, capturedAt, origin)
 		} else if timestamped, ok := s.sink.(interface {
 			PutObservationAt(context.Context, capture.SanitizedObservation, time.Time) error
 		}); ok {
-			putErr = timestamped.PutObservationAt(ctx, observation, capturedAt)
+			putErr = timestamped.PutObservationAt(sourceCtx, observation, capturedAt)
 		} else {
-			putErr = s.sink.PutObservation(ctx, observation)
+			putErr = s.sink.PutObservation(sourceCtx, observation)
 		}
 		if putErr != nil {
+			if errors.Is(putErr, capture.ErrSourceAcquisitionSuperseded) {
+				s.lastContentID = ""
+				s.skipped.Add(1)
+				return nil
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -491,15 +525,20 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 		var sightingSupported bool
 		if originCapable {
 			sightingSupported = true
-			originEligible, sightingErr = originSink.RecordObservationSightingWithChronicleOrigin(ctx, observation, capturedAt, origin)
+			originEligible, sightingErr = originSink.RecordObservationSightingWithChronicleOrigin(sourceCtx, observation, capturedAt, origin)
 		} else if recorder, ok := s.sink.(interface {
 			RecordObservationSighting(context.Context, capture.SanitizedObservation, time.Time) error
 		}); ok {
 			sightingSupported = true
-			sightingErr = recorder.RecordObservationSighting(ctx, observation, capturedAt)
+			sightingErr = recorder.RecordObservationSighting(sourceCtx, observation, capturedAt)
 		}
 		if sightingSupported {
 			if sightingErr != nil {
+				if errors.Is(sightingErr, capture.ErrSourceAcquisitionSuperseded) {
+					s.lastContentID = ""
+					s.skipped.Add(1)
+					return nil
+				}
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}

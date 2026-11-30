@@ -212,7 +212,10 @@ func (s *Store) deleteSourceStagedPreparedIf(ctx context.Context, sourceID strin
 		if requestedID != sourceID {
 			journal.RequestedID = requestedID
 		}
-		if err := s.updateLocked(ctx, func(tx *Tx) error { return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal)) }); err != nil {
+		if err := s.updateLocked(ctx, func(tx *Tx) error {
+			tx.markSourceErasure()
+			return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal))
+		}); err != nil {
 			return false, err
 		}
 		durable = true

@@ -579,6 +579,8 @@ func (tx *Tx) deleteObservationRecord(sourceID string) error {
 		defer tx.mu.Unlock()
 		return tx.failLocked(&storage.StoreError{Code: storage.Invalid})
 	}
+	// Applied only if the enclosing transaction commits.
+	tx.sourceErasure = true
 	if _, found, err := tx.store.captureIndexPartReader(tx.writer, sourceID); err != nil || found {
 		if err == nil {
 			err = ErrDeletionPending
