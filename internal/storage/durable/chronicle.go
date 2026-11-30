@@ -146,7 +146,7 @@ func (s *Store) putChronicle(ctx context.Context, summary chronicle.Summary, rec
 				return err
 			}
 		}
-		if err := tx.PutIndexRecord(chronicleNS, summary.HourID, encoded); err != nil {
+		if err := tx.putIndexRecord(chronicleNS, summary.HourID, encoded); err != nil {
 			return err
 		}
 		if err := tx.markChronicleDayDirty(summary.Start); err != nil {
@@ -467,10 +467,10 @@ func (tx *Tx) removeChronicleCatalog(summary chronicle.Summary) error {
 			if err := tx.deleteKnowledgeRecord(chronicleDaysNS, chronicleDaysID); err != nil {
 				return err
 			}
-		} else if err := tx.PutIndexRecord(chronicleDaysNS, chronicleDaysID, mustJSON(days)); err != nil {
+		} else if err := tx.putIndexRecord(chronicleDaysNS, chronicleDaysID, mustJSON(days)); err != nil {
 			return err
 		}
-	} else if err := tx.PutIndexRecord(chronicleDayNS, day, mustJSON(ids)); err != nil {
+	} else if err := tx.putIndexRecord(chronicleDayNS, day, mustJSON(ids)); err != nil {
 		return err
 	}
 	if err := tx.deleteKnowledgeRecord(chronicleNS, id); err != nil {
@@ -494,10 +494,10 @@ func (tx *Tx) addChronicleDay(day string) error {
 	days = append(days, "")
 	copy(days[i+1:], days[i:])
 	days[i] = day
-	if err := tx.PutIndexRecord(chronicleDaysNS, chronicleDaysID, mustJSON(days)); err != nil {
+	if err := tx.putIndexRecord(chronicleDaysNS, chronicleDaysID, mustJSON(days)); err != nil {
 		return err
 	}
-	return tx.PutIndexRecord(chronicleDayNS, day, []byte("[]"))
+	return tx.putIndexRecord(chronicleDayNS, day, []byte("[]"))
 }
 
 func (tx *Tx) addChronicleDayHour(day, id string) error {
@@ -518,7 +518,7 @@ func (tx *Tx) addChronicleDayHour(day, id string) error {
 	ids = append(ids, "")
 	copy(ids[i+1:], ids[i:])
 	ids[i] = id
-	return tx.PutIndexRecord(chronicleDayNS, day, mustJSON(ids))
+	return tx.putIndexRecord(chronicleDayNS, day, mustJSON(ids))
 }
 
 func (tx *Tx) addChronicleSource(sourceID, id string) error {

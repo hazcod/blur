@@ -206,7 +206,7 @@ func (tx *Tx) addActivityDay(segment activity.Segment) error {
 			return err
 		}
 	} else {
-		if err := tx.PutIndexRecord(activityDayLinksNamespace, activityDayPageID(date, 0), mustJSON(activityDayLink{Before: -1, After: -1})); err != nil {
+		if err := tx.putIndexRecord(activityDayLinksNamespace, activityDayPageID(date, 0), mustJSON(activityDayLink{Before: -1, After: -1})); err != nil {
 			return err
 		}
 	}
@@ -239,11 +239,11 @@ func (tx *Tx) addActivityDay(segment activity.Segment) error {
 		}
 		meta.Pages++
 		oldLink.After = page
-		if err := tx.PutIndexRecord(activityDayLinksNamespace, pageID, mustJSON(oldLink)); err != nil {
+		if err := tx.putIndexRecord(activityDayLinksNamespace, pageID, mustJSON(oldLink)); err != nil {
 			return err
 		}
 		pageID = activityDayPageID(date, page)
-		if err := tx.PutIndexRecord(activityDayLinksNamespace, pageID, mustJSON(activityDayLink{Before: meta.Last, After: -1})); err != nil {
+		if err := tx.putIndexRecord(activityDayLinksNamespace, pageID, mustJSON(activityDayLink{Before: meta.Last, After: -1})); err != nil {
 			return err
 		}
 		meta.Last = page
@@ -253,14 +253,14 @@ func (tx *Tx) addActivityDay(segment activity.Segment) error {
 		return ErrCorrupt
 	}
 	ids = append(ids, segment.ID)
-	if err := tx.PutIndexRecord(activityDayNamespace, pageID, mustJSON(ids)); err != nil {
+	if err := tx.putIndexRecord(activityDayNamespace, pageID, mustJSON(ids)); err != nil {
 		return err
 	}
-	if err := tx.PutIndexRecord(activityDayRefNamespace, segment.ID, []byte(pageID)); err != nil {
+	if err := tx.putIndexRecord(activityDayRefNamespace, segment.ID, []byte(pageID)); err != nil {
 		return err
 	}
 	meta.Count++
-	return tx.PutIndexRecord(activityDayNamespace, date, mustJSON(meta))
+	return tx.putIndexRecord(activityDayNamespace, date, mustJSON(meta))
 }
 
 func (tx *Tx) removeActivityDay(segment activity.Segment) error {
@@ -335,7 +335,7 @@ func (tx *Tx) removeActivityDay(segment activity.Segment) error {
 				return ErrCorrupt
 			}
 			prior.After = link.After
-			if err := tx.PutIndexRecord(activityDayLinksNamespace, activityDayPageID(date, link.Before), mustJSON(prior)); err != nil {
+			if err := tx.putIndexRecord(activityDayLinksNamespace, activityDayPageID(date, link.Before), mustJSON(prior)); err != nil {
 				return err
 			}
 		}
@@ -353,7 +353,7 @@ func (tx *Tx) removeActivityDay(segment activity.Segment) error {
 				return ErrCorrupt
 			}
 			next.Before = link.Before
-			if err := tx.PutIndexRecord(activityDayLinksNamespace, activityDayPageID(date, link.After), mustJSON(next)); err != nil {
+			if err := tx.putIndexRecord(activityDayLinksNamespace, activityDayPageID(date, link.After), mustJSON(next)); err != nil {
 				return err
 			}
 		}
@@ -363,7 +363,7 @@ func (tx *Tx) removeActivityDay(segment activity.Segment) error {
 		if err := tx.deleteKnowledgeRecord(activityDayLinksNamespace, pageID); err != nil {
 			return err
 		}
-	} else if err := tx.PutIndexRecord(activityDayNamespace, pageID, mustJSON(ids)); err != nil {
+	} else if err := tx.putIndexRecord(activityDayNamespace, pageID, mustJSON(ids)); err != nil {
 		return err
 	}
 	if meta.Count == 0 {
@@ -373,7 +373,7 @@ func (tx *Tx) removeActivityDay(segment activity.Segment) error {
 		if err := tx.deleteKnowledgeRecord(activityDayNamespace, date); err != nil {
 			return err
 		}
-	} else if err := tx.PutIndexRecord(activityDayNamespace, date, mustJSON(meta)); err != nil {
+	} else if err := tx.putIndexRecord(activityDayNamespace, date, mustJSON(meta)); err != nil {
 		return err
 	}
 	return tx.deleteKnowledgeRecord(activityDayRefNamespace, segment.ID)

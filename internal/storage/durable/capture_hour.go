@@ -228,7 +228,7 @@ func (tx *Tx) removeCaptureHourSource(sourceID string) error {
 		if err := tx.deleteKnowledgeRecord(captureHourNS, hourID); err != nil {
 			return err
 		}
-	} else if err := tx.PutIndexRecord(captureHourNS, hourID, mustJSON(sources)); err != nil {
+	} else if err := tx.putIndexRecord(captureHourNS, hourID, mustJSON(sources)); err != nil {
 		return err
 	}
 	return tx.deleteKnowledgeRecord(captureHourSourceNS, sourceID)

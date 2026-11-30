@@ -48,7 +48,7 @@ func (s *Store) ensureCaptureTimeMetadata(ctx context.Context) error {
 			return ErrMigration
 		}
 		if err := s.Update(ctx, func(tx *Tx) error {
-			return tx.PutIndexRecord(captureTimeMigrationNamespace, captureTimeMigrationID, encodeCaptureTimeMigration(baseline, false))
+			return tx.putIndexRecord(captureTimeMigrationNamespace, captureTimeMigrationID, encodeCaptureTimeMigration(baseline, false))
 		}); err != nil {
 			return ErrMigration
 		}
@@ -96,7 +96,7 @@ func (s *Store) ensureCaptureTimeMetadata(ctx context.Context) error {
 			}
 			more = hasMore
 			if !hasMore {
-				return tx.PutIndexRecord(captureTimeMigrationNamespace, captureTimeMigrationID, encodeCaptureTimeMigration(baseline, true))
+				return tx.putIndexRecord(captureTimeMigrationNamespace, captureTimeMigrationID, encodeCaptureTimeMigration(baseline, true))
 			}
 			return nil
 		})

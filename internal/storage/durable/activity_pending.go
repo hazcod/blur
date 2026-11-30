@@ -103,7 +103,7 @@ func (s *Store) StageActivitySegment(ctx context.Context, segment activity.Segme
 				return ErrCorrupt
 			}
 			tail.After = segment.ID
-			if err := tx.PutIndexRecord(activityPendingNamespace, "segment:"+directory.Last, mustJSON(tail)); err != nil {
+			if err := tx.putIndexRecord(activityPendingNamespace, "segment:"+directory.Last, mustJSON(tail)); err != nil {
 				return err
 			}
 		} else {
@@ -114,11 +114,11 @@ func (s *Store) StageActivitySegment(ctx context.Context, segment activity.Segme
 				return err
 			}
 		}
-		if err := tx.PutIndexRecord(activityPendingNamespace, "segment:"+segment.ID, mustJSON(activityPendingRecord{Segment: segment, Before: directory.Last})); err != nil {
+		if err := tx.putIndexRecord(activityPendingNamespace, "segment:"+segment.ID, mustJSON(activityPendingRecord{Segment: segment, Before: directory.Last})); err != nil {
 			return err
 		}
 		directory.Last = segment.ID
-		return tx.PutIndexRecord(activityPendingNamespace, "directory", mustJSON(directory))
+		return tx.putIndexRecord(activityPendingNamespace, "directory", mustJSON(directory))
 	})
 }
 
@@ -234,7 +234,7 @@ func (tx *Tx) discardPendingActivity(id string) error {
 			return ErrCorrupt
 		}
 		prior.After = record.After
-		if err := tx.PutIndexRecord(activityPendingNamespace, "segment:"+record.Before, mustJSON(prior)); err != nil {
+		if err := tx.putIndexRecord(activityPendingNamespace, "segment:"+record.Before, mustJSON(prior)); err != nil {
 			return err
 		}
 	}
@@ -252,7 +252,7 @@ func (tx *Tx) discardPendingActivity(id string) error {
 			return ErrCorrupt
 		}
 		next.Before = record.Before
-		if err := tx.PutIndexRecord(activityPendingNamespace, "segment:"+record.After, mustJSON(next)); err != nil {
+		if err := tx.putIndexRecord(activityPendingNamespace, "segment:"+record.After, mustJSON(next)); err != nil {
 			return err
 		}
 	}
@@ -264,7 +264,7 @@ func (tx *Tx) discardPendingActivity(id string) error {
 	if err := tx.deleteKnowledgeRecord(activityPendingNamespace, "segment:"+id); err != nil {
 		return err
 	}
-	return tx.PutIndexRecord(activityPendingNamespace, "directory", mustJSON(directory))
+	return tx.putIndexRecord(activityPendingNamespace, "directory", mustJSON(directory))
 }
 
 func (tx *Tx) removePendingActivitySourceBatch(sourceID string, limit int) (bool, error) {

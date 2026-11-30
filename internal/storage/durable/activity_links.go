@@ -90,17 +90,17 @@ func (tx *Tx) trackActivityLink(namespace, nodes, sourceID, segmentID string) er
 			return ErrCorrupt
 		}
 		tail.After = segmentID
-		if err := tx.PutIndexRecord(nodes, activitySourceNodeID(sourceID, list.Last), mustJSON(tail)); err != nil {
+		if err := tx.putIndexRecord(nodes, activitySourceNodeID(sourceID, list.Last), mustJSON(tail)); err != nil {
 			return err
 		}
 	} else {
 		list.First = segmentID
 	}
-	if err := tx.PutIndexRecord(nodes, activitySourceNodeID(sourceID, segmentID), mustJSON(activitySourceNode{Before: list.Last})); err != nil {
+	if err := tx.putIndexRecord(nodes, activitySourceNodeID(sourceID, segmentID), mustJSON(activitySourceNode{Before: list.Last})); err != nil {
 		return err
 	}
 	list.Last, list.Count = segmentID, list.Count+1
-	return tx.PutIndexRecord(namespace, sourceID, mustJSON(list))
+	return tx.putIndexRecord(namespace, sourceID, mustJSON(list))
 }
 
 func (tx *Tx) untrackActivityLink(namespace, nodes, sourceID, segmentID string) error {
@@ -133,7 +133,7 @@ func (tx *Tx) untrackActivityLink(namespace, nodes, sourceID, segmentID string) 
 				return ErrCorrupt
 			}
 			prior.After = node.After
-			if err := tx.PutIndexRecord(nodes, activitySourceNodeID(sourceID, node.Before), mustJSON(prior)); err != nil {
+			if err := tx.putIndexRecord(nodes, activitySourceNodeID(sourceID, node.Before), mustJSON(prior)); err != nil {
 				return err
 			}
 		}
@@ -151,7 +151,7 @@ func (tx *Tx) untrackActivityLink(namespace, nodes, sourceID, segmentID string) 
 				return ErrCorrupt
 			}
 			next.Before = node.Before
-			if err := tx.PutIndexRecord(nodes, activitySourceNodeID(sourceID, node.After), mustJSON(next)); err != nil {
+			if err := tx.putIndexRecord(nodes, activitySourceNodeID(sourceID, node.After), mustJSON(next)); err != nil {
 				return err
 			}
 		}
@@ -163,5 +163,5 @@ func (tx *Tx) untrackActivityLink(namespace, nodes, sourceID, segmentID string) 
 	if list.Count == 0 {
 		return tx.deleteKnowledgeRecord(namespace, sourceID)
 	}
-	return tx.PutIndexRecord(namespace, sourceID, mustJSON(list))
+	return tx.putIndexRecord(namespace, sourceID, mustJSON(list))
 }

@@ -216,7 +216,7 @@ func TestVoiceArchiveBusyWriterHasHonestNonblockingRecovery(t *testing.T) {
 				done <- s.Update(context.Background(), func(tx *durable.Tx) error {
 					close(entered)
 					<-release
-					return tx.PutIndexRecord("sentinel", "voice-busy", []byte("committed"))
+					return nil
 				})
 			}()
 			<-entered

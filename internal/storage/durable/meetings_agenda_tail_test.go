@@ -57,7 +57,7 @@ func TestReadyAgendaTailBoundsDeletedOrdinalHolesAndPreservesAppendCursor(t *tes
 					return err
 				}
 				h.LastSequence = last
-				return tx.PutIndexRecord(meetingHeadNS, m.ID, mustJSON(h))
+				return tx.putIndexRecord(meetingHeadNS, m.ID, mustJSON(h))
 			}); err != nil {
 				t.Fatal(err)
 			}

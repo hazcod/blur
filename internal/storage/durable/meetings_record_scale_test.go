@@ -67,13 +67,13 @@ func seedMeetingRecords(t *testing.T, s *Store, id string, records []meetings.Re
 					{meetingOrderNS, meetingOrderID(id, row.Sequence), []byte(key)},
 					{meetingSourceNS, row.SourceID, []byte(key)},
 				} {
-					if err := tx.PutIndexRecord(entry.ns, entry.key, entry.value); err != nil {
+					if err := tx.putIndexRecord(entry.ns, entry.key, entry.value); err != nil {
 						return err
 					}
 				}
 				receipts[i].SourceID = row.SourceID
 			}
-			if err := tx.PutIndexRecord(meetingHeadNS, id, mustJSON(h)); err != nil {
+			if err := tx.putIndexRecord(meetingHeadNS, id, mustJSON(h)); err != nil {
 				return err
 			}
 			// Leave the committed source's optional inline indexing unstarted,
@@ -189,7 +189,7 @@ func TestMeetingHeaderAcceptsRepresentableAggregateTotals(t *testing.T) {
 	}
 	m.RecordCount = 33026
 	h := meetingHeader{Meeting: m, Order: 1, LastSequence: 33026, Finals: 32769, Notes: 257, TranscriptBytes: (16 << 20) + 512, ManualBytes: (1 << 20) + 4096}
-	if err := s.Update(ctx, func(tx *Tx) error { return tx.PutIndexRecord(meetingHeadNS, m.ID, mustJSON(h)) }); err != nil {
+	if err := s.Update(ctx, func(tx *Tx) error { return tx.putIndexRecord(meetingHeadNS, m.ID, mustJSON(h)) }); err != nil {
 		t.Fatal(err)
 	}
 	got, found, err := s.GetMeeting(ctx, m.ID)
@@ -222,7 +222,7 @@ func TestMeetingAppendChecksNaturalCounterBounds(t *testing.T) {
 					h.ManualBytes = int(^uint(0) >> 1)
 					r = meetings.Record{Key: m.ID + "/note/next", Kind: meetings.UserNote, SessionID: m.ID, Note: meetings.ManualNoteInput{ID: "next", At: time.Second, Text: "Safe bounded note"}}
 				}
-				return tx.PutIndexRecord(meetingHeadNS, m.ID, mustJSON(h))
+				return tx.putIndexRecord(meetingHeadNS, m.ID, mustJSON(h))
 			}); err != nil {
 				t.Fatal(err)
 			}

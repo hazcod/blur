@@ -60,7 +60,7 @@ func TestVoicePublicationIgnoresDesktopCaptureButTracksVoiceMutations(t *testing
 		t.Fatal("voice read unavailable")
 	}
 	if err := s.Update(ctx, func(tx *Tx) error {
-		if err := tx.PutIndexRecord(meetingMetaNS, "rolled-back-voice", []byte("uncommitted")); err != nil {
+		if err := tx.putIndexRecord(meetingMetaNS, "rolled-back-voice", []byte("uncommitted")); err != nil {
 			return err
 		}
 		return context.Canceled

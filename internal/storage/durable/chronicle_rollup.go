@@ -327,7 +327,7 @@ func (tx *Tx) writeRollup(rollup chronicle.Rollup, old *chronicle.Rollup) error 
 	if err := tx.syncRollupWork(rollup.ID, rollup.Dirty); err != nil {
 		return err
 	}
-	return tx.PutIndexRecord(chronicleRollupNS, rollup.ID, encoded)
+	return tx.putIndexRecord(chronicleRollupNS, rollup.ID, encoded)
 }
 
 // markChronicleDayDirty records that the local day containing an hour recap
@@ -567,7 +567,7 @@ func (tx *Tx) addRollupShard(id string) error {
 		}
 		i := sort.SearchStrings(shards, shard)
 		shards = slices.Insert(shards, i, shard)
-		if err := tx.PutIndexRecord(chronicleRollupIndexNS, chronicleRollupShards, mustJSON(shards)); err != nil {
+		if err := tx.putIndexRecord(chronicleRollupIndexNS, chronicleRollupShards, mustJSON(shards)); err != nil {
 			return err
 		}
 	}
@@ -576,7 +576,7 @@ func (tx *Tx) addRollupShard(id string) error {
 		return nil
 	}
 	ids = slices.Insert(ids, i, id)
-	return tx.PutIndexRecord(chronicleRollupIndexNS, shard, mustJSON(ids))
+	return tx.putIndexRecord(chronicleRollupIndexNS, shard, mustJSON(ids))
 }
 
 func (tx *Tx) removeRollupShardEntry(id string) error {
@@ -587,7 +587,7 @@ func (tx *Tx) removeRollupShardEntry(id string) error {
 	}
 	ids = removeString(ids, id)
 	if len(ids) > 0 {
-		return tx.PutIndexRecord(chronicleRollupIndexNS, shard, mustJSON(ids))
+		return tx.putIndexRecord(chronicleRollupIndexNS, shard, mustJSON(ids))
 	}
 	if err := tx.deleteKnowledgeRecord(chronicleRollupIndexNS, shard); err != nil {
 		return err
@@ -600,7 +600,7 @@ func (tx *Tx) removeRollupShardEntry(id string) error {
 	if len(shards) == 0 {
 		return tx.deleteKnowledgeRecord(chronicleRollupIndexNS, chronicleRollupShards)
 	}
-	return tx.PutIndexRecord(chronicleRollupIndexNS, chronicleRollupShards, mustJSON(shards))
+	return tx.putIndexRecord(chronicleRollupIndexNS, chronicleRollupShards, mustJSON(shards))
 }
 
 func (tx *Tx) readRollupSources(source string) ([]string, bool, error) {

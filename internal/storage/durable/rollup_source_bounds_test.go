@@ -66,7 +66,7 @@ func TestLegacy64ToDistinctCapture64NewYearFitsBudget(t *testing.T) {
 				if err := tx.putRollupSourceDirectory(source, d); err != nil {
 					return err
 				}
-				if err := tx.PutIndexRecord(rollupSourceYearNS, rollupSourceYearKey(source, 2001), mustJSON([]string{})); err != nil {
+				if err := tx.putIndexRecord(rollupSourceYearNS, rollupSourceYearKey(source, 2001), mustJSON([]string{})); err != nil {
 					return err
 				}
 			}
@@ -107,7 +107,7 @@ func TestDenseRollupSourceDirectoryEmptyYearSweepsRemainBounded(t *testing.T) {
 			for n := offset; n < offset+64; n++ {
 				year := n * 8
 				d[year/8] |= byte(1 << uint(year%8))
-				if err := tx.PutIndexRecord(rollupSourceYearNS, rollupSourceYearKey(source, year), mustJSON([]string{})); err != nil {
+				if err := tx.putIndexRecord(rollupSourceYearNS, rollupSourceYearKey(source, year), mustJSON([]string{})); err != nil {
 					return err
 				}
 			}

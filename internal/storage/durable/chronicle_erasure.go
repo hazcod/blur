@@ -62,8 +62,16 @@ func (s *Store) beginChronicleErasure(ctx context.Context, hours bool) error {
 		if hours {
 			j.Phase = "hours"
 		}
-		return tx.putReservedIndexRecord("chronicle-rollup-meta", "erasing", mustJSON(j))
+		return tx.putIndexRecord("chronicle-rollup-meta", "erasing", mustJSON(j))
 	})
+}
+
+// StartChronicleErasure durably starts erasure of recaps and rollups. The
+// caller must run ResumeChronicleErasure until no work remains; the operation
+// can also be resumed after reopening the store. It returns ErrDeletionPending
+// if a source erasure must be completed before this intent can be recorded.
+func (s *Store) StartChronicleErasure(ctx context.Context) error {
+	return s.beginChronicleErasure(ctx, true)
 }
 
 // One transaction deletes one hour OR one bounded rollup-cleanup quantum.
@@ -106,7 +114,7 @@ func (tx *Tx) resumeChronicleErasureTarget(target *denseChronicleTarget) (bool, 
 			return false, tx.deleteChronicle(ids[0])
 		}
 		j.Phase = "rollups"
-		return false, tx.putReservedIndexRecord("chronicle-rollup-meta", "erasing", mustJSON(j))
+		return false, tx.putIndexRecord("chronicle-rollup-meta", "erasing", mustJSON(j))
 	}
 	shards, err := tx.readRollupShards()
 	if err != nil {

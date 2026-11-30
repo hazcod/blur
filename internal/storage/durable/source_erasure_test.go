@@ -287,7 +287,7 @@ func TestCorruptErasureJournalCannotPublishStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.Update(ctx, func(tx *Tx) error {
-		return tx.PutIndexRecord(erasureNamespace, erasureJournalID, []byte(`{"source_id":"invalid","phase":9}`))
+		return tx.putIndexRecord(erasureNamespace, erasureJournalID, []byte(`{"source_id":"invalid","phase":9}`))
 	}); err != nil {
 		t.Fatal(err)
 	}

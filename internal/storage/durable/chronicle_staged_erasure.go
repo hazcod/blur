@@ -125,7 +125,7 @@ func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afte
 			finalJournal := j
 			finalJournal.RecapLinks = true
 			finalJournal.RecapIndex = len(summary.DependencyIDs())
-			if err := tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(finalJournal)); err != nil {
+			if err := tx.putIndexRecord(erasureNamespace, erasureJournalID, mustJSON(finalJournal)); err != nil {
 				return err
 			}
 			if err := tx.finishChronicleErasureAt(summary, loc, zone); err != nil {
@@ -158,7 +158,7 @@ func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afte
 					return err
 				}
 			}
-			return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(j))
+			return tx.putIndexRecord(erasureNamespace, erasureJournalID, mustJSON(j))
 		}); err != nil {
 			return err
 		}

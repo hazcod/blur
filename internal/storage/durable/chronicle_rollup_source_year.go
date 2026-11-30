@@ -90,7 +90,7 @@ func (tx *Tx) putRollupSourceDirectory(source string, directory []byte) error {
 	if len(encoded) == 1 {
 		return ErrCorrupt
 	}
-	return tx.PutIndexRecord(rollupSourceYearNS, "directory:"+source, encoded)
+	return tx.putIndexRecord(rollupSourceYearNS, "directory:"+source, encoded)
 }
 
 func (s *Store) rollupSourceYearReader(reader bolt.Reader, source string, year int) ([]string, bool, error) {
@@ -150,7 +150,7 @@ func (tx *Tx) appendRollupSourceYear(source, id string) error {
 		}
 	}
 	ids = slices.Insert(ids, i, id)
-	return tx.PutIndexRecord(rollupSourceYearNS, rollupSourceYearKey(source, year), mustJSON(ids))
+	return tx.putIndexRecord(rollupSourceYearNS, rollupSourceYearKey(source, year), mustJSON(ids))
 }
 
 // A given edge stays in its original representation until removed. We never
@@ -167,7 +167,7 @@ func (tx *Tx) unlinkRollupSource(source, id string) (bool, error) {
 	i := sort.SearchStrings(ids, id)
 	if i < len(ids) && ids[i] == id {
 		ids = slices.Delete(ids, i, i+1)
-		return true, tx.PutIndexRecord(rollupSourceYearNS, rollupSourceYearKey(source, year), mustJSON(ids))
+		return true, tx.putIndexRecord(rollupSourceYearNS, rollupSourceYearKey(source, year), mustJSON(ids))
 	}
 	ids, found, err := tx.readRollupSources(source)
 	if err != nil || !found {
@@ -181,7 +181,7 @@ func (tx *Tx) unlinkRollupSource(source, id string) (bool, error) {
 	if len(ids) == 0 {
 		return true, tx.deleteKnowledgeRecord(chronicleRollupSourceNS, source)
 	}
-	return true, tx.PutIndexRecord(chronicleRollupSourceNS, source, mustJSON(ids))
+	return true, tx.putIndexRecord(chronicleRollupSourceNS, source, mustJSON(ids))
 }
 
 // nextRollupSourceEdge never aggregates history. Empty-year cleanup has its

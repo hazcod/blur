@@ -36,7 +36,7 @@ func TestLegacyRecapDenseSourceErasureContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Update(ctx, func(tx *Tx) error { return tx.PutIndexRecord(chronicleNS, row.HourID, encoded) }); err != nil {
+	if err = s.Update(ctx, func(tx *Tx) error { return tx.putIndexRecord(chronicleNS, row.HourID, encoded) }); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.deleteSourceStaged(ctx, a.ContentID(), nil); err != nil {
@@ -213,7 +213,7 @@ func TestSourceRecapContinuationUpgradesPendingSchema16(t *testing.T) {
 	}
 	row, a, _, other := followupDependencyFixture(t, old, false)
 	if err = old.Update(ctx, func(tx *Tx) error {
-		return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(sourceErasure{SourceID: a.ContentID(), Phase: 5}))
+		return tx.putIndexRecord(erasureNamespace, erasureJournalID, mustJSON(sourceErasure{SourceID: a.ContentID(), Phase: 5}))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func TestSourceRecapContinuationWithFullLegacyRollups(t *testing.T) {
 				return fmt.Errorf("missing rollup placeholder %s", id)
 			}
 			rollup.Revision = old.Revision
-			return tx.PutIndexRecord(chronicleRollupNS, id, mustJSON(rollup))
+			return tx.putIndexRecord(chronicleRollupNS, id, mustJSON(rollup))
 		}); err != nil {
 			t.Fatal("rollup fixture", err)
 		}

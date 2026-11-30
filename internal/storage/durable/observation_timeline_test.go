@@ -200,7 +200,7 @@ func TestObservationTimelineResumesBackfillOnReopen(t *testing.T) {
 				}
 			}
 		}
-		return tx.PutIndexRecord(captureTimeMigrationNamespace, observationTimelineMarkerID, append([]byte{1, 0}, []byte(cursor)...))
+		return tx.putIndexRecord(captureTimeMigrationNamespace, observationTimelineMarkerID, append([]byte{1, 0}, []byte(cursor)...))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -301,12 +301,12 @@ func TestTimelineScanContinuesPastFormerTxnAndRowCeilingsOnEncryptedStore(t *tes
 					for index := begin; index < end; index++ {
 						entries = append(entries, captureWindowCandidate{id: baseID(index), at: start.Add(time.Duration(index) * time.Nanosecond)})
 					}
-					if err := tx.PutIndexRecord(namespace, observationTimelinePageID(hourID, page), encodeObservationTimelinePage(entries)); err != nil {
+					if err := tx.putIndexRecord(namespace, observationTimelinePageID(hourID, page), encodeObservationTimelinePage(entries)); err != nil {
 						return err
 					}
 				}
 				if last == pages {
-					return tx.PutIndexRecord(namespace, hourID, encodeObservationTimelineMeta(observationTimelineMeta{pages: pages, count: rows}))
+					return tx.putIndexRecord(namespace, hourID, encodeObservationTimelineMeta(observationTimelineMeta{pages: pages, count: rows}))
 				}
 				return nil
 			}); err != nil {
@@ -316,10 +316,10 @@ func TestTimelineScanContinuesPastFormerTxnAndRowCeilingsOnEncryptedStore(t *tes
 		olderHour := observationTimelineHourID(start.Add(-time.Hour))
 		duplicate := []captureWindowCandidate{{id: baseID(0), at: start.Add(-time.Minute)}}
 		if err := store.Update(ctx, func(tx *Tx) error {
-			if err := tx.PutIndexRecord(namespace, observationTimelinePageID(olderHour, 0), encodeObservationTimelinePage(duplicate)); err != nil {
+			if err := tx.putIndexRecord(namespace, observationTimelinePageID(olderHour, 0), encodeObservationTimelinePage(duplicate)); err != nil {
 				return err
 			}
-			return tx.PutIndexRecord(namespace, olderHour, encodeObservationTimelineMeta(observationTimelineMeta{pages: 1, count: 1}))
+			return tx.putIndexRecord(namespace, olderHour, encodeObservationTimelineMeta(observationTimelineMeta{pages: 1, count: 1}))
 		}); err != nil {
 			t.Fatal("write duplicate cross-hour sighting:", err)
 		}

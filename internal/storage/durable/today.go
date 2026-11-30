@@ -144,7 +144,7 @@ func (tx *Tx) putTodaySnapshotRemovingSource(snapshot today.Snapshot, removedSou
 		return &storage.StoreError{Code: storage.Invalid}
 	}
 	defer clear(encoded)
-	return tx.PutIndexRecord(todayNamespace, snapshot.Date, encoded)
+	return tx.putIndexRecord(todayNamespace, snapshot.Date, encoded)
 }
 
 // A prepared projection can predate a question or a user's resolution. Keep
@@ -331,7 +331,7 @@ func (tx *Tx) updateTodaySourceDate(sourceID, date string, add bool) error {
 		return ErrCorrupt
 	}
 	defer clear(encoded)
-	return tx.PutIndexRecord(todaySourceNamespace, sourceID, encoded)
+	return tx.putIndexRecord(todaySourceNamespace, sourceID, encoded)
 }
 
 func (tx *Tx) removeTodaySource(sourceID string) error {

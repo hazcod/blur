@@ -23,7 +23,7 @@ func TestChronicleProjectionReadsTrackMutationsAndManifestAcrossReopen(t *testin
 				if err := tx.deleteKnowledgeRecord("projection-test", "record"); err != nil {
 					return err
 				}
-			} else if err := tx.PutIndexRecord("projection-test", "record", []byte(value)); err != nil {
+			} else if err := tx.putIndexRecord("projection-test", "record", []byte(value)); err != nil {
 				return err
 			}
 			for n := 0; n < 2; n++ {

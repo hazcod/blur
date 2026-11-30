@@ -82,11 +82,8 @@ func TestLocalAppReopenFinishesRecapErasureWithAIDisabled(t *testing.T) {
 	if err := putTestChronicle(app.store, ctx, hour); err != nil {
 		t.Fatal(err)
 	}
-	// Reproduce the encrypted intent left by a process stopping immediately
-	// after the commit. The durable regression exercises the real begin path.
-	if err := app.store.Update(ctx, func(tx *durable.Tx) error {
-		return tx.PutIndexRecord("chronicle-rollup-meta", "erasing", []byte(`{"Version":1,"Hours":true,"Phase":"hours"}`))
-	}); err != nil {
+	// Stop immediately after committing a real recap-erasure admission.
+	if err := app.store.StartChronicleErasure(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.Close(); err != nil {

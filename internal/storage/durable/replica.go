@@ -443,7 +443,7 @@ func (s *Store) MarkImported(ctx context.Context, ids []string) error {
 			for _, id := range existing {
 				out = append(out, id[:]...)
 			}
-			err = tx.PutIndexRecord(importedNS, shard, out)
+			err = tx.putIndexRecord(importedNS, shard, out)
 			clear(out)
 			if err != nil {
 				return err

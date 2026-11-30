@@ -40,10 +40,10 @@ func TestTimelineWritersContinuePastFormerHourCapacity(t *testing.T) {
 	for _, namespace := range []string{observationTimelineNS, captureTimelineNS} {
 		t.Run(namespace, func(t *testing.T) {
 			err := store.Update(ctx, func(tx *Tx) error {
-				if err := tx.PutIndexRecord(namespace, hour, encodeObservationTimelineMeta(observationTimelineMeta{pages: 1024, count: 65536})); err != nil {
+				if err := tx.putIndexRecord(namespace, hour, encodeObservationTimelineMeta(observationTimelineMeta{pages: 1024, count: 65536})); err != nil {
 					return err
 				}
-				if err := tx.PutIndexRecord(namespace, observationTimelinePageID(hour, 1023), encodeObservationTimelinePage(oldTail)); err != nil {
+				if err := tx.putIndexRecord(namespace, observationTimelinePageID(hour, 1023), encodeObservationTimelinePage(oldTail)); err != nil {
 					return err
 				}
 				source, err := capture.SanitizeObservation("terminal.app", "", "Agent tail beyond prior timeline write ceiling", 1024)

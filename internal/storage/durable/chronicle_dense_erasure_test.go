@@ -284,7 +284,7 @@ func TestChronicleErasurePreflightFailureLeavesNoIntent(t *testing.T) {
 	day := row.Start.UTC().Format("2006-01-02")
 	// The final operation removes the recap and catalog entry before reading
 	// its rollups. Corrupt a rollup so preflight fails after those writes.
-	if err := s.Update(ctx, func(tx *Tx) error { return tx.PutIndexRecord(chronicleRollupNS, "day:"+day, []byte("invalid rollup")) }); err != nil {
+	if err := s.Update(ctx, func(tx *Tx) error { return tx.putIndexRecord(chronicleRollupNS, "day:"+day, []byte("invalid rollup")) }); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.deleteChronicleStaged(ctx, row.HourID, nil); !errors.Is(err, ErrCorrupt) {
@@ -328,7 +328,7 @@ func TestChronicleErasurePagesLegacySourceLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(ctx, func(tx *Tx) error { return tx.PutIndexRecord(chronicleNS, row.HourID, encoded) }); err != nil {
+	if err := s.Update(ctx, func(tx *Tx) error { return tx.putIndexRecord(chronicleNS, row.HourID, encoded) }); err != nil {
 		t.Fatal(err)
 	}
 	steps := 0

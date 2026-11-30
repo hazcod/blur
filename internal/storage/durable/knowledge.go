@@ -112,10 +112,10 @@ func (s *Store) putKnowledgeEntity(ctx context.Context, entity knowledge.Entity,
 		if err := tx.putKnowledgeAliases(entity); err != nil {
 			return err
 		}
-		if err := tx.PutIndexRecord(knowledgeEntityNS, entity.ID, encoded); err != nil {
+		if err := tx.putIndexRecord(knowledgeEntityNS, entity.ID, encoded); err != nil {
 			return err
 		}
-		return tx.PutIndexRecord(knowledgeMetaNS, knowledgeDirectoryID, mustJSON(ids))
+		return tx.putIndexRecord(knowledgeMetaNS, knowledgeDirectoryID, mustJSON(ids))
 	})
 }
 
@@ -172,7 +172,7 @@ func (s *Store) DeleteKnowledgeEntity(ctx context.Context, id string) error {
 			return err
 		}
 		ids = removeString(ids, id)
-		return tx.PutIndexRecord(knowledgeMetaNS, knowledgeDirectoryID, mustJSON(ids))
+		return tx.putIndexRecord(knowledgeMetaNS, knowledgeDirectoryID, mustJSON(ids))
 	})
 }
 
@@ -229,7 +229,7 @@ func (s *Store) DeleteAllKnowledge(ctx context.Context) error {
 					}
 					directory = removeString(directory, id)
 				}
-				if err := tx.PutIndexRecord(knowledgeMetaNS, knowledgeDirectoryID, mustJSON(directory)); err != nil {
+				if err := tx.putIndexRecord(knowledgeMetaNS, knowledgeDirectoryID, mustJSON(directory)); err != nil {
 					return err
 				}
 				return nil
@@ -351,7 +351,7 @@ func (tx *Tx) quarantineKnowledgeSource(sourceID string) error {
 func (tx *Tx) quarantineKnowledgeEntitySource(e knowledge.Entity, sourceID string) error {
 	cleaned, changed := withoutKnowledgeSource(e, sourceID)
 	if changed {
-		if err := tx.PutIndexRecord(knowledgeEntityNS, e.ID, mustJSON(cleaned)); err != nil {
+		if err := tx.putIndexRecord(knowledgeEntityNS, e.ID, mustJSON(cleaned)); err != nil {
 			return err
 		}
 	}
@@ -370,7 +370,7 @@ func (tx *Tx) quarantineKnowledgeEntitySource(e knowledge.Entity, sourceID strin
 	target, targetChanged := withoutKnowledgeSource(snapshot.Target, sourceID)
 	if sourceChanged || targetChanged {
 		snapshot.Source, snapshot.Target = source, target
-		return tx.PutIndexRecord(knowledgeMergeNS, e.ID, mustJSON(snapshot))
+		return tx.putIndexRecord(knowledgeMergeNS, e.ID, mustJSON(snapshot))
 	}
 	return nil
 }
@@ -462,7 +462,7 @@ func (s *Store) MergeKnowledge(ctx context.Context, sourceID, targetID string) e
 			return &storage.StoreError{Code: storage.Invalid}
 		}
 		snapshot := mergeSnapshot{Source: source, Target: target}
-		if err := tx.PutIndexRecord(knowledgeMergeNS, sourceID, mustJSON(snapshot)); err != nil {
+		if err := tx.putIndexRecord(knowledgeMergeNS, sourceID, mustJSON(snapshot)); err != nil {
 			return err
 		}
 		if err := tx.removeKnowledgeAliases(source, source.ID); err != nil {
@@ -480,10 +480,10 @@ func (s *Store) MergeKnowledge(ctx context.Context, sourceID, targetID string) e
 		if err := tx.putKnowledgeAliases(target); err != nil {
 			return err
 		}
-		if err := tx.PutIndexRecord(knowledgeEntityNS, target.ID, mustJSON(target)); err != nil {
+		if err := tx.putIndexRecord(knowledgeEntityNS, target.ID, mustJSON(target)); err != nil {
 			return err
 		}
-		return tx.PutIndexRecord(knowledgeEntityNS, source.ID, mustJSON(source))
+		return tx.putIndexRecord(knowledgeEntityNS, source.ID, mustJSON(source))
 	})
 }
 
@@ -540,10 +540,10 @@ func (s *Store) UnmergeKnowledge(ctx context.Context, sourceID, targetID string)
 		if err := tx.putKnowledgeAliases(snapshot.Source); err != nil {
 			return err
 		}
-		if err := tx.PutIndexRecord(knowledgeEntityNS, targetID, mustJSON(snapshot.Target)); err != nil {
+		if err := tx.putIndexRecord(knowledgeEntityNS, targetID, mustJSON(snapshot.Target)); err != nil {
 			return err
 		}
-		if err := tx.PutIndexRecord(knowledgeEntityNS, sourceID, mustJSON(snapshot.Source)); err != nil {
+		if err := tx.putIndexRecord(knowledgeEntityNS, sourceID, mustJSON(snapshot.Source)); err != nil {
 			return err
 		}
 		return tx.deleteKnowledgeRecord(knowledgeMergeNS, sourceID)
@@ -607,7 +607,7 @@ func (tx *Tx) checkKnowledgeAliases(e knowledge.Entity, except string) error {
 func (tx *Tx) putKnowledgeAliases(e knowledge.Entity) error {
 	for _, alias := range knowledgeNames(e) {
 		id := tx.store.knowledgeAliasKey(alias)
-		if err := tx.PutIndexRecord(knowledgeAliasNS, id, []byte(e.ID)); err != nil {
+		if err := tx.putIndexRecord(knowledgeAliasNS, id, []byte(e.ID)); err != nil {
 			return err
 		}
 	}

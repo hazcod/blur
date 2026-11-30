@@ -325,7 +325,7 @@ func TestCaptureCorruptMembershipFailsBeforeReturningText(t *testing.T) {
 	if err != nil || !found {
 		t.Fatal("missing test part", err)
 	}
-	if err := s.Update(ctx, func(tx *Tx) error { return tx.PutIndexRecord(captureNS, capturePartKey(h.CaptureID(), 0), encoded) }); err != nil {
+	if err := s.Update(ctx, func(tx *Tx) error { return tx.putIndexRecord(captureNS, capturePartKey(h.CaptureID(), 0), encoded) }); err != nil {
 		t.Fatal(err)
 	}
 	page, err := s.ReadCaptureParts(ctx, summary.ContentID(), -1, 8)

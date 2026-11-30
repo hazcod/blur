@@ -257,7 +257,7 @@ func TestInferredEntryErasureRejectsMalformedJournalOnReopen(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := s.Update(ctx, func(tx *Tx) error {
-			return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal))
+			return tx.putIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal))
 		}); err != nil {
 			t.Fatal(err)
 		}

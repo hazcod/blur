@@ -137,6 +137,23 @@ func TestSkippedImportDoesNotSuppressLaterLocalRecaptureExport(t *testing.T) {
 	}
 }
 
+// cancelAfterSourceIntent waits until the store confirms the real erasure
+// journal committed, then cancels at the next context check.
+type cancelAfterSourceIntent struct {
+	context.Context
+	signal <-chan struct{}
+	cancel context.CancelFunc
+}
+
+func (c *cancelAfterSourceIntent) Err() error {
+	select {
+	case <-c.signal:
+		c.cancel()
+	default:
+	}
+	return c.Context.Err()
+}
+
 func TestImporterRecoversCommittedErasureBeforeFirstStoreOperation(t *testing.T) {
 	for _, tombstone := range []bool{false, true} {
 		t.Run(fmt.Sprint("tombstone=", tombstone), func(t *testing.T) {
@@ -144,18 +161,21 @@ func TestImporterRecoversCommittedErasureBeforeFirstStoreOperation(t *testing.T)
 			folder, key := t.TempDir(), testKey(t, "erasure recovery")
 			a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 			base := time.Now().UTC().Add(-time.Hour)
-			old := observe(t, b, "A source whose erasure already committed", base)
+			old := publishConsentTestCapture(t, b)
 			if err := b.store.RecordTombstone(ctx, durable.Tombstone{SourceID: old, At: base.Add(time.Minute)}); err != nil {
 				t.Fatal(err)
 			}
-			// Authenticated phase-7 intent represents an earlier interrupted
-			// cascade. Trying a different source activates the actual store gate.
-			if err := b.store.Update(ctx, func(tx *durable.Tx) error {
-				return tx.PutIndexRecord("source-erase-v1", "pending", []byte(fmt.Sprintf(`{"source_id":%q,"phase":7}`, old)))
-			}); err != nil {
-				t.Fatal(err)
+			// Interrupt the real staged erasure immediately after its journal
+			// commits, without writing storage-owned records directly.
+			signal, unsubscribe := b.store.SubscribeSourceErasure()
+			defer unsubscribe()
+			baseCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			interrupted := &cancelAfterSourceIntent{Context: baseCtx, signal: signal, cancel: cancel}
+			if err := b.store.DeleteSourceRecordWithPrepare(interrupted, old, nil); !errors.Is(err, context.Canceled) {
+				t.Fatal("staged erasure did not stop after admission", err)
 			}
-			if _, err := b.store.DeleteObservationRecordBefore(ctx, fmt.Sprintf("%064x", 1), base, true, nil); !errors.Is(err, durable.ErrDeletionPending) {
+			if _, _, err := b.store.GetCapture(ctx, old); !errors.Is(err, durable.ErrDeletionPending) {
 				t.Fatal("fixture did not activate erasure gate", err)
 			}
 			fresh := ""
@@ -173,8 +193,8 @@ func TestImporterRecoversCommittedErasureBeforeFirstStoreOperation(t *testing.T)
 			if err != nil || result.Segments != 1 || result.Rejected != 0 {
 				t.Fatal("import never recovered its gated store", result, err)
 			}
-			if has(t, b, old) {
-				t.Fatal("committed erasure was not finished")
+			if _, found, err := b.store.GetCapture(ctx, old); err != nil || found {
+				t.Fatal("committed erasure was not finished", found, err)
 			}
 			if fresh != "" && !has(t, b, fresh) {
 				t.Fatal("source-only segment failed after recovery")

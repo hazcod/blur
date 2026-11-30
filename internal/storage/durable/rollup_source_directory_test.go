@@ -21,7 +21,7 @@ func TestRollupSourceDirectoryRejectsMalformedEncodings(t *testing.T) {
 	for n, raw := range bad {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			if err := s.Update(context.Background(), func(tx *Tx) error {
-				if err := tx.PutIndexRecord(rollupSourceYearNS, "directory:fixture", raw); err != nil {
+				if err := tx.putIndexRecord(rollupSourceYearNS, "directory:fixture", raw); err != nil {
 					return err
 				}
 				if _, found, err := s.rollupSourceDirectory(tx.writer, "fixture"); err != ErrCorrupt || found {

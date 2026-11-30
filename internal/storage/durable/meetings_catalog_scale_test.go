@@ -100,7 +100,7 @@ func TestMeetingCatalogRetainsOrdinalRepresentationGuards(t *testing.T) {
 	t.Run("last representable ordinal", func(t *testing.T) {
 		s, _, _ := meetingStore(t)
 		if err := s.Update(ctx, func(tx *Tx) error {
-			return tx.PutIndexRecord(meetingMetaNS, "directory", mustJSON(meetingDirectory{Last: 1<<48 - 2}))
+			return tx.putIndexRecord(meetingMetaNS, "directory", mustJSON(meetingDirectory{Last: 1<<48 - 2}))
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func TestMeetingCatalogRetainsOrdinalRepresentationGuards(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, _ := meetingStore(t)
 			if err := s.Update(ctx, func(tx *Tx) error {
-				return tx.PutIndexRecord(meetingMetaNS, "directory", mustJSON(tc.dir))
+				return tx.putIndexRecord(meetingMetaNS, "directory", mustJSON(tc.dir))
 			}); err != nil {
 				t.Fatal(err)
 			}

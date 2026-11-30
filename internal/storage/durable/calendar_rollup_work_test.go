@@ -115,7 +115,7 @@ func TestCalendarWorkerBackfillsCompletedLegacyHistory(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return tx.PutIndexRecord(rollupWorkNS, "backfill", mustJSON(rollupWorkBackfill{Version: 1, Epoch: epoch, Zone: rollupTestZone, Phase: 2}))
+		return tx.putIndexRecord(rollupWorkNS, "backfill", mustJSON(rollupWorkBackfill{Version: 1, Epoch: epoch, Zone: rollupTestZone, Phase: 2}))
 	}); err != nil {
 		t.Fatal(err)
 	}

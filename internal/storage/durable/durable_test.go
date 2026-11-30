@@ -217,7 +217,7 @@ func TestOpenDurablePersistsEncryptedObservationsWithoutPlaintextArtifacts(t *te
 		t.Fatalf("duplicate error disclosed record contents: %v", duplicateErr)
 	}
 	if err := store.Update(ctx, func(tx *Tx) error {
-		return tx.PutIndexRecord("sentinel", logicalID, []byte(sentinel))
+		return tx.putIndexRecord("sentinel", logicalID, []byte(sentinel))
 	}); err != nil {
 		t.Fatalf("PutIndexRecord() error = %v", err)
 	}
@@ -627,7 +627,7 @@ func TestDurableUpdateAtomicallyRollsBackObservationAndIndexExtension(t *testing
 		if err := tx.PutObservation(observation); err != nil {
 			return err
 		}
-		if err := tx.PutIndexRecord("terms", "atomic-index-id", []byte("synthetic-index-value")); err != nil {
+		if err := tx.putIndexRecord("terms", "atomic-index-id", []byte("synthetic-index-value")); err != nil {
 			return err
 		}
 		return errors.New("callback failure containing sentinel must be hidden")
@@ -775,7 +775,7 @@ func TestDurableOpenBackfillsLegacyCaptureTimeMetadataOnce(t *testing.T) {
 	clear(legacyEnvelope)
 	baseline := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	if err := store.Update(ctx, func(tx *Tx) error {
-		return tx.PutIndexRecord(captureTimeMigrationNamespace, captureTimeMigrationID, encodeCaptureTimeMigration(baseline, false))
+		return tx.putIndexRecord(captureTimeMigrationNamespace, captureTimeMigrationID, encodeCaptureTimeMigration(baseline, false))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1061,7 +1061,7 @@ func TestDurable100kTinyExtensionRecords(t *testing.T) {
 		end := min(start+batchSize, total)
 		if err := store.Update(ctx, func(tx *Tx) error {
 			for id := start; id < end; id++ {
-				if err := tx.PutIndexRecord("scale", fmt.Sprintf("record-%06d", id), value); err != nil {
+				if err := tx.putIndexRecord("scale", fmt.Sprintf("record-%06d", id), value); err != nil {
 					return err
 				}
 			}

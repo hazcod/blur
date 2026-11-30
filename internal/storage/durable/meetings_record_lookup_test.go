@@ -85,7 +85,7 @@ func TestMeetingRecordLookupRejectsMisdirectedAuthenticatedSourceMembership(t *t
 		t.Fatal("encrypted repository cannot resolve stable record identities")
 	}
 	if err := s.Update(ctx, func(tx *Tx) error {
-		return tx.PutIndexRecord(meetingSourceNS, receipt.SourceID, []byte(s.meetingDigest("key", []byte("different/stable/key"))))
+		return tx.putIndexRecord(meetingSourceNS, receipt.SourceID, []byte(s.meetingDigest("key", []byte("different/stable/key"))))
 	}); err != nil {
 		t.Fatal(err)
 	}

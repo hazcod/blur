@@ -127,7 +127,7 @@ func (tx *Tx) syncRollupWork(id string, dirty bool) error {
 			}
 			shards = slices.Delete(shards, i, i+1)
 		}
-		if err := tx.PutIndexRecord(rollupWorkNS, "shards", mustJSON(shards)); err != nil {
+		if err := tx.putIndexRecord(rollupWorkNS, "shards", mustJSON(shards)); err != nil {
 			return err
 		}
 	}
@@ -135,10 +135,10 @@ func (tx *Tx) syncRollupWork(id string, dirty bool) error {
 		if err := tx.deleteKnowledgeRecord(rollupWorkNS, key); err != nil {
 			return err
 		}
-	} else if err := tx.PutIndexRecord(rollupWorkNS, key, mustJSON(ids)); err != nil {
+	} else if err := tx.putIndexRecord(rollupWorkNS, key, mustJSON(ids)); err != nil {
 		return err
 	}
-	return tx.PutIndexRecord(rollupWorkNS, "count", mustJSON(count))
+	return tx.putIndexRecord(rollupWorkNS, "count", mustJSON(count))
 }
 
 func (s *Store) rollupBackfillReader(reader bolt.Reader) (rollupWorkBackfill, error) {
@@ -259,7 +259,7 @@ func (s *Store) PrepareChronicleRollupWork(ctx context.Context, zone string) (ch
 				state.After = id
 			}
 		}
-		return tx.PutIndexRecord(rollupWorkNS, "backfill", mustJSON(state))
+		return tx.putIndexRecord(rollupWorkNS, "backfill", mustJSON(state))
 	})
 	if errors.Is(err, ErrDeletionPending) {
 		_, err = s.resumePendingBulkChronicle(ctx)
@@ -457,7 +457,7 @@ func (s *Store) NextChronicleRollupWork(ctx context.Context, level, zone string)
 		if deleted {
 			cleanupPending = true
 		}
-		return tx.PutIndexRecord(rollupWorkNS, "cursor:"+level, []byte(next))
+		return tx.putIndexRecord(rollupWorkNS, "cursor:"+level, []byte(next))
 	})
 	return chronicle.RollupWorkItem{Rollup: row, CleanupPending: cleanupPending}, found, err
 }

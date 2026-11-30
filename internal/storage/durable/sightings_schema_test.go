@@ -33,7 +33,7 @@ func writeSchemaThreeErasureFixture(t *testing.T, path string) {
 		if err := tx.deleteKnowledgeRecord(deletionCutoffNS, deletionSequenceID); err != nil {
 			return err
 		}
-		return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(sourceErasure{SourceID: o.ContentID(), Phase: 7}))
+		return tx.putIndexRecord(erasureNamespace, erasureJournalID, mustJSON(sourceErasure{SourceID: o.ContentID(), Phase: 7}))
 	}); err != nil {
 		t.Fatal(err)
 	}

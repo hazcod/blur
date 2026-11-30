@@ -19,7 +19,7 @@ func TestReadPublicationRejectsCommittedWritesWithoutWaitingForActiveWriter(t *t
 		done <- s.Update(context.Background(), func(tx *Tx) error {
 			close(entered)
 			<-release
-			return tx.PutIndexRecord("sentinel", "publication", []byte("committed"))
+			return tx.putIndexRecord("sentinel", "publication", []byte("committed"))
 		})
 	}()
 	<-entered
@@ -52,7 +52,7 @@ func TestReadPublicationRejectsCommittedWritesWithoutWaitingForActiveWriter(t *t
 	}
 	// A failed transaction must not invalidate a committed read.
 	if err := s.Update(context.Background(), func(tx *Tx) error {
-		if err := tx.PutIndexRecord("sentinel", "publication", []byte("rolled back")); err != nil {
+		if err := tx.putIndexRecord("sentinel", "publication", []byte("rolled back")); err != nil {
 			return err
 		}
 		return context.Canceled
@@ -89,7 +89,7 @@ func TestQuestionHistoryAdvancesOnlyItsMatchingRead(t *testing.T) {
 	}
 	// A commit between the activity read and its own history write cannot be
 	// mistaken for that history write and adopted as a fresh read token.
-	if err := s.Update(context.Background(), func(tx *Tx) error { return tx.PutIndexRecord("sentinel", "history-read", []byte("changed")) }); err != nil {
+	if err := s.Update(context.Background(), func(tx *Tx) error { return tx.putIndexRecord("sentinel", "history-read", []byte("changed")) }); err != nil {
 		t.Fatal(err)
 	}
 	_, accepted, err = writer.AppendQuestionAtRead(context.Background(), record, next)

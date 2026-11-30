@@ -44,7 +44,7 @@ func (tx *Tx) advanceChronicleGenerationEpoch(id string) error {
 	if epoch == math.MaxUint64 {
 		return ErrCorrupt
 	}
-	return tx.putReservedIndexRecord(chronicleGenerationNS, id, mustJSON(epoch+1))
+	return tx.putIndexRecord(chronicleGenerationNS, id, mustJSON(epoch+1))
 }
 
 // BeginChronicleGeneration binds a submitted job to both global and per-hour

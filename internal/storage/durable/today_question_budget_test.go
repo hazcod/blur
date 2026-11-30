@@ -37,7 +37,7 @@ func TestRetiredQuestionFilteringSharesSourceLookups(t *testing.T) {
 	}
 	// Install a synthetic historical shape directly to exercise a dense shared
 	// dependency set, independently of the current recap admission path.
-	if err := s.Update(ctx, func(tx *Tx) error { return tx.PutIndexRecord(todayNamespace, date, mustJSON(snapshot)) }); err != nil {
+	if err := s.Update(ctx, func(tx *Tx) error { return tx.putIndexRecord(todayNamespace, date, mustJSON(snapshot)) }); err != nil {
 		t.Fatal(err)
 	}
 	next := snapshot.Clone()
@@ -82,7 +82,7 @@ func TestDistinctRetiredQuestionSourcesFitBoundedProjectionWrite(t *testing.T) {
 	if err := snapshot.Validate(); err != nil {
 		t.Fatal("fixture", err)
 	}
-	if err := s.Update(ctx, func(tx *Tx) error { return tx.PutIndexRecord(todayNamespace, date, mustJSON(snapshot)) }); err != nil {
+	if err := s.Update(ctx, func(tx *Tx) error { return tx.putIndexRecord(todayNamespace, date, mustJSON(snapshot)) }); err != nil {
 		t.Fatal(err)
 	}
 	next := snapshot.Clone()

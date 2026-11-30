@@ -214,7 +214,7 @@ func (s *Store) deleteSourceStagedPreparedIf(ctx context.Context, sourceID strin
 		}
 		if err := s.updateLocked(ctx, func(tx *Tx) error {
 			tx.markSourceErasure()
-			return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal))
+			return tx.putIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal))
 		}); err != nil {
 			return false, err
 		}
@@ -239,7 +239,7 @@ func (s *Store) runSourceErasureLocked(ctx context.Context, journal *sourceErasu
 				done = true
 				return tx.deleteKnowledgeRecord(erasureNamespace, erasureJournalID)
 			}
-			return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(next))
+			return tx.putIndexRecord(erasureNamespace, erasureJournalID, mustJSON(next))
 		})
 		if err != nil {
 			return false, err

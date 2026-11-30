@@ -31,7 +31,7 @@ func migratedTimeFixture(t *testing.T) (*Store, capture.SanitizedObservation, ti
 		t.Fatal(err)
 	}
 	if err := s.Update(ctx, func(tx *Tx) error {
-		return tx.PutIndexRecord(captureTimeMigrationNamespace, captureTimeMigrationID, encodeCaptureTimeMigration(baseline, true))
+		return tx.putIndexRecord(captureTimeMigrationNamespace, captureTimeMigrationID, encodeCaptureTimeMigration(baseline, true))
 	}); err != nil {
 		t.Fatal(err)
 	}

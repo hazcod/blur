@@ -189,7 +189,7 @@ func TestDeleteObservationRecordFailsClosedWithoutProjectionIndexMarker(t *testi
 		t.Fatal(err)
 	}
 	if err := store.Update(ctx, func(tx *Tx) error {
-		if err := tx.PutIndexRecord("storage-meta", "projection-index-v1", []byte{1}); err != nil {
+		if err := tx.putIndexRecord("storage-meta", "projection-index-v1", []byte{1}); err != nil {
 			return err
 		}
 		return nil

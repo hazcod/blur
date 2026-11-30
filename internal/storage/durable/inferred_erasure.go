@@ -91,7 +91,7 @@ func (s *Store) runInferredKnowledgeErasure(ctx context.Context, id string, afte
 		}
 		journal = sourceErasure{SourceID: strings.TrimPrefix(id, "auto-"), Phase: 16, LibraryID: id}
 		if err := s.updateLocked(ctx, func(tx *Tx) error {
-			return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal))
+			return tx.putIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal))
 		}); err != nil {
 			return err
 		}

@@ -488,14 +488,14 @@ func TestChronicleFollowUpMigrationRemovesHistoricalOrphansPreservingAuthoredAns
 							}
 						}
 					}
-					return tx.PutIndexRecord(chronicleNS, row.HourID, mustJSON(row))
+					return tx.putIndexRecord(chronicleNS, row.HourID, mustJSON(row))
 				}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			// Recreate the historical copy left by old recap replacement/deletion.
 			if err := s.Update(ctx, func(tx *Tx) error {
-				return tx.PutIndexRecord(todayNamespace, snapshot.Date, mustJSON(snapshot))
+				return tx.putIndexRecord(todayNamespace, snapshot.Date, mustJSON(snapshot))
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -505,7 +505,7 @@ func TestChronicleFollowUpMigrationRemovesHistoricalOrphansPreservingAuthoredAns
 			}
 			if err := s.Update(ctx, func(tx *Tx) error {
 				if scenario == "v1_complete_no_recaps" {
-					return tx.PutIndexRecord(chronicleDependencyMigrationNS, chronicleDependencyMigrationID, []byte{1, 1})
+					return tx.putIndexRecord(chronicleDependencyMigrationNS, chronicleDependencyMigrationID, []byte{1, 1})
 				}
 				return tx.deleteKnowledgeRecord(chronicleDependencyMigrationNS, chronicleDependencyMigrationID)
 			}); err != nil {
@@ -557,17 +557,17 @@ func TestChronicleFollowUpMigrationPagesResumeAndRollbackAtomically(t *testing.T
 	}
 	row.FollowUp = nil
 	if err := s.Update(ctx, func(tx *Tx) error {
-		if err := tx.PutIndexRecord(chronicleNS, row.HourID, mustJSON(row)); err != nil {
+		if err := tx.putIndexRecord(chronicleNS, row.HourID, mustJSON(row)); err != nil {
 			return err
 		}
 		// More than two metadata pages force persisted continuation, and a single
 		// unrelated extension larger than the ordinary2MiB page must still advance.
 		for i := range 70 {
-			if err := tx.PutIndexRecord("orphan-fixture", fmt.Sprintf("row-%03d", i), []byte("synthetic")); err != nil {
+			if err := tx.putIndexRecord("orphan-fixture", fmt.Sprintf("row-%03d", i), []byte("synthetic")); err != nil {
 				return err
 			}
 		}
-		if err := tx.PutIndexRecord("orphan-fixture", "large", bytes.Repeat([]byte("x"), 3<<20)); err != nil {
+		if err := tx.putIndexRecord("orphan-fixture", "large", bytes.Repeat([]byte("x"), 3<<20)); err != nil {
 			return err
 		}
 		return tx.putChronicleDependencyProgress(chronicleDependencyProgress{phase: chronicleDependencyQuestions})

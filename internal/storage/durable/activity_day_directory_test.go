@@ -42,7 +42,7 @@ func TestActivityDayDirectoryPreservesRowsBeyondLegacyLimitAndStableMiddleCursor
 				if err := tx.addActivityDay(segment); err != nil {
 					return err
 				}
-				if err := tx.PutIndexRecord(activityNamespace, segment.ID, mustJSON(segment)); err != nil {
+				if err := tx.putIndexRecord(activityNamespace, segment.ID, mustJSON(segment)); err != nil {
 					return err
 				}
 			}
@@ -110,7 +110,7 @@ func TestActivityRangeReadsBeyondDefaultTransactionQuantum(t *testing.T) {
 				if err := tx.addActivityDay(segment); err != nil {
 					return err
 				}
-				if err := tx.PutIndexRecord(activityNamespace, segment.ID, mustJSON(segment)); err != nil {
+				if err := tx.putIndexRecord(activityNamespace, segment.ID, mustJSON(segment)); err != nil {
 					return err
 				}
 			}
@@ -146,7 +146,7 @@ func TestActivityDayLastRowDeletionDoesNotScanHistoricalPageHighWater(t *testing
 			{"activity-day-links-v2", pageID, []byte(`{"before":-1,"after":-1}`)},
 			{activityDayRefNamespace, segment.ID, []byte(pageID)},
 		} {
-			if err := tx.PutIndexRecord(record.ns, record.id, record.value); err != nil {
+			if err := tx.putIndexRecord(record.ns, record.id, record.value); err != nil {
 				return err
 			}
 		}
@@ -182,7 +182,7 @@ func TestActivityDayDirectoryMigratesLegacyPagesAndRetainsOldSegmentCursor(t *te
 			{activityDayNamespace, "2026-11-20:p:01", mustJSON([]string{segment.ID})},
 			{activityDayRefNamespace, segment.ID, []byte("2026-11-20:p:01")},
 		} {
-			if err := tx.PutIndexRecord(row.ns, row.id, row.value); err != nil {
+			if err := tx.putIndexRecord(row.ns, row.id, row.value); err != nil {
 				return err
 			}
 		}

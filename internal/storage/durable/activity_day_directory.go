@@ -104,7 +104,7 @@ func (tx *Tx) migrateActivityDay(date string, meta activityDayMeta) (activityDay
 		if i+1 < len(pages) {
 			link.After = pages[i+1]
 		}
-		if err := tx.PutIndexRecord(activityDayLinksNamespace, activityDayPageID(date, page), mustJSON(link)); err != nil {
+		if err := tx.putIndexRecord(activityDayLinksNamespace, activityDayPageID(date, page), mustJSON(link)); err != nil {
 			return activityDayMeta{}, err
 		}
 	}

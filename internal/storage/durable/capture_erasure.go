@@ -139,7 +139,7 @@ func (s *Store) deleteCapturesWithHook(ctx context.Context, familyID string, cut
 					return err
 				}
 			}
-			return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal))
+			return tx.putIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal))
 		}); err != nil {
 			return 0, err
 		}

@@ -85,7 +85,7 @@ func TestActivitySourceLinksReadLegacyArrayAndAppendWithoutLosingItsReferences(t
 				return err
 			}
 		}
-		return tx.PutIndexRecord(activitySourceNamespace, source.ContentID(), mustJSON([]string{"legacy-a", "legacy-b"}))
+		return tx.putIndexRecord(activitySourceNamespace, source.ContentID(), mustJSON([]string{"legacy-a", "legacy-b"}))
 	}); err != nil {
 		t.Fatal(err)
 	}

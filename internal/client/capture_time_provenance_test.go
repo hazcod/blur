@@ -2,8 +2,8 @@ package client
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,33 +20,22 @@ import (
 
 func legacyRecallClient(t *testing.T) (*Client, *durable.Store, time.Time, string) {
 	t.Helper()
-	ctx := context.Background()
 	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
-	s, err := durable.OpenDurable(path, key, durable.CreateNew)
+	// An encrypted synthetic store preserves the legacy migration marker
+	// without exposing a raw storage-index write to callers.
+	fixture, err := os.ReadFile("testdata/legacy-capture-time.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, fixture, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := durable.OpenDurable(path, key, durable.OpenExisting)
 	if err != nil {
 		t.Fatal(err)
 	}
 	baseline := time.Date(2026, 11, 12, 12, 30, 0, 123, time.UTC)
 	o, _ := capture.SanitizeObservation("reader.app", "example.com", "Drycleanres Aurora legacy", 512)
-	if err := s.PutObservationAt(ctx, o, baseline); err != nil {
-		t.Fatal(err)
-	}
-	// Authenticated state produced by the historical migration, not a user DB.
-	marker := make([]byte, 10)
-	marker[0], marker[1] = 1, 1
-	binary.BigEndian.PutUint64(marker[2:], uint64(baseline.UnixNano()))
-	if err := s.Update(ctx, func(tx *durable.Tx) error {
-		return tx.PutIndexRecord("storage-meta", "capture-time-baseline-v1", marker)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err = durable.OpenDurable(path, key, durable.OpenExisting)
-	if err != nil {
-		t.Fatal(err)
-	}
 	c := NewClient(s)
 	c.askNow = func() time.Time { return baseline.AddDate(0, 0, 1) }
 	t.Cleanup(func() { c.Close(); _ = s.Close() })

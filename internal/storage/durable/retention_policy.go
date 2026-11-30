@@ -59,7 +59,7 @@ func (s *Store) SetRetentionDays(ctx context.Context, days int) error {
 		}
 		policy.Days = days
 		policy.LastSweepAt = time.Time{}
-		return tx.PutIndexRecord(retentionPolicyNamespace, retentionPolicyID, encodeRetentionPolicy(policy))
+		return tx.putIndexRecord(retentionPolicyNamespace, retentionPolicyID, encodeRetentionPolicy(policy))
 	})
 }
 
@@ -76,7 +76,7 @@ func (s *Store) MarkRetentionSweep(ctx context.Context, at time.Time) error {
 			return ErrInvalidRetentionPolicy
 		}
 		policy.LastSweepAt = at.UTC()
-		return tx.PutIndexRecord(retentionPolicyNamespace, retentionPolicyID, encodeRetentionPolicy(policy))
+		return tx.putIndexRecord(retentionPolicyNamespace, retentionPolicyID, encodeRetentionPolicy(policy))
 	})
 }
 

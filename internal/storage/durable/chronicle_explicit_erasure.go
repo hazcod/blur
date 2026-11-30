@@ -39,7 +39,7 @@ func (tx *Tx) advanceChronicleExplicitErasure(id string) error {
 	if epoch == math.MaxUint64 {
 		return ErrCorrupt
 	}
-	return tx.putReservedIndexRecord(chronicleExplicitErasureNS, id, mustJSON(epoch+1))
+	return tx.putIndexRecord(chronicleExplicitErasureNS, id, mustJSON(epoch+1))
 }
 
 func (tx *Tx) markChronicleLegacyUnknownLocked() error {

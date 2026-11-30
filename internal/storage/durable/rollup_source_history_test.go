@@ -26,7 +26,7 @@ func installLegacyRollupForTest(t *testing.T, s *Store, r chronicle.Rollup) {
 				continue
 			}
 			ids = slices.Insert(ids, i, r.ID)
-			if err := tx.PutIndexRecord(chronicleRollupSourceNS, source, mustJSON(ids)); err != nil {
+			if err := tx.putIndexRecord(chronicleRollupSourceNS, source, mustJSON(ids)); err != nil {
 				return err
 			}
 		}

@@ -261,7 +261,7 @@ func (tx *Tx) readQuestionIndex() (questionIndex, bool, error) {
 }
 
 func (tx *Tx) writeQuestionIndex(index questionIndex) error {
-	return tx.PutIndexRecord(questionIndexNS, questionIndexID, mustJSON(index))
+	return tx.putIndexRecord(questionIndexNS, questionIndexID, mustJSON(index))
 }
 
 func (tx *Tx) readQuestionRow(seq uint64) (questionRow, bool, error) {
@@ -280,7 +280,7 @@ func (tx *Tx) writeQuestionRow(seq uint64, row questionRow) error {
 	}
 	encoded := mustJSON(row)
 	defer clear(encoded)
-	return tx.PutIndexRecord(questionNS, questionID(seq), encoded)
+	return tx.putIndexRecord(questionNS, questionID(seq), encoded)
 }
 
 func (tx *Tx) readQuestionSource(source string) ([]uint64, bool, error) {
@@ -304,7 +304,7 @@ func (tx *Tx) writeQuestionSource(source string, seqs []uint64) error {
 		}
 		return tx.deleteKnowledgeRecord(questionSourceNS, source)
 	}
-	return tx.PutIndexRecord(questionSourceNS, source, mustJSON(seqs))
+	return tx.putIndexRecord(questionSourceNS, source, mustJSON(seqs))
 }
 
 func (tx *Tx) linkQuestionSource(source string, seq uint64) error {

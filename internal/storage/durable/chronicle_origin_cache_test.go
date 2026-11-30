@@ -409,7 +409,7 @@ func TestChronicleOriginColdCacheDoesNotLoseCaptureOnCorruptWarmup(t *testing.T)
 	s.state.chronicleOriginCache.Store(nil)
 	now := time.Now().UTC()
 	if err := s.Update(ctx, func(tx *Tx) error {
-		return tx.putReservedIndexRecord(chronicleExplicitErasureNS, observationTimelineHourID(now), []byte("invalid"))
+		return tx.putIndexRecord(chronicleExplicitErasureNS, observationTimelineHourID(now), []byte("invalid"))
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -227,7 +227,7 @@ func TestChronicleDependencyMigrationRejectsMalformedMarker(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := store.Update(context.Background(), func(tx *Tx) error { return tx.PutIndexRecord("storage-meta", dependencyMigrationTestID, invalid) }); err != nil {
+			if err := store.Update(context.Background(), func(tx *Tx) error { return tx.putIndexRecord("storage-meta", dependencyMigrationTestID, invalid) }); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.Close(); err != nil {
@@ -306,7 +306,7 @@ func TestChronicleDependencyMigrationDrainsMaximumLegacySingletonSources(t *test
 				}
 			}
 		}
-		return tx.PutIndexRecord(todayNamespace, date, mustJSON(snapshot))
+		return tx.putIndexRecord(todayNamespace, date, mustJSON(snapshot))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +320,7 @@ func TestChronicleDependencyMigrationDrainsMaximumLegacySingletonSources(t *test
 			if err := tx.deleteKnowledgeRecord(chronicleLinksNS, id+":"+row.HourID); err != nil {
 				return err
 			}
-			if err := tx.PutIndexRecord(chronicleSourceNS, id, mustJSON([]string{row.HourID})); err != nil {
+			if err := tx.putIndexRecord(chronicleSourceNS, id, mustJSON([]string{row.HourID})); err != nil {
 				return err
 			}
 		}

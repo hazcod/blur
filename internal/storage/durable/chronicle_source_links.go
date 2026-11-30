@@ -85,7 +85,7 @@ func (tx *Tx) appendChronicleLink(source, id string, root *chronicleLinkRoot) er
 			return ErrCorrupt
 		}
 		tail.Next = id
-		if err = tx.PutIndexRecord(chronicleLinksNS, source+":"+root.Tail, mustJSON(tail)); err != nil {
+		if err = tx.putIndexRecord(chronicleLinksNS, source+":"+root.Tail, mustJSON(tail)); err != nil {
 			return err
 		}
 	} else {
@@ -94,10 +94,10 @@ func (tx *Tx) appendChronicleLink(source, id string, root *chronicleLinkRoot) er
 	}
 	root.Tail = id
 	root.Count++
-	if err := tx.PutIndexRecord(chronicleLinksNS, source+":"+id, mustJSON(link)); err != nil {
+	if err := tx.putIndexRecord(chronicleLinksNS, source+":"+id, mustJSON(link)); err != nil {
 		return err
 	}
-	return tx.PutIndexRecord(chronicleLinksNS, source, mustJSON(root))
+	return tx.putIndexRecord(chronicleLinksNS, source, mustJSON(root))
 }
 func (tx *Tx) unlinkChronicleLink(source, id string, root chronicleLinkRoot) error {
 	link, found, err := tx.chronicleSourceLink(source, id)
@@ -119,7 +119,7 @@ func (tx *Tx) unlinkChronicleLink(source, id string, root chronicleLinkRoot) err
 			return ErrCorrupt
 		}
 		prev.Next = link.Next
-		if err = tx.PutIndexRecord(chronicleLinksNS, source+":"+link.Prev, mustJSON(prev)); err != nil {
+		if err = tx.putIndexRecord(chronicleLinksNS, source+":"+link.Prev, mustJSON(prev)); err != nil {
 			return err
 		}
 	} else {
@@ -134,7 +134,7 @@ func (tx *Tx) unlinkChronicleLink(source, id string, root chronicleLinkRoot) err
 			return ErrCorrupt
 		}
 		next.Prev = link.Prev
-		if err = tx.PutIndexRecord(chronicleLinksNS, source+":"+link.Next, mustJSON(next)); err != nil {
+		if err = tx.putIndexRecord(chronicleLinksNS, source+":"+link.Next, mustJSON(next)); err != nil {
 			return err
 		}
 	} else {
@@ -153,7 +153,7 @@ func (tx *Tx) unlinkChronicleLink(source, id string, root chronicleLinkRoot) err
 	if root.Head == "" || root.Tail == "" {
 		return ErrCorrupt
 	}
-	return tx.PutIndexRecord(chronicleLinksNS, source, mustJSON(root))
+	return tx.putIndexRecord(chronicleLinksNS, source, mustJSON(root))
 }
 
 // One summary per erasure transaction bounds derivative fanout even when a

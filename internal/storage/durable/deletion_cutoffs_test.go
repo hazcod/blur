@@ -90,7 +90,7 @@ func TestSchemaFourFenceMigrationResumesEveryCommittedCheckpoint(t *testing.T) {
 			for i := range legacy {
 				legacy[i] = Tombstone{SourceID: fmt.Sprintf("%064x", i+1), At: at.Add(time.Duration(i) * time.Second)}
 			}
-			if err := legacyStore.Update(ctx, func(tx *Tx) error { return tx.PutIndexRecord(tombstoneNS, tombstoneLogID, encodeTombstones(legacy)) }); err != nil {
+			if err := legacyStore.Update(ctx, func(tx *Tx) error { return tx.putIndexRecord(tombstoneNS, tombstoneLogID, encodeTombstones(legacy)) }); err != nil {
 				t.Fatal(err)
 			}
 			if err := legacyStore.Close(); err != nil {
@@ -326,7 +326,7 @@ func TestPermanentCutoffsPreserveLegacyHistoryBeyondOldLogCapacity(t *testing.T)
 	for i := range legacy {
 		legacy[i] = Tombstone{SourceID: fmt.Sprintf("%064x", i+1), At: at.Add(time.Duration(i) * time.Second)}
 	}
-	if err := s.Update(ctx, func(tx *Tx) error { return tx.PutIndexRecord(tombstoneNS, tombstoneLogID, encodeTombstones(legacy)) }); err != nil {
+	if err := s.Update(ctx, func(tx *Tx) error { return tx.putIndexRecord(tombstoneNS, tombstoneLogID, encodeTombstones(legacy)) }); err != nil {
 		t.Fatal(err)
 	}
 	// Simulate schema upgrade before the first fence migration checkpoint.

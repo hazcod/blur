@@ -153,7 +153,7 @@ func TestChronicleLinksMigrateLegacySingletonAndEraseRevisits(t *testing.T) {
 		if err := tx.deleteKnowledgeRecord(chronicleLinksNS, observation.ContentID()+":"+first.HourID); err != nil {
 			return err
 		}
-		return tx.PutIndexRecord(chronicleSourceNS, observation.ContentID(), mustJSON([]string{first.HourID}))
+		return tx.putIndexRecord(chronicleSourceNS, observation.ContentID(), mustJSON([]string{first.HourID}))
 	}); err != nil {
 		t.Fatal(err)
 	}

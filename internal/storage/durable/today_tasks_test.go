@@ -145,7 +145,7 @@ func TestTodayTaskRejectsChangedPreviewAndMissingSourceAtomically(t *testing.T) 
 	}
 	// An authenticated legacy orphan may predate the current live-source
 	// guard. The confirmation path must still reject that old projection.
-	if err := s.Update(ctx, func(tx *Tx) error { return tx.PutIndexRecord(todayNamespace, snapshot.Date, mustJSON(snapshot)) }); err != nil {
+	if err := s.Update(ctx, func(tx *Tx) error { return tx.putIndexRecord(todayNamespace, snapshot.Date, mustJSON(snapshot)) }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ConfirmTodayTask(ctx, request, at); !errors.Is(err, tasks.ErrSourceGone) {

@@ -45,7 +45,7 @@ func (tx *Tx) putRollupCleanup(id string, c rollupCleanup, existed bool) error {
 		}
 		return nil
 	}
-	return tx.PutIndexRecord(rollupCleanupNS, id, mustJSON(c))
+	return tx.putIndexRecord(rollupCleanupNS, id, mustJSON(c))
 }
 
 func rollupSourcesWithCleanup(active, pending []string) []string {

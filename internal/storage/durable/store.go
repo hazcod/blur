@@ -367,7 +367,7 @@ func (s *Store) initialize() error {
 			return errAbortTransaction
 		}
 		clear(envelope)
-		if err := tx.PutIndexRecord(projectionIndexNamespace, projectionIndexMarkerID, projectionIndexMarkerValue); err != nil {
+		if err := tx.putIndexRecord(projectionIndexNamespace, projectionIndexMarkerID, projectionIndexMarkerValue); err != nil {
 			callbackErr = err
 			tx.active = false
 			return errAbortTransaction
@@ -378,12 +378,12 @@ func (s *Store) initialize() error {
 			tx.active = false
 			return errAbortTransaction
 		}
-		if err := tx.PutIndexRecord(captureTimeMigrationNamespace, captureTimeMigrationID, encodeCaptureTimeMigration(captureTimeBaseline, true)); err != nil {
+		if err := tx.putIndexRecord(captureTimeMigrationNamespace, captureTimeMigrationID, encodeCaptureTimeMigration(captureTimeBaseline, true)); err != nil {
 			callbackErr = err
 			tx.active = false
 			return errAbortTransaction
 		}
-		if err := tx.PutIndexRecord(chronicleDependencyMigrationNS, chronicleDependencyMigrationID, encodeChronicleDependencyMigration("", true)); err != nil {
+		if err := tx.putIndexRecord(chronicleDependencyMigrationNS, chronicleDependencyMigrationID, encodeChronicleDependencyMigration("", true)); err != nil {
 			callbackErr = err
 			tx.active = false
 			return errAbortTransaction
@@ -1446,18 +1446,8 @@ func (tx *Tx) PutGeneration(generation storage.Generation) error {
 	return nil
 }
 
-// PutIndexRecord stores a bounded encrypted extension value in the same
-// transaction as observations. The logical identifier is HMAC-keyed on disk.
-func (tx *Tx) PutIndexRecord(namespace, logicalID string, value []byte) error {
-	return tx.putIndexRecord(namespace, logicalID, value, false)
-}
-
-// putReservedIndexRecord is for storage-owned authority and erasure state.
-func (tx *Tx) putReservedIndexRecord(namespace, logicalID string, value []byte) error {
-	return tx.putIndexRecord(namespace, logicalID, value, true)
-}
-
-func (tx *Tx) putIndexRecord(namespace, logicalID string, value []byte, reserved bool) error {
+// putIndexRecord stores a storage-owned encrypted index record.
+func (tx *Tx) putIndexRecord(namespace, logicalID string, value []byte) error {
 	if tx == nil {
 		return &storage.StoreError{Code: storage.Closed}
 	}
@@ -1465,9 +1455,6 @@ func (tx *Tx) putIndexRecord(namespace, logicalID string, value []byte, reserved
 	defer tx.mu.Unlock()
 	if err := tx.checkLocked(); err != nil {
 		return tx.failLocked(err)
-	}
-	if !reserved && (namespace == chronicleGenerationNS || namespace == chronicleExplicitErasureNS || namespace == "chronicle-rollup-meta" && logicalID == "epoch") {
-		return tx.failLocked(&storage.StoreError{Code: storage.Invalid})
 	}
 	if !validNamespace(namespace) || !validOpaqueID(logicalID) || len(value) > recordcodec.MaxPlaintextBytes-5 {
 		return tx.failLocked(&storage.StoreError{Code: storage.Invalid})

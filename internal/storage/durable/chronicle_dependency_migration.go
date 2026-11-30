@@ -261,5 +261,5 @@ func (tx *Tx) putChronicleDependencyProgress(progress chronicleDependencyProgres
 	if err != nil {
 		return err
 	}
-	return tx.PutIndexRecord(chronicleDependencyMigrationNS, chronicleDependencyMigrationID, raw)
+	return tx.putIndexRecord(chronicleDependencyMigrationNS, chronicleDependencyMigrationID, raw)
 }

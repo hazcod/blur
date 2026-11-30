@@ -177,7 +177,7 @@ func (tx *Tx) removeChronicleFollowUpDate(summary chronicle.Summary, date string
 	if err != nil {
 		return ErrCorrupt
 	}
-	err = tx.PutIndexRecord(todayNamespace, date, encoded)
+	err = tx.putIndexRecord(todayNamespace, date, encoded)
 	clear(encoded)
 	return err
 }
@@ -277,7 +277,7 @@ func (s *Store) migrateChronicleFollowUpPageLocked(ctx context.Context, after []
 					if err != nil {
 						return ErrCorrupt
 					}
-					err = tx.PutIndexRecord(todayNamespace, snapshot.Date, encoded)
+					err = tx.putIndexRecord(todayNamespace, snapshot.Date, encoded)
 					clear(encoded)
 					if err != nil {
 						return err

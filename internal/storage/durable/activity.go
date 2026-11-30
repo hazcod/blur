@@ -94,7 +94,7 @@ func (s *Store) putActivitySegment(ctx context.Context, segment activity.Segment
 		if err := tx.addActivityDay(segment); err != nil {
 			return err
 		}
-		if err := tx.PutIndexRecord(activityNamespace, segment.ID, encoded); err != nil {
+		if err := tx.putIndexRecord(activityNamespace, segment.ID, encoded); err != nil {
 			return err
 		}
 		return tx.discardPendingActivity(segment.ID)
@@ -149,7 +149,7 @@ func (tx *Tx) coalesceActivitySegment(next activity.Segment) (bool, error) {
 			return false, &storage.StoreError{Code: storage.Invalid}
 		}
 		defer clear(merged)
-		if err := tx.PutIndexRecord(activityNamespace, prior.ID, merged); err != nil {
+		if err := tx.putIndexRecord(activityNamespace, prior.ID, merged); err != nil {
 			return false, err
 		}
 		return true, nil
