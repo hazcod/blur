@@ -50,7 +50,9 @@ func (s *Store) runChronicleStagedErasure(ctx context.Context, hour string, afte
 			state.deletionPending.Store(false)
 		}
 	}()
-	if admit != nil {
+	// Admission authorizes a new intent. Once a matching journal is durable,
+	// resume it even if the original selection predicate no longer holds.
+	if admit != nil && !found {
 		var allowed bool
 		var checkErr error
 		err := state.db.View(ctx, func(r bolt.Reader) error {
