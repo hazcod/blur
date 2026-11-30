@@ -62,7 +62,7 @@ func (s *Store) beginChronicleErasure(ctx context.Context, hours bool) error {
 		if hours {
 			j.Phase = "hours"
 		}
-		return tx.PutIndexRecord("chronicle-rollup-meta", "erasing", mustJSON(j))
+		return tx.putReservedIndexRecord("chronicle-rollup-meta", "erasing", mustJSON(j))
 	})
 }
 
@@ -106,7 +106,7 @@ func (tx *Tx) resumeChronicleErasureTarget(target *denseChronicleTarget) (bool, 
 			return false, tx.deleteChronicle(ids[0])
 		}
 		j.Phase = "rollups"
-		return false, tx.PutIndexRecord("chronicle-rollup-meta", "erasing", mustJSON(j))
+		return false, tx.putReservedIndexRecord("chronicle-rollup-meta", "erasing", mustJSON(j))
 	}
 	shards, err := tx.readRollupShards()
 	if err != nil {

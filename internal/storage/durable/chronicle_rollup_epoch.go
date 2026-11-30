@@ -37,5 +37,5 @@ func (tx *Tx) advanceRollupEpoch() error {
 	if epoch == math.MaxUint64 {
 		return ErrCorrupt
 	}
-	return tx.PutIndexRecord("chronicle-rollup-meta", "epoch", mustJSON(epoch+1))
+	return tx.putReservedIndexRecord("chronicle-rollup-meta", "epoch", mustJSON(epoch+1))
 }

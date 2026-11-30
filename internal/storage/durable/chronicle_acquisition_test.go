@@ -65,7 +65,7 @@ func TestChronicleAcquisitionDoesNotReturnPartialCorruptReceipt(t *testing.T) {
 			s := openReplicaTestStore(t)
 			at := time.Date(2026, 11, 29, 12, 17, 0, 0, time.UTC)
 			if err := s.Update(ctx, func(tx *Tx) error {
-				return tx.PutIndexRecord(corrupt.namespace, corrupt.key, []byte("invalid"))
+				return tx.putReservedIndexRecord(corrupt.namespace, corrupt.key, []byte("invalid"))
 			}); err != nil {
 				t.Fatal(err)
 			}

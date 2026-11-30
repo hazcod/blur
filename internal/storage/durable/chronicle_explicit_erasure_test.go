@@ -203,7 +203,7 @@ func TestExplicitChronicleExistingBulkJournalRejectsOverflowWithoutLosingIntent(
 		t.Fatal(err)
 	}
 	if err := s.Update(ctx, func(tx *Tx) error {
-		return tx.PutIndexRecord("chronicle-explicit-v1", "all", mustJSON(uint64(math.MaxUint64)))
+		return tx.putReservedIndexRecord("chronicle-explicit-v1", "all", mustJSON(uint64(math.MaxUint64)))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestExplicitChronicleExistingStagedJournalRejectsOverflowAndResumes(t *test
 	}
 	s.state.mu.Lock()
 	err = s.updateLocked(ctx, func(tx *Tx) error {
-		return tx.PutIndexRecord("chronicle-explicit-v1", row.HourID, mustJSON(uint64(math.MaxUint64)))
+		return tx.putReservedIndexRecord("chronicle-explicit-v1", row.HourID, mustJSON(uint64(math.MaxUint64)))
 	})
 	s.state.mu.Unlock()
 	if err != nil {
@@ -345,7 +345,7 @@ func TestExplicitChronicleCounterFailureRollsBackDeletion(t *testing.T) {
 			if mode == "single-corrupt" {
 				value = []byte("not an epoch")
 			}
-			if err := s.Update(ctx, func(tx *Tx) error { return tx.PutIndexRecord("chronicle-explicit-v1", id, value) }); err != nil {
+			if err := s.Update(ctx, func(tx *Tx) error { return tx.putReservedIndexRecord("chronicle-explicit-v1", id, value) }); err != nil {
 				t.Fatal(err)
 			}
 			trackedHour := row.HourID
@@ -449,7 +449,7 @@ func TestExplicitChronicleLegacyPendingJournalRemainsUnknown(t *testing.T) {
 		if err := tx.advanceChronicleGenerationEpoch(row.HourID); err != nil {
 			return err
 		}
-		return tx.PutIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal))
+		return tx.putReservedIndexRecord(erasureNamespace, erasureJournalID, mustJSON(journal))
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -505,7 +505,7 @@ func TestExplicitChronicleLegacyBulkRecoveryAndNewRequest(t *testing.T) {
 		if err := tx.advanceChronicleGenerationEpoch("all"); err != nil {
 			return err
 		}
-		return tx.PutIndexRecord("chronicle-rollup-meta", "erasing", mustJSON(chronicleErasure{Version: 1, Hours: true, Phase: "hours"}))
+		return tx.putReservedIndexRecord("chronicle-rollup-meta", "erasing", mustJSON(chronicleErasure{Version: 1, Hours: true, Phase: "hours"}))
 	}); err != nil {
 		t.Fatal(err)
 	}
