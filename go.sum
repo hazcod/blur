@@ -30,8 +30,8 @@ github.com/hazcod/goui v0.7.1-0.20261111152538-25870244b3a9 h1:COGNchr5ZSQKjJG1w
 github.com/hazcod/goui v0.7.1-0.20261111152538-25870244b3a9/go.mod h1:Q9tQKnmn/eCr3ItHQLAXYGZ4XCkTQBENFtkKzxKaBmk=
 github.com/hazcod/walk v0.0.0-20261111152548-ea2df068d42e h1:PIZC3PftPgyZKrVZ7h4TDtpXRTP6uZkEMfb21wCTu88=
 github.com/hazcod/walk v0.0.0-20261111152548-ea2df068d42e/go.mod h1:7+XKqik7mg3vaJ9DiBWw/oMUdhRKat5JVWFdpVUktR4=
-github.com/modelcontextprotocol/go-sdk v1.8.0 h1:KIvahhYqwtbeniWVPs3TcXEA7b8jEtwfBpOTAI+Urx4=
-github.com/modelcontextprotocol/go-sdk v1.8.0/go.mod h1:dL7u98E/zjJTGzEq+j30jQ8K2k1mb6LeAH4inEcSGts=
+github.com/modelcontextprotocol/go-sdk v1.9.0 h1:XVjBrIMg82x7ff2bqwSPgRThLp4TC1lGTX74Ofaie1g=
+github.com/modelcontextprotocol/go-sdk v1.9.0/go.mod h1:dL7u98E/zjJTGzEq+j30jQ8K2k1mb6LeAH4inEcSGts=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/rivo/uniseg v0.4.7 h1:WUdvkW8uEhrYfLC4ZzdpI2ztxP1I582+49Oc5Mq64VQ=
