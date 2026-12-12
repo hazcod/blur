@@ -11,7 +11,7 @@ require (
 	github.com/goexlib/cgo v0.1.2
 	github.com/golang-gui/goui v0.7.0
 	github.com/lpintes/walk v0.0.0-20261029133242-6a00370d773d
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	go.etcd.io/bbolt v1.5.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.44.0
