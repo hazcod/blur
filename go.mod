@@ -14,7 +14,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	go.etcd.io/bbolt v1.5.0
 	golang.org/x/sys v0.51.0
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 )
 
 require (
