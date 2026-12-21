@@ -3,6 +3,7 @@ package client
 import (
 	"log/slog"
 	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/intent"
 	"github.com/hazcod/blur/internal/profile"
+	"github.com/hazcod/blur/internal/reminders"
 	"github.com/hazcod/blur/internal/tasks"
 	"github.com/hazcod/blur/internal/today"
 )
@@ -245,6 +247,7 @@ func focusQuickPanelInput(hovered, pinned bool, window quickPanelFocusWindow, in
 var quickAskPrefixes = []string{"what ", "who ", "when ", "where ", "why ", "how ", "which ", "can ", "could ", "did ", "do ", "does ", "is ", "are ", "was ", "were ", "have ", "has ", "should ", "would ",
 	"give me", "show me", "tell me", "summarize", "summarise", "recap", "list", "find", "search", "remind me what", "explain", "describe", "pull up", "look up", "get me", "brief me", "catch me up",
 	"translate", "calculate", "compare", "convert", "define", "generate", "write me", "draft me",
+	"geef me ", "geef mij ", "vertel me ", "vertel mij ", "toon me ", "toon mij ", "toon mijn ", "laat me zien", "laat mij zien",
 	"any ", "anything ", "can you", "could you", "what's", "whats", "who's", "where's", "when's", "how's"}
 
 type quickInputKind uint8
@@ -292,6 +295,9 @@ func classifyQuickInput(input string) (quickInputKind, string) {
 		}
 		return quickInputReminder, "Reminder: " + body
 	}
+	if body, ok := intent.NoteRequest(text); ok {
+		return quickInputNote, body
+	}
 	if kind, body, ok := profile.ParseExplicit(text); ok {
 		if kind == profile.WritingRule {
 			return quickInputRule, body
@@ -303,6 +309,15 @@ func classifyQuickInput(input string) (quickInputKind, string) {
 	}
 	if body, ok := quickTaskCreation(text, lower); ok {
 		return quickInputTask, body
+	}
+	if rest, ok := reminders.DutchRequest(text); ok {
+		// Like "remind me what ...", this asks Blur to recall something.
+		for _, word := range []string{"wat", "wie", "waar", "wanneer", "waarom", "hoe", "hoeveel", "welk", "welke"} {
+			if strings.HasPrefix(strings.ToLower(rest), word+" ") {
+				return quickInputAsk, text
+			}
+		}
+		return quickInputReminder, text
 	}
 	if lower == "remind me" || strings.HasPrefix(lower, "remind me to ") || strings.HasPrefix(lower, "remind me in ") ||
 		strings.HasPrefix(lower, "remind me at ") || strings.HasPrefix(lower, "remind me on ") ||
@@ -360,7 +375,8 @@ func quickPanelQuestionIntent(input string) bool {
 	}
 	query = strings.ToLower(query)
 	query = strings.TrimSpace(strings.TrimPrefix(query, "please "))
-	if strings.HasSuffix(query, "?") {
+	// The shared grammar also knows Dutch question words.
+	if strings.HasSuffix(query, "?") || intent.QuestionPrefix(query) {
 		return true
 	}
 	for _, prefix := range quickAskPrefixes {
@@ -772,7 +788,12 @@ func (d *desktop) watchQuickPanelPointer() {
 	d.quickPanelPointerArmed = desktopQuickPanelPointerInside(d.app)
 }
 
-var quickTaskListSuffixes = []string{" to my todo list", " to my to-do list", " to my task list"}
+var quickTaskListSuffixes = []string{" to my todo list", " to my to-do list", " to my to do list", " to my task list", " to my tasks", " to my todos", " to my to-dos"}
+
+// A typed "todo" needs no colon. Words that continue a sentence ("to do this we
+// need ...") keep the text a note.
+var quickTodoPrefix = regexp.MustCompile(`(?i)^(?:todo|to-do|to do)\s+(\S.*)$`)
+var quickTodoSentence = regexp.MustCompile(`(?i)^(?:list|lists|item|items|app|this|that|it|so|is|are|was|were)(?:\s|$)`)
 
 // quickTaskCreation recognizes unambiguous task-creation phrasings that do
 // not use the short "task:" prefix. The text must be non-empty after trimming;
@@ -782,7 +803,11 @@ func quickTaskCreation(text, lower string) (string, bool) {
 	if strings.HasSuffix(strings.TrimSpace(text), "?") || len(lower) != len(text) {
 		return "", false // a question is never a creation command
 	}
+	todo := quickTodoPrefix.FindStringSubmatch(text)
+	_, listRead := intent.TaskListRequest(text)
 	switch {
+	case todo != nil && !listRead && !quickTodoSentence.MatchString(todo[1]):
+		body = todo[1]
 	case strings.HasPrefix(lower, "add a task:"), strings.HasPrefix(lower, "add task:"), strings.HasPrefix(lower, "new task:"):
 		body = text[strings.Index(text, ":")+1:]
 	case strings.HasPrefix(lower, "add a task "), strings.HasPrefix(lower, "add task "), strings.HasPrefix(lower, "new task "):
@@ -791,9 +816,10 @@ func quickTaskCreation(text, lower string) (string, bool) {
 			return "", false
 		}
 	case strings.HasPrefix(lower, "add "):
+		sentence := strings.TrimRight(lower, ".! ")
 		for _, suffix := range quickTaskListSuffixes {
-			if strings.HasSuffix(lower, suffix) && len(lower) > len("add ")+len(suffix)-1 {
-				body = text[len("add ") : len(text)-len(suffix)]
+			if strings.HasSuffix(sentence, suffix) && len(sentence) > len("add ")+len(suffix)-1 {
+				body = text[len("add ") : len(sentence)-len(suffix)]
 				break
 			}
 		}

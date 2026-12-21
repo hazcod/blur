@@ -21,7 +21,7 @@ func selectedEntryClient(t *testing.T, provider string, consent bool, model *sin
 }
 
 func TestEntryUsesTheSelectedCloudModelWithConsent(t *testing.T) {
-	input := "Add reviewing the Aurora PR to my tasks"
+	input := "Put reviewing the Aurora PR on my tasks"
 	g := &singleSearchModel{respond: func(_ context.Context, _, payload string) (string, error) {
 		var request intent.Request
 		if err := json.Unmarshal([]byte(payload), &request); err != nil || request.Input != input || len(request.Targets) != 0 || request.Pending != nil {
@@ -55,7 +55,7 @@ func TestEntryRejectsLateSelectedModelActionAfterPolicyChange(t *testing.T) {
 	c := selectedEntryClient(t, ProviderClaude, true, g)
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.ResolveEntry(context.Background(), "Add reviewing the Aurora PR to my tasks", EntryState{}, "UTC")
+		_, err := c.ResolveEntry(context.Background(), "Put reviewing the Aurora PR on my tasks", EntryState{}, "UTC")
 		done <- err
 	}()
 	select {

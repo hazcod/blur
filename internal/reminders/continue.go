@@ -80,6 +80,9 @@ func Continue(previous Draft, reply string, now time.Time, zone string) (Draft, 
 	if reply == "" {
 		return previous, nil
 	}
+	if spec, ok := dutchReply(reply); ok {
+		reply = spec
+	}
 	if previous.Timezone != "" && tasks.ValidZone(previous.Timezone) {
 		zone = previous.Timezone
 	}

@@ -135,7 +135,7 @@ func QuestionPrefix(input string) bool {
 			return true
 		}
 	}
-	return false
+	return dutchQuestion.MatchString(q)
 }
 func Question(input string) bool {
 	q := strings.TrimRight(normalized(input), ".!！。…")

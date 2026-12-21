@@ -8,7 +8,7 @@ import (
 )
 
 var notePolitePrefix = regexp.MustCompile(`(?i)^(?:please|can you|could you|would you|will you|do you mind|i['’]d like you to|i would like you to|i want you to)\s+`)
-var noteRequestPrefix = regexp.MustCompile(`(?i)^(?:(?:save|saving) this as a note|(?:save|saving|take|taking|make|making) (?:these|the following) (?:meeting )?notes|(?:save|saving|take|taking|make|making) (?:a|this) note|(?:jot|jotting|write|writing) (?:this )?down|(?:record|recording) this|note to self|note)(?:\s*:\s*|\s+)`)
+var noteRequestPrefix = regexp.MustCompile(`(?i)^(?:(?:save|saving) this as a note|(?:save|saving|take|taking|make|making) (?:these|the following) (?:meeting )?notes|(?:save|saving|take|taking|make|making) (?:a|this) note|(?:jot|jotting|write|writing) (?:this )?down|(?:record|recording) this|note to self|note|new note|nieuwe notitie)(?:\s*:\s*|\s+)|^(?:(?:add|create)(?: a)? note|notitie)\s*:\s*`)
 var noteBodyConnector = regexp.MustCompile(`(?i)^(?:that|about|saying|of)\s+`)
 var noteNegativePrefix = regexp.MustCompile(`(?i)^(?:do not|don['’]t|never|not)\s+`)
 var noteRetentionOperation = regexp.MustCompile(`(?i)^(?:save|store|remember|note|record|capture|keep|retain)(?:\s|\pP|$)`)

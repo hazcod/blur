@@ -99,9 +99,9 @@ func entryEmptyPrefixClarification(input string) string {
 	switch strings.TrimSpace(head) {
 	case "ask":
 		return "What would you like to ask?"
-	case "note":
+	case "note", "new note", "notitie", "nieuwe notitie":
 		return "What would you like to save as a note?"
-	case "task", "todo":
+	case "task", "todo", "to-do", "to do":
 		return "What task would you like to add?"
 	case "reminder":
 		return "What should I remind you to do, and when?"

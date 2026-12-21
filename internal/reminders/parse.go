@@ -21,6 +21,11 @@ type Draft struct {
 
 var relativePattern = regexp.MustCompile(`(?i)^(?:in ?)?([0-9]{1,6}) ?(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|weeks?)$`)
 var titleSchedulePattern = regexp.MustCompile(`(?i)^(.+?)\s+((?:in ?[0-9a-z-]+ ?[a-z]+)|(?:(?:day after tomorrow|today|tomorrow|tonight|` + calendarWeekdayPattern + `|` + namedDatePattern + `)(?: .+)?)|(?:(?:on|for|next|this|every|at) .+))$`)
+
+// Words that introduce a deadline belong to the schedule, not to the title.
+// "Drop by" and similar verbs keep their own "by".
+var deadlineWord = regexp.MustCompile(`(?i)\s+(?:by|before|until)$`)
+var phrasalBy = regexp.MustCompile(`(?i)(?:^|\s)(?:stop|drop|swing|come|pass)\s+by$`)
 var clockPattern = regexp.MustCompile(`(?i)^([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)?$`)
 var weekdays = map[string]time.Weekday{"sunday": time.Sunday, "monday": time.Monday, "tuesday": time.Tuesday, "wednesday": time.Wednesday, "thursday": time.Thursday, "friday": time.Friday, "saturday": time.Saturday}
 
@@ -34,6 +39,9 @@ func Parse(input string, now time.Time, zoneName string) (Draft, error) {
 	}
 	body := strings.TrimSpace(input)
 	lower := strings.ToLower(body)
+	if rest, ok := DutchRequest(body); ok {
+		return parseDutch(rest, now, zoneName)
+	}
 	switch {
 	case strings.HasPrefix(lower, "reminder:"):
 		body = strings.TrimSpace(body[len("reminder:"):])
@@ -52,13 +60,20 @@ func Parse(input string, now time.Time, zoneName string) (Draft, error) {
 		title = strings.TrimSpace(body[3:])
 		if match := titleSchedulePattern.FindStringSubmatch(title); match != nil {
 			title, spec = strings.TrimSpace(match[1]), strings.TrimSpace(match[2])
+			if !phrasalBy.MatchString(title) {
+				title = deadlineWord.ReplaceAllString(title, "")
+			}
 		}
 	} else if index := strings.Index(strings.ToLower(body), " to "); index >= 0 {
 		spec, title = strings.TrimSpace(body[:index]), strings.TrimSpace(body[index+4:])
 	} else {
 		spec = body
 	}
-	spec = NormalizeSchedule(spec)
+	return schedule(title, NormalizeSchedule(spec), now, zoneName)
+}
+
+// schedule resolves an already separated title and schedule.
+func schedule(title, spec string, now time.Time, zoneName string) (Draft, error) {
 	draft := Draft{Title: title, When: spec, Anchor: now, Timezone: zoneName}
 	if title != "" && !tasks.ValidTitle(title) {
 		return Draft{}, tasks.ErrInvalid

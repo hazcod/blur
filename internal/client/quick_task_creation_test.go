@@ -71,3 +71,43 @@ func TestTaskCreationReceiptNamesTheCreatedTask(t *testing.T) {
 		t.Fatalf("confirmation does not name the task: %q", receipt)
 	}
 }
+
+func TestTypedTodoAndTaskListPhrasings(t *testing.T) {
+	for input, want := range map[string]string{
+		"todo call the dentist":                      "call the dentist",
+		"To-do call the dentist":                     "call the dentist",
+		"to do call the dentist":                     "call the dentist",
+		"add renew VPN certificate to my tasks":      "renew VPN certificate",
+		"add renew VPN certificate to my tasks.":     "renew VPN certificate",
+		"add renew VPN certificate to my todos":      "renew VPN certificate",
+		"add renew VPN certificate to my to-do list": "renew VPN certificate",
+	} {
+		if kind, text := classifyQuickInput(input); kind != quickInputTask || text != want {
+			t.Errorf("classifyQuickInput(%q) = %v, %q; want task %q", input, kind, text, want)
+		}
+	}
+	for _, input := range []string{"to do this we need more boxes", "todo list", "todo today", "todo's van gisteren zijn klaar", "todo"} {
+		if kind, _ := classifyQuickInput(input); kind == quickInputTask {
+			t.Errorf("classifyQuickInput(%q) created a task", input)
+		}
+	}
+}
+
+func TestDutchAndRequestClassification(t *testing.T) {
+	for input, want := range map[string]quickInputKind{
+		"wat zei dima over de retest":               quickInputAsk,
+		"geef me een samenvatting van vandaag":      quickInputAsk,
+		"vertel me over de retest":                  quickInputAsk,
+		"wat een dag":                               quickInputNote,
+		"toon belt morgen terug":                    quickInputNote,
+		"herinner me morgen aan de tandarts":        quickInputReminder,
+		"herinner me eraan dat de poort dicht moet": quickInputReminder,
+		"herinner me wat dima zei":                  quickInputAsk,
+		"notitie: wat is dat?":                      quickInputNote,
+		"new note is the gate locked":               quickInputNote,
+	} {
+		if kind, _ := classifyQuickInput(input); kind != want {
+			t.Errorf("classifyQuickInput(%q) = %v, want %v", input, kind, want)
+		}
+	}
+}

@@ -160,6 +160,7 @@ func taskCreationParts(input string) taskCreationRequest {
 	}
 	q := normalized(body)
 	q = strings.NewReplacer("i'm ", "i am ", "i’m ", "i am ", "i'll ", "i will ", "i’ll ", "i will ", "i've ", "i have ", "i’ve ", "i have ", "i'd ", "i would ", "i’d ", "i would ").Replace(q)
+	q = forgetRequest.ReplaceAllString(q, "i need to $1")
 	if match := personalTaskPrefix.FindStringSubmatch(q); match != nil {
 		if original, ok := canonicalSpan(input, match[1]); ok {
 			return taskCreationRequest{title: original, personal: true}

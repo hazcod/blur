@@ -96,6 +96,7 @@ func TaskListRequest(input string) (TaskListRead, bool) {
 		"what have i got todo", "what have i got to do", "what have i left todo", "what have i left to do", "what's left for me todo",
 		"what's left for me to do", "what is left for me to do", "what is left for me todo", "what's left to do", "what is left to do", "what remains to be done",
 		"what am i supposed to do", "anything i need to do", "anything i need todo", "anything left to do",
+		"what's due", "whats due", "what is due", "anything due", "what's overdue", "whats overdue", "what is overdue", "anything overdue",
 	} {
 		if q == head || strings.HasPrefix(q, head+" ") && taskListStructural(strings.Fields(q[len(head):])) {
 			implicit = true

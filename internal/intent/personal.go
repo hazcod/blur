@@ -25,6 +25,18 @@ var schedulingSpan = regexp.MustCompile(`^(?:on|for|in|at|next|this|every|today|
 var personalSupportingClause = regexp.MustCompile(`(?:;|\b(?:because|since|although|though|whereas|whose|while|said|says|told|wrote|writes|reported|mentioned|mentions|replied|explained)\b)`)
 var taskTimingCue = regexp.MustCompile(`\b(?:today|tomorrow|tonight|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|morning|afternoon|evening|midnight|noon|next|before|after|until|sometime|soon|later|daily|weekly|monthly|at|by|in|on|every|last|ago|january|february|march|april|may|june|july|august|september|october|november|december)\b|[0-9]{1,2}:[0-9]{2}|[0-9]{4}-[0-9]{2}-[0-9]{2}`)
 var scheduleSpans = regexp.MustCompile(`\b` + personalSchedule + `\b`)
+
+// "Don't forget to" is a commitment, not a refusal.
+var forgetRequest = regexp.MustCompile(`^(?:please )?(?:don['’]?t|do not) (?:let me )?forget to (.+)$`)
+
+// A request for an answer opens like an imperative but asks Blur to act, so it
+// never becomes a task or reminder of the user's own.
+var answerRequest = regexp.MustCompile(`^(?:(?:give|show|tell|get) (?:me|us)|summari[sz]e|summary|recap|list)(?: |$)`)
+
+// Words that introduce a deadline belong to the schedule, not to the title.
+// "Drop by" and similar verbs keep their own "by".
+var deadlineWord = regexp.MustCompile(` (?:by|before|until)$`)
+var phrasalBy = regexp.MustCompile(`(?:^| )(?:stop|drop|swing|come|pass) by$`)
 var relativeDelayOnly = regexp.MustCompile(`^(?:in ?)?[0-9]{1,6} ?` + scheduleRelativeUnit + `$`)
 
 // RelativeDelay recognizes a standalone delay. It contains no action to execute:
@@ -66,6 +78,9 @@ func PersonalTask(input string) (Action, bool) {
 	title, ok := personalActionBody(q, "")
 	if !ok {
 		title = requestBody(q)
+		if answerRequest.MatchString(title) {
+			return Action{}, false
+		}
 		if !shorthandImperative.MatchString(title) || strings.ContainsAny(title, ":;") {
 			return Action{}, false
 		}
@@ -113,6 +128,9 @@ func PersonalReminder(input string) (Action, bool) {
 		if !ok {
 			return Action{}, false
 		}
+	}
+	if !phrasalBy.MatchString(title) {
+		title = deadlineWord.ReplaceAllString(title, "")
 	}
 	if strings.HasSuffix(title, " last") || strings.HasSuffix(title, " previous") {
 		return Action{}, false
@@ -193,7 +211,7 @@ func TaskMutationTiming(input string) bool {
 // noun labels require the explicit calendar-header colon.
 func shorthandActionBody(clause string, labelled bool) (string, bool) {
 	q := requestBody(clause)
-	if q == "" || Question(q) || strings.ContainsAny(q, ":;") || personalNonAction.MatchString(q) {
+	if q == "" || Question(q) || answerRequest.MatchString(q) || strings.ContainsAny(q, ":;") || personalNonAction.MatchString(q) {
 		return "", false
 	}
 	if shorthandImperative.MatchString(q) {
@@ -243,6 +261,7 @@ func personalInput(input string) (string, bool) {
 	}
 	q := normalized(strings.TrimRight(strings.TrimSpace(input), ".!"))
 	q = strings.NewReplacer("i'm ", "i am ", "i’m ", "i am ", "i'll ", "i will ", "i’ll ", "i will ", "i've ", "i have ", "i’ve ", "i have ", "i'd ", "i would ", "i’d ", "i would ").Replace(q)
+	q = forgetRequest.ReplaceAllString(q, "i need to $1")
 	if Negative(q) || hasWord(q, "not") || hasWord(q, "never") || hasWord(q, "if") || hasWord(q, "unless") {
 		return "", false
 	}

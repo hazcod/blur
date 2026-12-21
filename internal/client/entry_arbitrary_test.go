@@ -113,7 +113,7 @@ func TestExplicitNotesRetainStructuredContentAndQuestionsDoNotGrantWrites(t *tes
 			t.Fatalf("explicit note lost original data: %+v calls=%d err=%v", resolved, g.calls, err)
 		}
 	}
-	for _, input := range []string{"Could you schedule a reminder for Friday at nine am to check backups?", "Can you save the important parts of my last conversation?", "Please add reviewing the PR to my tasks"} {
+	for _, input := range []string{"Could you schedule a reminder for Friday at nine am to check backups?", "Can you save the important parts of my last conversation?", "Please put reviewing the PR on my tasks"} {
 		g := &singleSearchModel{respond: func(context.Context, string, string) (string, error) { return `{"kind":"clarify"}`, nil }}
 		c := selectedEntryClient(t, ProviderApple, false, g)
 		resolved, err := c.ResolveEntry(context.Background(), input, EntryState{}, "UTC")

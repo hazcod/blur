@@ -47,7 +47,7 @@ func TestClearQuickQuestionsSkipIntentModel(t *testing.T) {
 			}
 		})
 	}
-	for _, input := range []string{"Could you schedule a reminder for Friday at nine am to check backups?", "Can you save the important parts of my last conversation?", "Please add reviewing the PR to my tasks"} {
+	for _, input := range []string{"Could you schedule a reminder for Friday at nine am to check backups?", "Can you save the important parts of my last conversation?", "Please put reviewing the PR on my tasks"} {
 		t.Run(input, func(t *testing.T) {
 			generations.Store(0)
 			resolved, err := c.ResolveEntry(context.Background(), input, EntryState{}, "UTC")
