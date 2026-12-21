@@ -124,7 +124,7 @@ what it was given.
 | Harness | What it drives | Result |
 | --- | --- | --- |
 | `TestRecallScenario` | 64 questions through the real Ask pipeline, in both modes | 128 of 128 pass |
-| `TestEntryRoutingScenario` | 30 lines typed into the quick panel with no model: question, note, task or reminder | 30 of 30 pass |
+| `TestEntryRoutingScenario` | 61 lines typed into the quick panel with no model: question, note, task or reminder, in English and Dutch | 61 of 61 pass |
 | `TestSearchScenario` | 9 queries on the native Search page and MCP `search_memory` | 9 of 9 pass |
 | `TestRecallScenarioMCPReadTools` | 4 MCP reads over the same corpus | 4 of 4 pass |
 
@@ -154,6 +154,13 @@ What a question does now, all without a model:
   up, the answer says so in plain words and where a model can be turned on, and
   cites nothing. The notice under an answer distinguishes "shows the matching
   lines, not all of its text" from evidence that is missing.
+- **Routes a typed line.** The quick panel tells a question from a note, a task
+  and a reminder in English and Dutch. A reminder reads a trailing day ("turn
+  the heating on tomorrow" keeps its "on"), a delay said as a phrase ("in half
+  an hour", "over een kwartier") and a commitment with a time ("I need to call
+  mama in half an hour", "vergeet niet om 18:00 ..."). "Add a task to book the
+  dentist", "zet melk op mijn takenlijst" and an untimed "vergeet niet ..." make
+  a task.
 - **Answers while capture is writing.** See
   [Answering while memory is being written](goldfish-local-architecture.md#answering-while-memory-is-being-written-2026-12-21).
 
@@ -181,6 +188,12 @@ scenario.
   be quoted. A date that stands further from the matching line is not seen.
 - **The app fallback looks back 14 days.** An app last used before that gets
   "Nothing saved from … today or in the 14 days before".
+- **Quick panel wording.** "Don't forget to put milk on the list" is saved as a
+  note, because "on" is read as a timing word. "Add a task to my todo list" with
+  nothing to add creates a task titled "to my todo list". A bare instruction
+  such as "put the bins out" is a note. With a model selected, "put X on my
+  tasks" is left to the model. Other languages than English and Dutch are not
+  routed without a model.
 - **Dense background writes.** A bulk re-index, a long correction or an erasure
   can outlast the three reads an answer gets; the answer is then withheld.
 - **Not checked by eye.** The interface was not opened or looked at in this
