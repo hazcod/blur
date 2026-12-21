@@ -7,22 +7,22 @@ package client
 // findingScenarios check that Blur finds the right saved source.
 func findingScenarios() []recallScenario {
 	return []recallScenario{
-		{name: "finn-pickup", knownGap: "finding: \"picks\" does not match \"pick\"", gapProblem: "leads with \"wa-mama-dinner\"", question: "who picks up finn on wednesday", lead: "wa-lotte-plumber", mustNotCite: []string{"wa-mama-dinner"}},
-		{name: "doctor-appointment", knownGap: "finding: \"my doctor's appointment\" is treated as a person without that detail", gapProblem: "insufficient=true", question: "when is my doctor's appointment", mustCite: []string{"safari-doctor"}},
-		{name: "parcel-arrival", knownGap: "finding: \"will\" and \"arrive\" are required words", gapProblem: "insufficient=true", question: "when will my parcel arrive", mustCite: []string{"safari-parcel"}},
-		{name: "mama-message", knownGap: "finding: \"message\" matches the input box of every chat window", gapProblem: "leads with \"wa-lotte-nl\"", question: "did mama message me", lead: "wa-mama-dinner", mustNotCite: []string{"slack-*"}},
-		{name: "lotte-plumber", knownGap: "finding: the chat list names every contact in every chat window", gapProblem: "cited forbidden wa-mama-dinner", gapModes: []scenarioMode{modeNoModel}, question: "what did lotte say about the plumber", lead: "wa-lotte-plumber", mustNotCite: []string{"wa-mama-dinner"}},
-		{name: "lotte-talk", knownGap: "finding: the chat list names every contact in every chat window", gapProblem: "cited forbidden wa-mama-dinner", gapModes: []scenarioMode{modeNoModel}, question: "what did I talk about with lotte", mustCite: []string{"wa-lotte-*"}, minCite: 2, mustNotCite: []string{"wa-mama-dinner"}},
-		{name: "dentist-dutch", knownGap: "finding: a Dutch question is not recognised as a question about memory", gapProblem: "ask unavailable", gapProblemByMode: map[scenarioMode]string{modeFakeGen: "cited 0 of required 1"}, question: "wanneer is de afspraak bij de tandarts", mustCite: []string{"wa-lotte-nl"}},
-		{name: "dima-retest-casual", knownGap: "finding: the sidebar names every contact in every chat window", gapProblem: "cited forbidden slack-samira-4", question: "what did dima say about the retest", lead: "slack-dima-retest", mustNotCite: []string{"slack-samira-*"}},
-		{name: "promise-dima", knownGap: "finding: the sidebar names every contact in every chat window", gapProblem: "leads with \"slack-samira-4\"", question: "what did I promise dima", lead: "slack-dima-*", mustNotCite: []string{"slack-samira-*"}},
-		{name: "samira-change", knownGap: "finding: \"want\" and \"change\" are required words", gapProblem: "insufficient=true", question: "what did samira want me to change", mustCite: []string{"slack-samira-*"}, minCite: 1, mustNotCite: []string{"slack-dima-*", "orion-article"}},
-		{name: "chloe-need", knownGap: "finding: \"need\" is a required word", gapProblem: "cited forbidden orion-article", question: "what does chloe need from me", mustCite: []string{"mail-chloe"}, mustNotCite: []string{"orion-article"}},
-		{name: "invoices-plural", knownGap: "finding: \"invoices\" does not match \"invoice\", and nothing found ends in an error", gapProblem: "ask unavailable", gapProblemByMode: map[scenarioMode]string{modeFakeGen: "cited 0 of required 1"}, question: "anything about invoices?", mustCite: []string{"mail-inbox"}},
+		{name: "finn-pickup", question: "who picks up finn on wednesday", lead: "wa-lotte-plumber", mustNotCite: []string{"wa-mama-dinner"}},
+		{name: "doctor-appointment", question: "when is my doctor's appointment", mustCite: []string{"safari-doctor"}},
+		{name: "parcel-arrival", question: "when will my parcel arrive", mustCite: []string{"safari-parcel"}},
+		{name: "mama-message", question: "did mama message me", lead: "wa-mama-dinner", mustNotCite: []string{"slack-*"}},
+		{name: "lotte-plumber", question: "what did lotte say about the plumber", lead: "wa-lotte-plumber", mustNotCite: []string{"wa-mama-dinner"}},
+		{name: "lotte-talk", question: "what did I talk about with lotte", mustCite: []string{"wa-lotte-*"}, minCite: 2, mustNotCite: []string{"wa-mama-dinner"}},
+		{name: "dentist-dutch", question: "wanneer is de afspraak bij de tandarts", mustCite: []string{"wa-lotte-nl"}},
+		{name: "dima-retest-casual", question: "what did dima say about the retest", lead: "slack-dima-retest", mustNotCite: []string{"slack-samira-*"}},
+		{name: "promise-dima", question: "what did I promise dima", lead: "slack-dima-*", mustNotCite: []string{"slack-samira-*"}},
+		{name: "samira-change", question: "what did samira want me to change", mustCite: []string{"slack-samira-*"}, minCite: 1, mustNotCite: []string{"slack-dima-*", "orion-article"}},
+		{name: "chloe-need", question: "what does chloe need from me", mustCite: []string{"mail-chloe"}, mustNotCite: []string{"orion-article"}},
+		{name: "invoices-plural", question: "anything about invoices?", mustCite: []string{"mail-inbox"}},
 		{name: "vpn-expire", question: "when does my vpn certificate expire", mustCite: []string{"mail-inbox"}},
-		{name: "pdfs-opened", knownGap: "finding: \"pdfs\" does not match \".pdf\" window titles", gapProblem: "insufficient=true", question: "which pdfs did I open", mustCite: []string{"preview-programme", "preview-school", "preview-resume"}, minCite: 2},
-		{name: "youssef-background", knownGap: "finding: \"youssef's background\" is treated as a person without that detail", gapProblem: "insufficient=true", question: "what's youssef's background", mustCite: []string{"preview-resume"}},
-		{name: "pentest-goals", knownGap: "finding: a question about a document is not recognised as a question about memory", gapProblem: "ask unavailable", gapProblemByMode: map[scenarioMode]string{modeFakeGen: "cited 0 of required 1"}, question: "what are the goals in the pentest plan", mustCite: []string{"notion-pentest-plan"}},
+		{name: "pdfs-opened", question: "which pdfs did I open", mustCite: []string{"preview-programme", "preview-school", "preview-resume"}, minCite: 2},
+		{name: "youssef-background", question: "what's youssef's background", mustCite: []string{"preview-resume"}},
+		{name: "pentest-goals", question: "what are the goals in the pentest plan", mustCite: []string{"notion-pentest-plan"}},
 	}
 }
 
@@ -76,7 +76,7 @@ func timeScenarios() []recallScenario {
 			answerHas:   []string{"dishwasher tablets", "retest is scheduled"}},
 		{name: "around-two-yesterday", question: "what was I doing around 2pm yesterday", mustCite: []string{"teams-idelux", "slack-dima-retest"}, minCite: 1,
 			mustNotCite: []string{"finder-downloads", "slack-samira-3", "orion-article"}},
-		{name: "samira-latest", knownGap: "time: \"the last thing\" does not mean the newest", gapProblem: "insufficient=true", question: "what was the last thing samira asked me", lead: "slack-samira-4"},
+		{name: "samira-latest", question: "what was the last thing samira asked me", lead: "slack-samira-4"},
 		{name: "apps-today", question: "which apps did I use today", answerHas: []string{"Orion", "Notion"}, answerLacks: []string{"Saved passages"}},
 	}
 }

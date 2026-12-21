@@ -106,6 +106,12 @@ type lookupRankInput struct {
 	demote func(search.IndexHit) bool
 	// limit caps the ranked pool; zero keeps every hit.
 	limit int
+	// newest puts the latest capture first among equally complete matches, for
+	// a question about the last thing that happened.
+	newest bool
+	// titled counts the query terms a hit's window title holds. A title names
+	// what the window is about, so it outranks a mention in the body.
+	titled func(search.IndexHit) int
 }
 
 // rankLookupHits orders a candidate pool. The full order is, first to last:
@@ -114,11 +120,13 @@ type lookupRankInput struct {
 //  2. numbered topic phrase support (only when the hook is set),
 //  3. messaging-app boost (only when the question has a speech verb),
 //  4. matched-term count, more first,
-//  5. term rarity sum, rarer first,
-//  6. term closeness, tighter first (only when the closeness hook is set; Ask
+//  5. capture time, newest first (only when the question asks for the latest),
+//  6. window-title term count, more first (only when the hook is set),
+//  7. term rarity sum, rarer first,
+//  8. term closeness, tighter first (only when the closeness hook is set; Ask
 //     leaves it nil, Search sets it from rows it has already read),
-//  7. capture time, newest first,
-//  8. source ID, ascending, as the deterministic final tie-break.
+//  9. capture time, newest first,
+//  10. source ID, ascending, as the deterministic final tie-break.
 //
 // Hits the demote hook marks are dropped before the pool is cut, unless
 // nothing else is left.
@@ -126,7 +134,7 @@ func rankLookupHits(hits []search.IndexHit, in lookupRankInput) []search.IndexHi
 	type key struct {
 		entity, messaging bool
 		numbered          int
-		matched           int
+		matched, titled   int
 		rarity            float64
 		closeness         int
 		at                time.Time
@@ -136,6 +144,9 @@ func rankLookupHits(hits []search.IndexHit, in lookupRankInput) []search.IndexHi
 		k := key{entity: in.entityMask != 0 && hit.MatchedTerms&in.entityMask == in.entityMask, matched: bits.OnesCount32(hit.MatchedTerms), at: hit.CapturedAt}
 		if in.numbered != nil {
 			k.numbered = in.numbered(hit)
+		}
+		if in.titled != nil {
+			k.titled = in.titled(hit)
 		}
 		if in.speech && in.isMessaging != nil {
 			k.messaging = in.isMessaging(hit.SourceID)
@@ -170,6 +181,12 @@ func rankLookupHits(hits []search.IndexHit, in lookupRankInput) []search.IndexHi
 		}
 		if a.matched != b.matched {
 			return a.matched > b.matched
+		}
+		if in.newest && !a.at.Equal(b.at) {
+			return a.at.After(b.at)
+		}
+		if a.titled != b.titled {
+			return a.titled > b.titled
 		}
 		if a.rarity != b.rarity {
 			return a.rarity > b.rarity
@@ -283,6 +300,8 @@ type lookupSourceFacts struct {
 	conversational bool
 	authentication bool
 	numbered       int
+	// app, title and text locate the question's words inside the window.
+	app, title, text string
 }
 
 type meetingRecordKindReader interface {
@@ -325,25 +344,35 @@ func (c *Client) readLookupFacts(ctx context.Context, hits []search.IndexHit, su
 			conversational: isConversationalSource(source.AppID(), source.Domain(), spoken),
 			authentication: looksLikeAuthenticationPage(source.Text()),
 			numbered:       numberedSubjectSupport(subjects, source.Text(), source.Title()),
+			app:            source.AppID(), title: source.Title(), text: source.Text(),
 		}
 	}
 	return facts, nil
 }
 
 // rankLookupPool merges all-terms and majority-term candidates into one pool,
-// requires the plan's entity, ranks it with rankLookupHits, drops sign-in pages
+// requires the plan's entity, discounts words matched only in window chrome,
+// ranks it with rankLookupHits, drops sign-in pages
 // that only partly match (unless the question is about signing in) and only
 // then cuts the pool, so demoted chrome cannot crowd out substantive candidates.
-func (c *Client) rankLookupPool(ctx context.Context, plan assistant.Plan, terms []string, exact, partial []search.IndexHit, pool int) ([]search.IndexHit, bool, error) {
+func (c *Client) rankLookupPool(ctx context.Context, plan assistant.Plan, terms []string, spellings [][]string, exact, partial []search.IndexHit, pool int) ([]search.IndexHit, bool, error) {
 	entityMask := lookupEntityMask(plan.Entity, terms)
 	hits := filterLookupEntity(append(append([]search.IndexHit(nil), exact...), partial...), entityMask)
-	in := lookupRankInput{entityMask: entityMask, speech: questionHasSpeechVerb(plan.Question), limit: pool}
+	in := lookupRankInput{entityMask: entityMask, speech: questionHasSpeechVerb(plan.Question), limit: pool, newest: plan.Newest}
 	if len(partial) > 0 && len(hits) > 1 {
 		in.rarity = make([]float64, len(terms))
 		for i, term := range terms {
-			df, err := c.termDocumentFrequency(ctx, term)
-			if err != nil {
-				return nil, false, err
+			words := []string{term}
+			if i < len(spellings) && len(spellings[i]) > 0 {
+				words = spellings[i]
+			}
+			df := 0
+			for _, word := range words {
+				n, err := c.termDocumentFrequency(ctx, word)
+				if err != nil {
+					return nil, false, err
+				}
+				df += n
 			}
 			in.rarity[i] = lookupTermRarity(df, lookupRarityTotal)
 		}
@@ -351,26 +380,29 @@ func (c *Client) rankLookupPool(ctx context.Context, plan assistant.Plan, terms 
 	demoting := !questionHasLoginCue(plan.Question)
 	relaxed := func(hit search.IndexHit) bool { return termsRelaxed(hit.MatchedTerms, len(terms)) }
 	limited := false
-	if len(hits) > 1 && (in.speech || demoting || len(plan.NumberedSubjects) > 0) {
-		var read []search.IndexHit
-		for _, hit := range hits {
-			if in.speech || relaxed(hit) || len(plan.NumberedSubjects) > 0 {
-				read = append(read, hit)
-			}
-		}
-		facts, err := c.readLookupFacts(ctx, read, plan.NumberedSubjects...)
+	if len(hits) > 1 {
+		facts, err := c.readLookupFacts(ctx, hits, plan.NumberedSubjects...)
 		if err != nil {
 			return nil, false, err
 		}
+		var titled map[string]int
+		hits, titled = discountChrome(hits, facts, spellings)
+		hits = keepLookupEntity(hits, entityMask)
+		hits = keepNamedConversation(hits, facts, spellings, plan.Question)
+		in.titled = func(hit search.IndexHit) int { return titled[hit.SourceID] }
 		if len(plan.NumberedSubjects) > 0 {
 			in.numbered = func(hit search.IndexHit) int { return facts[hit.SourceID].numbered }
-			limited = len(facts) < len(read)
+			limited = len(facts) < len(hits)
 		}
 		if in.speech {
 			in.isMessaging = func(id string) bool { return facts[id].conversational }
 		}
 		if demoting {
-			in.demote = func(hit search.IndexHit) bool { return relaxed(hit) && facts[hit.SourceID].authentication }
+			// A sign-in page that names a person is chrome even when the name is
+			// the whole question.
+			in.demote = func(hit search.IndexHit) bool {
+				return (relaxed(hit) || plan.Entity != "") && facts[hit.SourceID].authentication
+			}
 		}
 	}
 	if len(hits) > 1 {

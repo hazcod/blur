@@ -991,52 +991,66 @@ func (c *Client) planSearchCandidatesWithExactRanking(ctx context.Context, plan 
 	// capture that words one topic differently ("retest" for "pentest retest")
 	// is still found and then ranked by lookupRank.
 	relaxed := !rankExactQuestions && plan.Kind == assistant.KindLookup && !plan.Conversation && !plan.Literal && len(terms) >= 2
-	for _, f := range filters {
-		minMatches := 0
-		for pass := 0; pass < 2; pass++ {
-			if err := ctx.Err(); err != nil {
-				return search.ExactPage{}, err
-			}
-			page, err := c.searchExactWindows(ctx, search.ExactQuery{Terms: terms, AppID: f.app, Domain: f.domain, ExcludeAppIDs: []string{appidentity.BundleID}, MinTermMatches: minMatches, PartialOnly: pass == 1, TopK: pool, MaxRows: maxRows, MaxBytes: search.MaxIndexBytes}, windows)
-			if pass == 1 && errors.Is(err, search.ErrIndexBudget) {
-				// The majority-term pass is an optional widening. When it cannot
-				// prove its top results inside the row budget, keep the all-terms
-				// hits and report the coverage gap instead of failing the question.
-				merged.CoverageLimited = true
-				merged.HasMore = true
-				break
-			}
-			if err != nil {
-				return search.ExactPage{}, err
-			}
-			merged.Rows += page.Rows
-			merged.Nodes += page.Nodes
-			merged.HasMore = merged.HasMore || page.HasMore
-			merged.IndexingPending = merged.IndexingPending || page.IndexingPending
-			merged.CoverageLimited = merged.CoverageLimited || page.CoverageLimited
-			for _, hit := range page.Hits {
-				if pass == 0 {
-					if prev, ok := best[hit.SourceID]; !ok || hit.Score > prev.Score {
-						best[hit.SourceID] = hit
-					}
-					delete(partialBest, hit.SourceID)
-				} else if _, exact := best[hit.SourceID]; !exact {
-					if prev, ok := partialBest[hit.SourceID]; !ok || hit.Score > prev.Score {
-						partialBest[hit.SourceID] = hit
-					}
-				}
-			}
-			if pass == 1 || plan.Literal || len(terms) < 2 || !relaxed && len(page.Hits) > 0 && len(page.Hits) < min(pool, recallCandidates) {
-				break
-			}
-			// If strict AND results are absent or already fill the relevance
-			// ranker's candidate window, collect majority-term matches too. The
-			// exact list can otherwise crowd out semantically relevant captures;
-			// the selected model relevance-checks every added candidate before it
-			// can become Ask evidence.
-			minMatches = lookupMajorityTerms(len(terms))
+	// Ask also searches each term's inflections and ignores words no saved
+	// source holds. Other callers search the terms as typed.
+	spellings := plainSpellings(terms)
+	if !rankExactQuestions && inflects(plan) {
+		if spellings, err = c.termSpellings(ctx, plan, filters, terms); err != nil {
+			return search.ExactPage{}, err
 		}
 	}
+	var presentTerms uint32
+	for i, words := range spellings {
+		if len(words) > 0 && i < 32 {
+			presentTerms |= 1 << uint(i)
+		}
+	}
+	for queryIndex, query := range spellingQueries(spellings) {
+		for _, f := range filters {
+			minMatches := 0
+			for pass := 0; pass < 2; pass++ {
+				if err := ctx.Err(); err != nil {
+					return search.ExactPage{}, err
+				}
+				page, err := c.searchExactWindows(ctx, search.ExactQuery{Terms: query.terms, AppID: f.app, Domain: f.domain, ExcludeAppIDs: []string{appidentity.BundleID}, MinTermMatches: minMatches, PartialOnly: pass == 1, TopK: pool, MaxRows: maxRows, MaxBytes: search.MaxIndexBytes}, windows)
+				if (pass == 1 || queryIndex > 0) && errors.Is(err, search.ErrIndexBudget) {
+					// The majority-term pass and the other spellings are optional
+					// widenings. When one cannot prove its top results inside the row
+					// budget, keep the hits already found and report the coverage gap
+					// instead of failing the question.
+					merged.CoverageLimited = true
+					merged.HasMore = true
+					break
+				}
+				if err != nil {
+					return search.ExactPage{}, err
+				}
+				merged.Rows += page.Rows
+				merged.Nodes += page.Nodes
+				merged.HasMore = merged.HasMore || page.HasMore
+				merged.IndexingPending = merged.IndexingPending || page.IndexingPending
+				merged.CoverageLimited = merged.CoverageLimited || page.CoverageLimited
+				for _, hit := range page.Hits {
+					hit.MatchedTerms = query.report(hit.MatchedTerms)
+					if pass == 0 {
+						addSpellingHit(best, hit)
+					} else {
+						addSpellingHit(partialBest, hit)
+					}
+				}
+				if pass == 1 || plan.Literal || len(query.terms) < 2 || !relaxed && len(page.Hits) > 0 && len(page.Hits) < min(pool, recallCandidates) {
+					break
+				}
+				// If strict AND results are absent or already fill the relevance
+				// ranker's candidate window, collect majority-term matches too. The
+				// exact list can otherwise crowd out semantically relevant captures;
+				// the selected model relevance-checks every added candidate before it
+				// can become Ask evidence.
+				minMatches = lookupMajorityTerms(len(query.terms))
+			}
+		}
+	}
+	promoteFullSpellingHits(best, partialBest, presentTerms)
 	// Sources that spell a compound of the question the other way hold its
 	// words too ("ThreatBot" for "threat bot"). They join the hits above with
 	// match reports on the question's own terms, before ranking and the cut.
@@ -1083,9 +1097,12 @@ func (c *Client) planSearchCandidatesWithExactRanking(ctx context.Context, plan 
 		}
 		return merged.Hits[i].SourceID < merged.Hits[j].SourceID
 	})
-	if relaxed || len(plan.NumberedSubjects) > 0 {
+	// A one-word lookup still has to tell a window's own content from the
+	// names its chrome repeats.
+	single := !rankExactQuestions && plan.Kind == assistant.KindLookup && inflects(plan) && len(terms) == 1
+	if relaxed || single || len(plan.NumberedSubjects) > 0 {
 		var limited bool
-		merged.Hits, limited, err = c.rankLookupPool(ctx, plan, terms, merged.Hits, partial, pool)
+		merged.Hits, limited, err = c.rankLookupPool(ctx, plan, terms, spellings, merged.Hits, partial, pool)
 		merged.CoverageLimited = merged.CoverageLimited || limited
 		if err != nil {
 			return search.ExactPage{}, err
@@ -1117,7 +1134,7 @@ func (c *Client) planSearchCandidatesWithExactRanking(ctx context.Context, plan 
 	for _, hit := range merged.Hits {
 		merged.Bytes += hit.Bytes
 	}
-	merged.MatchSpellings = variant.words()
+	merged.MatchSpellings = append(respellings(spellings, terms), variant.words()...)
 	return merged, nil
 }
 

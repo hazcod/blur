@@ -1,0 +1,64 @@
+package assistant
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestPlanDropsGenericWords(t *testing.T) {
+	for question, want := range map[string][]string{
+		"what does chloe need from me":            {"chloe"},
+		"when will my parcel arrive":              {"arrive", "parcel"},
+		"did mama message me":                     {"mama"},
+		"what did samira want me to change":       {"change", "samira"},
+		"what did I discuss with Will about rent": {"discuss", "rent", "will"},
+		"wanneer is de afspraak bij de tandarts":  {"afspraak", "tandarts"},
+	} {
+		plan, err := PlanQuestion(question, time.Date(2026, 11, 16, 15, 30, 0, 0, time.UTC), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Kind == KindGeneral {
+			var ok bool
+			if plan, ok = memoryLookupCandidate(plan, nil); !ok {
+				t.Fatalf("%q is not a memory candidate", question)
+			}
+		}
+		if !slices.Equal(plan.Terms, want) {
+			t.Errorf("%q terms = %v, want %v", question, plan.Terms, want)
+		}
+	}
+}
+
+func TestPlanNewestAndUpcomingEventDay(t *testing.T) {
+	now := time.Date(2026, 11, 16, 15, 30, 0, 0, time.UTC)
+	for question, want := range map[string]struct{ newest, scoped bool }{
+		"what was the last thing samira asked me": {newest: true},
+		"show me the most recent invoice I saw":   {newest: true},
+		"what did I do last week":                 {scoped: true},
+		"who picks up finn on wednesday":          {},
+		"who messaged me on wednesday":            {scoped: true},
+	} {
+		plan, err := PlanQuestion(question, now, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Newest != want.newest || !plan.Scope.IsZero() != want.scoped {
+			t.Errorf("%q newest=%t scope=%+v", question, plan.Newest, plan.Scope)
+		}
+	}
+}
+
+func TestPossessiveDetailGuard(t *testing.T) {
+	evidence := []Evidence{{Text: "Youssef Bey\nSecurity consultant"}}
+	for question, want := range map[string]bool{
+		"what's youssef's background":            false,
+		"when is my doctor's appointment":        false,
+		"what is Youssef's deployment deadline?": true,
+	} {
+		if got := namedAttributeIsUnsupported(question, evidence); got != want {
+			t.Errorf("namedAttributeIsUnsupported(%q) = %t, want %t", question, got, want)
+		}
+	}
+}

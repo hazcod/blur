@@ -96,6 +96,48 @@ var planStopWords = map[string]struct{}{
 	"open": {}, "opened": {}, "capture": {}, "captured": {}, "captures": {}, "capturing": {}, "recap": {}, "summary": {}, "summarize": {}, "summarise": {},
 	"summarized": {}, "summarised": {}, "doing": {}, "done": {}, "saw": {}, "see": {}, "seen": {}, "record": {}, "recorded": {},
 	"save": {}, "saved": {}, "happened": {}, "remember": {}, "know": {}, "recall": {},
+	// Dutch question and function words.
+	"wat": {}, "wie": {}, "waar": {}, "wanneer": {}, "waarom": {}, "hoe": {}, "hoeveel": {}, "welk": {}, "welke": {},
+	"de": {}, "het": {}, "een": {}, "bij": {}, "van": {}, "naar": {}, "voor": {}, "met": {}, "om": {}, "op": {},
+	"mijn": {}, "ik": {}, "je": {}, "jij": {}, "we": {}, "ze": {}, "ons": {}, "onze": {}, "er": {}, "te": {}, "aan": {},
+	"die": {}, "dat": {}, "dit": {}, "deze": {}, "en": {}, "ook": {}, "zijn": {}, "ben": {}, "heb": {}, "heeft": {}, "hebben": {},
+}
+
+// genericWords carry the shape of a question rather than its topic: a source
+// that answers "what does Chloe need from me" seldom says "need".
+var genericWords = map[string]struct{}{
+	"need": {}, "needs": {}, "needed": {}, "want": {}, "wants": {}, "wanted": {}, "like": {}, "likes": {}, "liked": {},
+	"say": {}, "says": {}, "said": {}, "tell": {}, "tells": {}, "told": {}, "send": {}, "sends": {}, "sent": {}, "sending": {},
+	"ask": {}, "asks": {}, "asked": {}, "asking": {}, "bring": {}, "brings": {}, "brought": {}, "come": {}, "comes": {}, "came": {}, "coming": {},
+	"will": {}, "would": {}, "message": {}, "messages": {}, "messaged": {}, "talk": {}, "talks": {}, "talked": {}, "talking": {},
+	"thing": {}, "things": {}, "last": {},
+}
+
+// dropGenericTerms removes generic words when a topic word remains. A word
+// capitalised inside the question is a name ("Will"), not grammar.
+func dropGenericTerms(question string, terms []string) []string {
+	names := map[string]bool{}
+	for i, w := range splitWords(question) {
+		if first, _ := utf8.DecodeRuneInString(question[w.start:]); i > 0 && unicode.IsUpper(first) {
+			names[search.FoldWord(w.s)] = true
+		}
+	}
+	kept := make([]string, 0, len(terms))
+	for _, term := range terms {
+		if _, generic := genericWords[term]; !generic || names[term] {
+			kept = append(kept, term)
+		}
+	}
+	if len(kept) == 0 {
+		return terms
+	}
+	return kept
+}
+
+// asksForNewest reports a question about the latest matching item.
+func asksForNewest(ws []word) bool {
+	return hasWord(ws, "latest", "newest", "laatste", "nieuwste") ||
+		hasSeq(ws, "most", "recent") || hasSeq(ws, "last", "thing") || hasSeq(ws, "last", "message")
 }
 
 var weekdayWords = map[string]time.Weekday{
@@ -680,6 +722,11 @@ func factualPossessiveSubjectAndAttribute(q string, ws []word) (string, string) 
 				if !strings.HasSuffix(ws[i].s, suffix) {
 					continue
 				}
+				// "my doctor's appointment" asks about an appointment, not about
+				// a named person and one of their details.
+				if hasWord(ws[start:start+1], "my", "our", "mijn", "onze") {
+					return "", ""
+				}
 				subject := strings.TrimSpace(q[ws[start].start : ws[i].end-len(suffix)])
 				if len(subject) <= 128 && strings.ContainsFunc(subject, unicode.IsLetter) {
 					attribute := strings.TrimSpace(q[ws[i].end:ws[len(ws)-1].end])
@@ -708,6 +755,12 @@ func namedAttributeIsUnsupported(question string, evidence []Evidence) bool {
 	}
 	terms, err := planTerms(attribute, nil, false)
 	if err != nil || len(terms) == 0 {
+		return false
+	}
+	// Only a detail with known wording can be checked against statements. A CV
+	// never says "background", so for any other detail the saved passages are
+	// shown instead of a claim that it is missing.
+	if !slices.ContainsFunc(terms, statedDetail) {
 		return false
 	}
 	for _, item := range evidence {
@@ -754,6 +807,10 @@ func namedAttributeMissingCopy(question string) string {
 		return InsufficientEvidenceText
 	}
 	return "I found related information about " + subject + ", but not the " + attribute + "."
+}
+
+func statedDetail(term string) bool {
+	return slices.ContainsFunc(namedAttributeSynonymGroups, func(group []string) bool { return slices.Contains(group, term) })
 }
 
 func namedAttributeSynonyms(term string) []string {
@@ -829,7 +886,8 @@ func memoryLookupCandidate(plan Plan, apps []KnownApp) (Plan, bool) {
 	}
 	kind := KindEntity
 	if subject == "" && len(ws) > 0 && len(ws) <= 4 {
-		if !hasWord(ws, "what", "who", "how", "why", "when", "where", "can", "could", "should", "do", "does", "did", "is", "are") {
+		if !hasWord(ws, "what", "who", "how", "why", "when", "where", "can", "could", "should", "do", "does", "did", "is", "are",
+			"wat", "wie", "waar", "wanneer", "waarom", "hoe", "hoeveel", "welk", "welke") {
 			subject = plan.Question
 			// A bare topic phrase such as "latest security news" asks for
 			// matching history; it is not a Library entity name.
@@ -840,7 +898,8 @@ func memoryLookupCandidate(plan Plan, apps []KnownApp) (Plan, bool) {
 		// Factual questions can name a project without saying "my". Probe
 		// their topic locally; finding no evidence preserves the general route.
 		switch ws[0].s {
-		case "what", "who", "which", "where", "when", "why", "how":
+		case "what", "who", "which", "where", "when", "why", "how",
+			"wat", "wie", "waar", "wanneer", "waarom", "hoe", "hoeveel", "welk", "welke":
 			subject, kind = plan.Question, KindLookup
 		}
 	}
@@ -852,6 +911,7 @@ func memoryLookupCandidate(plan Plan, apps []KnownApp) (Plan, bool) {
 	if err != nil || len(terms) == 0 {
 		return Plan{}, false
 	}
+	terms = dropGenericTerms(plan.Question, terms)
 	meaningful := false
 	for _, term := range terms {
 		meaningful = meaningful || strings.ContainsFunc(term, unicode.IsLetter)

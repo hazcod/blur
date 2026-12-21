@@ -650,7 +650,13 @@ func locateTerms(terms, spellings []string) []string {
 func mergeCompoundHits(exact, partial map[string]search.IndexHit, extra []search.IndexHit, terms int) {
 	full := uint32(1)<<uint(min(terms, 32)) - 1
 	for _, hit := range extra {
-		if _, known := exact[hit.SourceID]; known {
+		if prev, known := exact[hit.SourceID]; known {
+			// A source can hold every word found anywhere and still gain the
+			// compound, which no source holds as typed.
+			if prev.MatchedTerms != 0 {
+				prev.MatchedTerms |= hit.MatchedTerms
+				exact[hit.SourceID] = prev
+			}
 			continue
 		}
 		if prev, known := partial[hit.SourceID]; known {

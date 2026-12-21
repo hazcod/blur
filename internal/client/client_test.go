@@ -1294,7 +1294,8 @@ func TestAskUsesLocalExactRetrievalAndReturnsCitedSources(t *testing.T) {
 	if got.Answer.Text != "The launch decision was recorded." || len(got.Sources) != 1 || got.Sources[0].SourceID != observation.ContentID() || got.Sources[0].Text != observation.Text() {
 		t.Fatalf("Ask did not return the exact cited local source: %+v", got)
 	}
-	if len(data.queries) == 0 || strings.Join(data.queries[0].Terms, " ") != "decision launch" {
+	// Ask first looks up each word on its own, then searches them together.
+	if !slices.ContainsFunc(data.queries, func(q search.ExactQuery) bool { return strings.Join(q.Terms, " ") == "decision launch" }) {
 		t.Fatalf("natural-language question did not become a bounded exact query: %+v", data.queries)
 	}
 }

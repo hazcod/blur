@@ -74,6 +74,7 @@ type Plan struct {
 	ContextFollowup     bool     // attribute continuation reads within an authenticated cited source context
 	Conversation        bool     // recap of the saved conversation with the person named in Entity
 	AppList             bool     // KindTime question asking which apps were used
+	Newest              bool     // the question asks for the latest matching item
 }
 
 // Turn is one earlier exchange, kept so follow-ups can inherit scope.
@@ -381,6 +382,10 @@ func planQuestion(question string, now time.Time, apps []KnownApp, searchMode bo
 		if err != nil {
 			return Plan{}, err
 		}
+	}
+	if !searchMode {
+		plan.Terms = dropGenericTerms(question, plan.Terms)
+		plan.Newest = asksForNewest(ws)
 	}
 	// A topic attached to reading history remains a topic lookup; never
 	// fall back to unrelated recent captures when the requested topic misses.

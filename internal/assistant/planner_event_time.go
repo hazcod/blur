@@ -14,6 +14,9 @@ import (
 // a list of calendar event names. Relative activity clauses can still supply
 // an observation window: an appointment on Monday in an email read Thursday.
 func timeQuestionScope(ws []word) ([]word, bool) {
+	if upcomingEventQuestion(ws) {
+		return nil, true
+	}
 	aux := 0
 	switch {
 	case startsWith(ws, "when"):
@@ -57,6 +60,26 @@ func timeQuestionScope(ws []word) ([]word, bool) {
 		}
 	}
 	return nil, true
+}
+
+// upcomingEventQuestion reports "who picks up Finn on Wednesday": a present or
+// future question about who does something on a named day. The day belongs to
+// the event, which was usually saved before it, so it must not narrow when the
+// evidence was captured.
+func upcomingEventQuestion(ws []word) bool {
+	if len(ws) < 3 || !startsWith(ws, "who") || hasWord(ws, "did", "was", "were", "had", "last", "yesterday") {
+		return false
+	}
+	verb := ws[1].s
+	if verb != "will" && verb != "is" && (!strings.HasSuffix(verb, "s") || verb == "has") {
+		return false
+	}
+	for i := 2; i < len(ws); i++ {
+		if _, day := weekdayWords[ws[i].s]; day && ws[i-1].s == "on" {
+			return true
+		}
+	}
+	return false
 }
 
 // Date replacement may remove a date's numbers, but never an arbitrary numeric
