@@ -670,6 +670,9 @@ func TestDisplayAppNameUsesFamiliarNamesAndStableFallback(t *testing.T) {
 		"com.tinyspeck.slackmacgap": "Slack",
 		"com.apple.Safari":          "Safari",
 		"com.example.editor":        "Editor",
+		"notion.id":                 "Notion",
+		"com.microsoft.teams2":      "Teams",
+		"us.zoom.xos":               "Zoom",
 	} {
 		if got := displayAppName(appID); got != want {
 			t.Errorf("displayAppName(%q) = %q, want %q", appID, got, want)

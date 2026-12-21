@@ -73,6 +73,7 @@ type Plan struct {
 	SubjectFollowup     bool     // factual continuation may retrieve new matches for the inherited named subject
 	ContextFollowup     bool     // attribute continuation reads within an authenticated cited source context
 	Conversation        bool     // recap of the saved conversation with the person named in Entity
+	AppList             bool     // KindTime question asking which apps were used
 }
 
 // Turn is one earlier exchange, kept so follow-ups can inherit scope.
@@ -264,6 +265,9 @@ func planQuestion(question string, now time.Time, apps []KnownApp, searchMode bo
 		allScopeWords = dutchCalendarView(ws)
 	}
 	scope, scopeWordsUsed := detectScope(scopeWords, now, allScopeWords)
+	if narrowed, used, ok := clockScope(question, allScopeWords, scopeWords, scope); ok {
+		scope, scopeWordsUsed = narrowed, append(scopeWordsUsed, used...)
+	}
 	if dutch.active {
 		scopeWordsUsed = append(scopeWordsUsed, dutchScopeTerms(ws, scopeWordsUsed, scope)...)
 	}
@@ -304,6 +308,7 @@ func planQuestion(question string, now time.Time, apps []KnownApp, searchMode bo
 	plan.WholeDocument = !searchMode && !conversation.ok && detectWholeDocumentRequest(ws)
 	memory := len(plan.TechnicalSubjects) > 0 || dutch.memory || plan.WholeDocument || searchMode || retrievalEnd > 0 || QuestionSeeksPersonalMemory(question) || !scope.IsZero() ||
 		entity != "" && IsOutstandingQuestion(question) ||
+		!searchMode && asksWhichApps(ws) ||
 		startsWith(ws, "what", "or", "who", "is") ||
 		startsWith(ws, "what", "do", "you", "know") || startsWith(ws, "what", "do", "you", "remember") ||
 		startsWith(ws, "do", "you", "know") || startsWith(ws, "do", "you", "remember")
@@ -353,6 +358,10 @@ func planQuestion(question string, now time.Time, apps []KnownApp, searchMode bo
 	if len(plan.TechnicalSubjects) > 0 {
 		plan.MatchOnly = true
 	}
+	appList := !searchMode && !named && asksWhichApps(ws)
+	if appList {
+		consumed = withWords(consumed, appListGrammar...)
+	}
 	if strings.TrimSpace(question) != "" {
 		termsQuestion := question
 		if readingVerb >= 0 {
@@ -382,6 +391,8 @@ func planQuestion(question string, now time.Time, apps []KnownApp, searchMode bo
 		plan.Kind = KindLookup
 	case readingVerb >= 0 && len(plan.Terms) == 0:
 		plan.Kind = KindCapture
+	case appList && len(plan.Terms) == 0:
+		plan.Kind, plan.AppList = KindTime, true
 	case detectTimeKind(ws):
 		plan.Kind = KindTime
 		// Time-query grammar is not an activity subject. Keep project/topic

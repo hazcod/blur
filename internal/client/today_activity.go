@@ -414,6 +414,18 @@ func displayAppName(appID string) string {
 		return "Mail"
 	case "com.apple.notes":
 		return "Notes"
+	case "notion.id":
+		return "Notion"
+	case "com.microsoft.teams2":
+		return "Teams"
+	case "us.zoom.xos":
+		return "Zoom"
+	case "com.apple.mobilesms":
+		return "Messages"
+	case "com.apple.ical":
+		return "Calendar"
+	case "company.thebrowser.browser":
+		return "Arc"
 	case "com.apple.terminal":
 		return "Terminal"
 	case "org.mozilla.firefox":

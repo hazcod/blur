@@ -67,11 +67,11 @@ func readingScenarios() []recallScenario {
 func timeScenarios() []recallScenario {
 	return []recallScenario{
 		{name: "friday", question: "what did I do on friday", mustCite: []string{"slack-samira-1", "safari-doctor", "wa-lotte-nl", "safari-hotel"}, minCite: 2, mustNotCite: []string{"orion-article", "slack-dima-*"}},
-		{name: "weekend", knownGap: "time: \"my weekend\" is not a time range", gapProblem: "cited forbidden orion-article", question: "summarize my weekend", mustCite: []string{"slack-dima-1", "slack-dima-2", "slack-dima-retest", "teams-idelux", "preview-programme", "safari-recipe", "notes-shopping", "safari-parcel"}, minCite: 2,
+		{name: "weekend", knownGap: "stand-in model cites only the two oldest passages, one of them an unlisted Saturday document", gapProblem: "cited 1 of required 2", gapModes: []scenarioMode{modeFakeGen}, question: "summarize my weekend", mustCite: []string{"slack-dima-1", "slack-dima-2", "slack-dima-retest", "teams-idelux", "preview-programme", "safari-recipe", "notes-shopping", "safari-parcel"}, minCite: 2,
 			mustNotCite: []string{"orion-article", "notion-pentest-plan", "voice-youssef", "slack-samira-1", "safari-doctor"}},
-		{name: "around-two-yesterday", knownGap: "time: \"around 2pm\" does not narrow the day", gapProblem: "cited forbidden finder-downloads", gapModes: []scenarioMode{modeNoModel}, question: "what was I doing around 2pm yesterday", mustCite: []string{"teams-idelux", "slack-dima-retest"}, minCite: 1,
+		{name: "around-two-yesterday", question: "what was I doing around 2pm yesterday", mustCite: []string{"teams-idelux", "slack-dima-retest"}, minCite: 1,
 			mustNotCite: []string{"finder-downloads", "slack-samira-3", "orion-article"}},
 		{name: "samira-latest", knownGap: "time: \"the last thing\" does not mean the newest", gapProblem: "insufficient=true", question: "what was the last thing samira asked me", lead: "slack-samira-4"},
-		{name: "apps-today", knownGap: "time: \"which apps\" is not answered from tracked activity", gapProblem: "answer lacks \"Orion\"", gapModes: []scenarioMode{modeNoModel}, question: "which apps did I use today", answerHas: []string{"Orion", "Notion"}, answerLacks: []string{"Saved passages"}},
+		{name: "apps-today", question: "which apps did I use today", answerHas: []string{"Orion", "Notion"}, answerLacks: []string{"Saved passages"}},
 	}
 }

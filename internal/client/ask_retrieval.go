@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -37,6 +38,7 @@ const (
 	capturePreviewRows = 8
 	captureLineBytes   = 80
 	timeTopApps        = 5
+	appListLimit       = 10
 )
 
 // appsCache holds the KnownApps result between memory changes.
@@ -1499,6 +1501,9 @@ func (c *Client) AnswerDirect(ctx context.Context, plan assistant.Plan) (assista
 	}
 	if plan.Kind == assistant.KindTime {
 		answer, handled, err := directTimeReport(timeReport, timeRead.sessions, label, subject)
+		if plan.AppList && subject == "" {
+			answer, handled, err = directAppList(timeReport, label)
+		}
 		return assistant.DirectAnswer{Answer: answer, Publication: &memoryAnswerPublication{client: c, read: timeRead.memoryReadPublication}}, handled, err
 	}
 	evidence, widened, scoped, err := c.captureEvidence(ctx, plan, start, end, scoped, planEvidenceItems)
@@ -1892,6 +1897,35 @@ func directTimeReport(report activity.ReportResult, sessionsCount int, label, su
 		text += " " + strings.Join(apps, ", ") + "."
 	}
 	return assistant.Answer{Text: text}, true, nil
+}
+
+// directAppList answers "which apps did I use" from tracked foreground time,
+// most used first.
+func directAppList(report activity.ReportResult, label string) (assistant.Answer, bool, error) {
+	buckets := slices.DeleteFunc(slices.Clone(report.Apps), func(bucket activity.Bucket) bool { return bucket.Key == "" })
+	slices.SortStableFunc(buckets, func(a, b activity.Bucket) int { return cmp.Compare(b.Duration, a.Duration) })
+	if len(buckets) == 0 {
+		return assistant.Answer{Text: "No tracked app activity is saved " + label + ".", InsufficientEvidence: true}, true, nil
+	}
+	var apps []string
+	for _, bucket := range buckets[:min(len(buckets), appListLimit)] {
+		apps = append(apps, displayAppName(bucket.Key)+" ("+formatReportDuration(bucket.Duration)+")")
+	}
+	if more := len(buckets) - len(apps); more > 0 {
+		apps = append(apps, strconv.Itoa(more)+" more")
+	}
+	return assistant.Answer{Text: periodOpening(label) + " you used " + strings.Join(apps, ", ") + "."}, true, nil
+}
+
+// periodOpening turns a scope label into the words that start a sentence.
+func periodOpening(label string) string {
+	switch {
+	case len(label) > 5 && strings.HasPrefix(label, "last ") && label[5] >= '0' && label[5] <= '9', label == "last hour", label == "last minute":
+		label = "in the " + label
+	case label != "" && label[0] >= '0' && label[0] <= '9':
+		label = "on " + label
+	}
+	return upperFirst(label)
 }
 
 func directCaptureEvidence(evidence []assistant.Evidence, segments []activity.Segment, zone *time.Location, label, subject string) assistant.DirectAnswer {

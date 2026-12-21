@@ -376,6 +376,12 @@ func detectScope(ws []word, now time.Time, allWords []word) (Scope, []string) {
 	if scope, used, ok := calendarDayScope(ws, now, allWords); ok {
 		return scope, used
 	}
+	// A named weekday is more precise than the weekend it may sit beside.
+	if !slices.ContainsFunc(ws, func(w word) bool { _, day := weekdayWords[w.s]; return day }) {
+		if scope, used, ok := weekendScope(ws, now, allWords); ok {
+			return scope, used
+		}
+	}
 	if scope, used, ok := dayPartScope(ws, now); ok {
 		return scope, used
 	}
@@ -891,7 +897,7 @@ func IsFollowUp(question string) bool {
 			return true
 		}
 	}
-	if len(ws) <= 3 && (hasWord(ws, "today", "yesterday", "tonight", "morning", "afternoon", "evening", "week", "month", "hour") || func() bool {
+	if len(ws) <= 3 && (hasWord(ws, "today", "yesterday", "tonight", "morning", "afternoon", "evening", "week", "weekend", "month", "hour") || func() bool {
 		for _, w := range ws {
 			if _, ok := weekdayWords[w.s]; ok {
 				return true
