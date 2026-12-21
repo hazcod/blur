@@ -88,6 +88,9 @@ func entryScenarios() []entryScenario {
 		{input: "put milk on my tasks", kind: intent.Task, text: "milk"},
 		{input: "vergeet niet de vuilbakken buiten te zetten", kind: intent.Task, text: "de vuilbakken buiten te zetten"},
 		{input: "don't forget to put the bins out", kind: intent.Task, text: "put the bins out"},
+		// A delay said as a phrase counts as a time in a commitment too.
+		{input: "i need to call mama in half an hour", kind: intent.Reminder, text: "call mama", due: "2026-11-16 16:00"},
+		{input: "don't forget to call mama in a quarter of an hour", kind: intent.Reminder, text: "call mama", due: "2026-11-16 15:45"},
 		// A timed "vergeet niet" is a reminder, as "herinner me" with a time is.
 		{input: "vergeet niet om 18:00 de vuilbakken buiten te zetten", kind: intent.Reminder, text: "de vuilbakken buiten te zetten", due: "2026-11-16 18:00"},
 		{input: "vergeet niet morgen de tandarts te bellen", kind: intent.Reminder, text: "de tandarts te bellen", due: "2026-11-17 09:00"},

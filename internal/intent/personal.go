@@ -11,7 +11,11 @@ const scheduleMonthDate = `(?:` + scheduleMonth + ` [0-9]{1,2}(?:st|nd|rd|th)?|[
 const scheduleDay = `(?:(?:(?:on|for) )?(?:(?:next|this|every) )?(?:` + scheduleWeekday + `|weekend|week|month)|(?:this )?(?:morning|afternoon|evening)|day after tomorrow|today|tomorrow|tonight|(?:(?:on|for) )?(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|` + scheduleMonthDate + `))`
 const scheduleClock = `(?:[0-9]{1,2}(?::[0-9]{2})? ?(?:[ap]\.?m\.?)?|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) ?(?:[ap]\.?m\.?)|noon|midnight)`
 const scheduleRelativeUnit = `(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|weeks?)`
-const personalSchedule = `(?:` + scheduleDay + `(?: (?:morning|afternoon|evening|night))?(?: (?:at )?` + scheduleClock + `)?|in ?(?:[0-9]+ ?|[a-z]+(?:-[a-z]+)? )` + scheduleRelativeUnit + `|at ` + scheduleClock + `)(?: (?:[a-z_]+/[a-z_/]+|utc))?`
+
+// scheduleSpokenDelay is a delay said as a phrase rather than a number and a
+// unit. The reminder parser reads the same phrases.
+const scheduleSpokenDelay = `in (?:half an hour|a quarter of an hour|an hour and a half)`
+const personalSchedule = `(?:` + scheduleDay + `(?: (?:morning|afternoon|evening|night))?(?: (?:at )?` + scheduleClock + `)?|` + scheduleSpokenDelay + `|in ?(?:[0-9]+ ?|[a-z]+(?:-[a-z]+)? )` + scheduleRelativeUnit + `|at ` + scheduleClock + `)(?: (?:[a-z_]+/[a-z_/]+|utc))?`
 
 var personalTaskPrefix = regexp.MustCompile(`^i (?:(?:really|still|also|definitely|just) )*(?:(?:need|have|have got|ought|plan|intend|want|would like|will have|will need|am going|am planning|am intending) to,?|must|should|will) (.+)$`)
 var personalScheduleFirst = regexp.MustCompile(`^(` + personalSchedule + `),? (i .+)$`)
