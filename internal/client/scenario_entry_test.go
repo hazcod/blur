@@ -88,8 +88,10 @@ func entryScenarios() []entryScenario {
 		{input: "put milk on my tasks", kind: intent.Task, text: "milk"},
 		{input: "vergeet niet de vuilbakken buiten te zetten", kind: intent.Task, text: "de vuilbakken buiten te zetten"},
 		{input: "don't forget to put the bins out", kind: intent.Task, text: "put the bins out"},
-		// A timed "vergeet niet" is not reduced to an undated task.
-		{input: "vergeet niet om 18:00 de vuilbakken buiten te zetten", kind: intent.Note},
+		// A timed "vergeet niet" is a reminder, as "herinner me" with a time is.
+		{input: "vergeet niet om 18:00 de vuilbakken buiten te zetten", kind: intent.Reminder, text: "de vuilbakken buiten te zetten", due: "2026-11-16 18:00"},
+		{input: "vergeet niet morgen de tandarts te bellen", kind: intent.Reminder, text: "de tandarts te bellen", due: "2026-11-17 09:00"},
+		{input: "Vergeet niet om morgen om 8 uur de vuilbakken buiten te zetten.", kind: intent.Reminder, text: "de vuilbakken buiten te zetten", due: "2026-11-17 08:00"},
 		{input: "vergeet niet dat de poort dicht is", kind: intent.Note},
 		// Asking about a task stays a question.
 		{input: "what did I forget to do", kind: intent.Ask},

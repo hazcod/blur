@@ -311,6 +311,11 @@ func classifyQuickInput(input string) (quickInputKind, string) {
 	if body, ok := quickTaskCreation(text, lower); ok {
 		return quickInputTask, body
 	}
+	// "Vergeet niet om 18:00 ..." names a time, so it is a reminder, read the
+	// way "herinner me om 18:00 ..." is.
+	if rest, ok := dutchTimedForget(text); ok {
+		return quickInputReminder, "herinner me " + rest
+	}
 	if rest, ok := reminders.DutchRequest(text); ok {
 		// Like "remind me what ...", this asks Blur to recall something.
 		for _, word := range []string{"wat", "wie", "waar", "wanneer", "waarom", "hoe", "hoeveel", "welk", "welke"} {
@@ -804,7 +809,26 @@ var quickDutchListTask = regexp.MustCompile(`(?i)^zet\s+(.+?)\s+op\s+(?:(?:mijn|
 
 // "Vergeet niet X" is a task. "Vergeet niet dat ..." states something to keep.
 var quickDutchForget = regexp.MustCompile(`(?i)^vergeet\s+niet\s+(?:om\s+)?(.+?)[.! ]*$`)
+var quickDutchForgetRest = regexp.MustCompile(`(?i)^vergeet\s+niet\s+(.+?)[.! ]*$`)
 var quickDutchClause = regexp.MustCompile(`(?i)^(?:dat|wat|wie|waar|wanneer|waarom|hoe|hoeveel|welke?)\s`)
+
+// dutchTimedForget returns what to be reminded of in "vergeet niet om 18:00
+// ...". An "om" before a clock time stays with the time; an "om" that only
+// means "to" ("om morgen ...") is dropped. Without a time it is a task, and
+// "vergeet niet dat ..." states something to keep.
+func dutchTimedForget(text string) (string, bool) {
+	match := quickDutchForgetRest.FindStringSubmatch(text)
+	if match == nil || quickDutchClause.MatchString(match[1]) || !reminders.DutchTimed(text) {
+		return "", false
+	}
+	rest := match[1]
+	if len(rest) > 3 && strings.EqualFold(rest[:3], "om ") {
+		if after := strings.TrimSpace(rest[3:]); after != "" && (after[0] < '0' || after[0] > '9') {
+			rest = after
+		}
+	}
+	return rest, true
+}
 
 // quickTaskCreation recognizes unambiguous task-creation phrasings that do
 // not use the short "task:" prefix. The text must be non-empty after trimming;
