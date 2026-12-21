@@ -5,6 +5,9 @@ import (
 	"github.com/hazcod/blur/internal/search"
 )
 
+// focusPassageBytes matches the passage size of the direct entity answers.
+const focusPassageBytes = 768
+
 func locateExactPassages(hits []SearchHit, terms []string) {
 	for n := range hits {
 		if hits[n].MatchEnd != 0 || len(hits[n].Text) <= assistant.MaxEvidenceBytes {
@@ -29,4 +32,19 @@ func boundSearchHydration(page search.ExactPage) search.ExactPage {
 		}
 	}
 	return page
+}
+
+// focusEvidence narrows a screen capture found by word match to the lines that
+// decide a lookup, so the person reads an answer rather than the window's menus
+// and less unrelated text reaches a model. Recaps, whole documents and
+// technical comparisons choose their own passages, and notes and transcripts
+// are not screens.
+func focusEvidence(plan assistant.Plan, item *assistant.Evidence, terms []string) {
+	if plan.Kind != assistant.KindLookup && plan.Kind != assistant.KindEntity || plan.Conversation || plan.WholeDocument || plan.TechnicalComparison ||
+		item.Layer != assistant.LayerSource || item.AppID == "sh.blur.notes" || item.AppID == "sh.blur.meetings" {
+		return
+	}
+	if start, end := search.FocusPassage(item.Text, terms, focusPassageBytes); end > start {
+		item.MatchStart, item.MatchEnd = start, end
+	}
 }

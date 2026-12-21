@@ -49,7 +49,7 @@ func (c *Client) RetrieveWholeDocumentSources(ctx context.Context, selected assi
 		} else if multipart || id != selected.SourceID {
 			return nil, nil, assistant.ErrWholeDocumentChanged
 		}
-		item := assistant.Evidence{SourceID: id, AppID: source.AppID(), AppName: selected.AppName, Domain: source.Domain(), Text: source.Text(), Partial: source.Truncated(), CapturedAt: selected.CapturedAt, TimeUnknown: selected.TimeUnknown}
+		item := assistant.Evidence{SourceID: id, AppID: source.AppID(), AppName: selected.AppName, Domain: source.Domain(), Title: source.Title(), Text: source.Text(), Partial: source.Truncated(), CapturedAt: selected.CapturedAt, TimeUnknown: selected.TimeUnknown}
 		if multipart {
 			item.Document = assistant.DocumentProvenance{EditionID: provenance.EditionID, FamilyID: provenance.FamilyID, Publication: provenance.Publication, PartIndex: provenance.PartIndex, PartCount: provenance.PartCount, TotalBytes: provenance.TotalBytes, Start: provenance.Start, End: provenance.End, Coverage: uint8(provenance.Coverage)}
 		}

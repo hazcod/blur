@@ -5,24 +5,24 @@ import (
 	"unicode/utf8"
 )
 
-// MatchPassage locates a bounded passage containing the most distinct exact
-// query terms, with nearby context. Offsets refer to the unchanged source.
-// It scans the saved text locally; the original remains available for reading.
-// Zero End means there was no text match (for example, only app metadata matched).
-func MatchPassage(text string, terms []string, maxBytes int) (start, end int) {
-	if maxBytes < 1 || len(terms) == 0 || len(terms) > MaxTerms || !utf8.ValidString(text) {
-		return 0, 0
-	}
+type occurrence struct{ start, end, term int }
+
+// foldedTerms numbers the distinct terms in the index's folded space; terms as
+// given may still be accented or capitalised.
+func foldedTerms(terms []string) map[string]int {
 	wanted := make(map[string]int, len(terms))
 	for _, term := range terms {
-		// Both sides are compared in the index's folded space; terms as given
-		// may still be accented or capitalised. Offsets stay in the original.
 		term = FoldWord(term)
 		if _, seen := wanted[term]; !seen {
 			wanted[term] = len(wanted)
 		}
 	}
-	type occurrence struct{ start, end, term int }
+	return wanted
+}
+
+// termMatches finds the words of text that are wanted terms. Offsets stay in
+// the original.
+func termMatches(text string, wanted map[string]int) []occurrence {
 	var matches []occurrence
 	tokenStart := -1
 	flush := func(offset int) {
@@ -35,7 +35,7 @@ func MatchPassage(text string, terms []string, maxBytes int) (start, end int) {
 		tokenStart = -1
 	}
 	for offset, r := range text {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || tokenStart >= 0 && IsCombiningAccent(r) {
+		if isWordRune(r) || tokenStart >= 0 && IsCombiningAccent(r) {
 			if tokenStart < 0 {
 				tokenStart = offset
 			}
@@ -44,6 +44,21 @@ func MatchPassage(text string, terms []string, maxBytes int) (start, end int) {
 		}
 	}
 	flush(len(text))
+	return matches
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// MatchPassage locates a bounded passage containing the most distinct exact
+// query terms, with nearby context. Offsets refer to the unchanged source.
+// It scans the saved text locally; the original remains available for reading.
+// Zero End means there was no text match (for example, only app metadata matched).
+func MatchPassage(text string, terms []string, maxBytes int) (start, end int) {
+	if maxBytes < 1 || len(terms) == 0 || len(terms) > MaxTerms || !utf8.ValidString(text) {
+		return 0, 0
+	}
+	wanted := foldedTerms(terms)
+	matches := termMatches(text, wanted)
 	if len(matches) == 0 {
 		return 0, 0
 	}

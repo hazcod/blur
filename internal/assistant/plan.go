@@ -122,6 +122,7 @@ type Diagnosis struct {
 	Chronological              bool          // a recap over more than 24 hours is packed oldest first
 	TermsRelaxed               bool          // an item actually packed for the answer matches only some of the question's terms (set after packing)
 	ScopeWidened               time.Duration // a recency question found nothing in its window and looked this far back instead
+	askedAt                    time.Time     // the planning clock and the person's zone, for dating quoted passages
 }
 
 // Retrieval is what a planned retrieval returns.

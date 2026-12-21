@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hazcod/blur/internal/activity"
+	"github.com/hazcod/blur/internal/appidentity"
 	"github.com/hazcod/blur/internal/localzone"
 	"github.com/hazcod/blur/internal/today"
 )
@@ -393,49 +394,7 @@ func hasSource(set map[string]struct{}, id string) bool {
 	return ok
 }
 
-func displayAppName(appID string) string {
-	if strings.TrimSpace(appID) == "" || strings.HasSuffix(appID, ".") {
-		return "Unknown app"
-	}
-	switch strings.ToLower(appID) {
-	case "com.tinyspeck.slackmacgap", "com.slack":
-		return "Slack"
-	case "com.apple.safari":
-		return "Safari"
-	case "com.kagi.kagimacos":
-		return "Orion"
-	case "com.google.chrome":
-		return "Chrome"
-	case "com.microsoft.vscode":
-		return "Visual Studio Code"
-	case "com.apple.finder":
-		return "Finder"
-	case "com.apple.mail":
-		return "Mail"
-	case "com.apple.notes":
-		return "Notes"
-	case "notion.id":
-		return "Notion"
-	case "com.microsoft.teams2":
-		return "Teams"
-	case "us.zoom.xos":
-		return "Zoom"
-	case "com.apple.mobilesms":
-		return "Messages"
-	case "com.apple.ical":
-		return "Calendar"
-	case "company.thebrowser.browser":
-		return "Arc"
-	case "com.apple.terminal":
-		return "Terminal"
-	case "org.mozilla.firefox":
-		return "Firefox"
-	}
-	if index := strings.LastIndexByte(appID, '.'); index >= 0 && index+1 < len(appID) {
-		appID = appID[index+1:]
-	}
-	return strings.ToUpper(appID[:1]) + appID[1:]
-}
+func displayAppName(appID string) string { return appidentity.AppDisplayName(appID) }
 
 func projectionID(namespace, value string) string {
 	hash := sha256.Sum256([]byte(namespace + "\x00" + value))

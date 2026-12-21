@@ -1764,7 +1764,7 @@ func (c *Client) Retrieve(ctx context.Context, question string) ([]assistant.Evi
 	}
 	evidence := make([]assistant.Evidence, 0, len(hits))
 	for _, hit := range hits {
-		evidence = append(evidence, assistant.Evidence{SourceID: hit.SourceID, AppID: hit.AppID, Domain: hit.Domain, Text: hit.Text, MatchStart: hit.MatchStart, MatchEnd: hit.MatchEnd, Partial: hit.Partial, Document: hit.Document})
+		evidence = append(evidence, assistant.Evidence{SourceID: hit.SourceID, AppID: hit.AppID, Domain: hit.Domain, Text: hit.Text, Title: hit.WindowTitle, MatchStart: hit.MatchStart, MatchEnd: hit.MatchEnd, Partial: hit.Partial, Document: hit.Document})
 	}
 	return evidence, nil
 }

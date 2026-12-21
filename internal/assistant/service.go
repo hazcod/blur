@@ -394,6 +394,7 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 	}
 	evidenceCount = len(retrieval.Evidence)
 	stage = "evidence_check"
+	retrieval.Diagnosis.askedAt = now
 	if plan.WholeDocument {
 		return s.answerWholeDocument(ctx, question, plan, retrieval, personal.WritingRules, progress)
 	}
@@ -729,7 +730,7 @@ func EmptyAnswerText(plan Plan, d Diagnosis) string {
 	if plan.Kind == KindLookup || plan.Kind == KindEntity {
 		switch d.SemanticIssue {
 		case "limited":
-			return "I found no relevant matches in the bounded memory search. Other saved passages may still match; try an exact word, app, or date."
+			return "I couldn’t find that in your saved memory, though something may still be there. Try a word you remember seeing, the app, or the day."
 		case "disabled":
 			return "Search by meaning is turned off, so I checked exact matches only and found no match. Enable it in Settings → AI to search by meaning."
 		case "loading":

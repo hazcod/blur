@@ -66,6 +66,7 @@ func (c *Client) recentPlanEvidenceWithCoverage(ctx context.Context, plan assist
 			sampled = sampled || page.HasMore || page.Pending
 			for index, observation := range page.Sources {
 				item := newEvidence(observation.SourceID(), observation.AppID(), observation.Domain(), observation.Text())
+				item.Title = observation.Title()
 				item.Partial = observation.Truncated()
 				item.CapturedAt = page.CapturedAt[index]
 				if provenance, ok := observation.Provenance(); ok {

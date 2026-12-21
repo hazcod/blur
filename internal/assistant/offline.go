@@ -6,6 +6,7 @@ import (
 	"github.com/hazcod/blur/internal/model"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const timeScopeUncertainCopy = "This recording segment crosses the requested time window, so I can’t determine when each part was spoken."
@@ -29,6 +30,10 @@ func quotedEvidenceAnswer(question string, plan Plan, evidence []Evidence, diagn
 			byID[item.SourceID] = item
 		}
 	}
+	now := diagnosis.askedAt
+	if now.IsZero() {
+		now = time.Now()
+	}
 	var text strings.Builder
 	voice := len(payload.Evidence) > 0
 	for _, item := range payload.Evidence {
@@ -48,6 +53,10 @@ func quotedEvidenceAnswer(question string, plan Plan, evidence []Evidence, diagn
 	sources := make([]Evidence, 0, len(packed.SourceIDs))
 	partial := false
 	for i, item := range payload.Evidence {
+		source, ok := byID[packed.SourceIDs[i]]
+		if !ok {
+			return Result{}, ErrContext
+		}
 		if voice {
 			if i > 0 {
 				text.WriteString(" ")
@@ -57,11 +66,11 @@ func quotedEvidenceAnswer(question string, plan Plan, evidence []Evidence, diagn
 			if i > 0 {
 				text.WriteString("\n\n")
 			}
-			text.WriteString("[" + strconv.Itoa(i+1) + "] “" + item.Text + "”")
-		}
-		source, ok := byID[packed.SourceIDs[i]]
-		if !ok {
-			return Result{}, ErrContext
+			text.WriteString("[" + strconv.Itoa(i+1) + "] ")
+			if header := passageHeader(source, now); header != "" {
+				text.WriteString(header + "\n")
+			}
+			text.WriteString("“" + item.Text + "”")
 		}
 		sources = append(sources, source)
 		partial = partial || source.Partial

@@ -455,6 +455,7 @@ func (c *Client) hydrateSources(ctx context.Context, ids []string, starts map[st
 		used += bytes
 		ev := newEvidence(id, observation.AppID(), observation.Domain(), observation.Text())
 		ev.Partial = observation.Truncated()
+		ev.Title = observation.Title()
 		if provenance, ok := observation.Provenance(); ok {
 			ev.Document = assistant.DocumentProvenance{
 				EditionID: provenance.EditionID, FamilyID: provenance.FamilyID, Publication: provenance.Publication,
@@ -865,7 +866,15 @@ func (c *Client) pageEvidence(ctx context.Context, plan assistant.Plan, page sea
 	if err != nil {
 		return nil, err
 	}
-	locateExactPassages(hits, locateTerms(plan.Terms, page.MatchSpellings))
+	// A passage already on a hit here came from meaning search and stands.
+	byMeaning := map[string]bool{}
+	for _, hit := range hits {
+		if hit.MatchEnd != 0 {
+			byMeaning[hit.SourceID] = true
+		}
+	}
+	terms := locateTerms(plan.Terms, page.MatchSpellings)
+	locateExactPassages(hits, terms)
 	matched := make(map[string]uint32, len(page.Hits))
 	for _, hit := range page.Hits {
 		matched[hit.SourceID] = hit.MatchedTerms
@@ -894,6 +903,10 @@ func (c *Client) pageEvidence(ctx context.Context, plan assistant.Plan, page sea
 		ev.Document = hit.Document
 		ev.CapturedAt, ev.TimeUnknown = hit.CapturedAt, hit.TimeUnknown
 		ev.MatchStart, ev.MatchEnd = hit.MatchStart, hit.MatchEnd
+		ev.Title = hit.WindowTitle
+		if !byMeaning[hit.SourceID] {
+			focusEvidence(plan, &ev, terms)
+		}
 		if at, ok := starts[hit.SourceID]; ok {
 			ev.CapturedAt = at
 			ev.TimeUnknown = false
@@ -1666,7 +1679,7 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 		}
 		item := newEvidence(hit.SourceID, hit.AppID, hit.Domain, hit.Text)
 		item.CapturedAt, item.TimeUnknown = hit.CapturedAt, hit.TimeUnknown
-		item.Partial = hit.Partial
+		item.Partial, item.Title = hit.Partial, hit.WindowTitle
 		item.MatchStart, item.MatchEnd = begin, finish
 		coverageLimited = coverageLimited || begin > 0 || finish < len(hit.Text)
 		evidence = append(evidence, item)

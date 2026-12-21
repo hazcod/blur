@@ -64,7 +64,7 @@ func TestBoundedMeaningRecallCoverageSurvivesQuotedAndGeneratedAnswers(t *testin
 
 func TestEmptyBoundedMeaningRecallDoesNotClaimAbsentMemory(t *testing.T) {
 	text := EmptyAnswerText(Plan{Kind: KindLookup}, Diagnosis{SemanticIssue: "limited"})
-	if !strings.Contains(text, "bounded") || !strings.Contains(text, "may") {
+	if strings.Contains(text, "bounded") || !strings.Contains(text, "may") {
 		t.Fatal("limited recall claimed absent memory", text)
 	}
 	r := taskTargetRetriever{Retrieval{Diagnosis: Diagnosis{SemanticIssue: "limited"}}}

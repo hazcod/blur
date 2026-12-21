@@ -71,6 +71,7 @@ type Evidence struct {
 	AppID                 string
 	AppName               string // display name of the app, optional
 	Domain                string
+	Title                 string `json:"-"` // window title, for labelling the passage on this device only
 	Text                  string
 	MatchStart            int // byte span of the best semantic passage; zero End uses full text
 	MatchEnd              int
