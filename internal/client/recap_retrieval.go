@@ -110,6 +110,39 @@ func (c *Client) recapEvidenceWindow(ctx context.Context, plan assistant.Plan, s
 			}
 		}
 	}
+	zone, zoneErr := loadZone(localZoneName())
+	if zoneErr != nil {
+		zone = time.UTC
+	}
+	// Over several days the spare slots are shared between the days first.
+	// Filling them from the newest captures alone lets the last day crowd out
+	// the others.
+	if days := recapLocalDays(start, end, zone, rawLimit); len(raw) < rawLimit && len(days) > 1 {
+		perDay := rawLimit / len(days)
+		for _, day := range days {
+			have := 0
+			for _, item := range raw {
+				if !item.CapturedAt.Before(day[0]) && item.CapturedAt.Before(day[1]) {
+					have++
+				}
+			}
+			if have >= perDay || len(raw) >= rawLimit {
+				continue
+			}
+			items, more, err := c.recentPlanEvidenceWithCoverage(ctx, plan, day[0], day[1], recapSegmentsInWindow(segments, day[0], day[1]), perDay)
+			if err != nil {
+				return nil, false, err
+			}
+			sampled = sampled || more
+			for _, item := range items {
+				if !seenRaw[item.SourceID] && have < perDay && len(raw) < rawLimit {
+					raw = append(raw, item)
+					seenRaw[item.SourceID] = true
+					have++
+				}
+			}
+		}
+	}
 	// Sparse periods should not waste the remaining source slots. Preserve the
 	// distributed picks and only fill unused slots from recent evidence.
 	if len(raw) < rawLimit {
@@ -144,10 +177,6 @@ func (c *Client) recapEvidenceWindow(ctx context.Context, plan assistant.Plan, s
 	if end.Sub(start) > 24*time.Hour {
 		// A long period reads as a timeline: every day with saved items is
 		// represented before any day is represented twice, oldest first.
-		zone, zoneErr := loadZone(localZoneName())
-		if zoneErr != nil {
-			zone = time.UTC
-		}
 		selected, limited = assistant.DayBalancedEvidence(candidates, assistant.MaxEvidenceItems-len(leading), zone)
 		if diagnosis != nil {
 			diagnosis.Chronological = true
@@ -156,6 +185,25 @@ func (c *Client) recapEvidenceWindow(ctx context.Context, plan assistant.Plan, s
 		selected, limited = assistant.TimeDistributedEvidence(candidates, assistant.MaxEvidenceItems-len(leading))
 	}
 	return append(leading, selected...), sampled || limited || rollupLimited, nil
+}
+
+// recapLocalDays splits a period at local midnights. It returns nil when the
+// period has more days than limit, because then no day can be given a share.
+func recapLocalDays(start, end time.Time, zone *time.Location, limit int) [][2]time.Time {
+	var days [][2]time.Time
+	for from := start; from.Before(end); {
+		if len(days) == limit {
+			return nil
+		}
+		local := from.In(zone)
+		next := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, zone)
+		if !next.After(from) || next.After(end) {
+			next = end
+		}
+		days = append(days, [2]time.Time{from, next})
+		from = next
+	}
+	return days
 }
 
 func recapSegmentsInWindow(segments []activity.Segment, start, end time.Time) []activity.Segment {

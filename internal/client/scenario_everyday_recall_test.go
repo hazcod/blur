@@ -67,8 +67,13 @@ func readingScenarios() []recallScenario {
 func timeScenarios() []recallScenario {
 	return []recallScenario{
 		{name: "friday", question: "what did I do on friday", mustCite: []string{"slack-samira-1", "safari-doctor", "wa-lotte-nl", "safari-hotel"}, minCite: 2, mustNotCite: []string{"orion-article", "slack-dima-*"}},
-		{name: "weekend", knownGap: "stand-in model cites only the two oldest passages, one of them an unlisted Saturday document", gapProblem: "cited 1 of required 2", gapModes: []scenarioMode{modeFakeGen}, question: "summarize my weekend", mustCite: []string{"slack-dima-1", "slack-dima-2", "slack-dima-retest", "teams-idelux", "preview-programme", "safari-recipe", "notes-shopping", "safari-parcel"}, minCite: 2,
-			mustNotCite: []string{"orion-article", "notion-pentest-plan", "voice-youssef", "slack-samira-1", "safari-doctor"}},
+		// Saturday has nine captures and Sunday seven; a recap of both days shows
+		// each of them, not mostly the newer one.
+		{name: "weekend", question: "summarize my weekend", minCite: 2,
+			mustCite: []string{"mail-inbox", "mail-chloe", "slack-samira-2", "slack-dima-1", "preview-resume", "safari-parcel", "slack-dima-2", "notes-shopping", "safari-recipe",
+				"okta-login", "finder-downloads", "slack-samira-3", "teams-idelux", "slack-dima-retest", "preview-programme", "slack-samira-4"},
+			mustNotCite: []string{"orion-article", "notion-pentest-plan", "voice-youssef", "slack-samira-1", "safari-doctor"},
+			answerHas:   []string{"dishwasher tablets", "retest is scheduled"}},
 		{name: "around-two-yesterday", question: "what was I doing around 2pm yesterday", mustCite: []string{"teams-idelux", "slack-dima-retest"}, minCite: 1,
 			mustNotCite: []string{"finder-downloads", "slack-samira-3", "orion-article"}},
 		{name: "samira-latest", knownGap: "time: \"the last thing\" does not mean the newest", gapProblem: "insufficient=true", question: "what was the last thing samira asked me", lead: "slack-samira-4"},
