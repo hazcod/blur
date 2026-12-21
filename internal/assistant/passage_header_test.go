@@ -41,8 +41,10 @@ func TestPassageHeader(t *testing.T) {
 		{"long title", with(func(e *Evidence) { e.Title, e.TimeUnknown = strings.Repeat("é", 100), true }), "WhatsApp · " + strings.Repeat("é", 80) + "…"},
 		{"recap", with(func(e *Evidence) { e.Layer = LayerHour }), ""},
 		{"task", with(func(e *Evidence) { e.Origin, e.AppID = OriginTask, "blur.tasks" }), ""},
-		{"note", with(func(e *Evidence) { e.AppID = "sh.blur.notes" }), ""},
-		{"voice", with(func(e *Evidence) { e.AppID = "sh.blur.meetings" }), ""},
+		{"note", with(func(e *Evidence) { e.AppID, e.AppName = "sh.blur.notes", "Blur notes" }), "Note · Wed 11 Nov, 19:05"},
+		{"voice", with(func(e *Evidence) { e.AppID, e.AppName = "sh.blur.meetings", "Voice transcript (1)" }), "Voice note · Wed 11 Nov, 19:05"},
+		{"voice without a time", with(func(e *Evidence) { e.AppID, e.TimeUnknown = "sh.blur.meetings", true }), "Voice note"},
+		{"other own source", with(func(e *Evidence) { e.AppID = "sh.blur.library" }), ""},
 		{"no app", Evidence{CapturedAt: chat.CapturedAt}, ""},
 	}
 	for _, test := range tests {

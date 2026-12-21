@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -73,5 +74,21 @@ func TestTopicWordRejectsWordsThatSayNothingAboutAQuestion(t *testing.T) {
 		if !TopicWord(word) {
 			t.Errorf("TopicWord(%q) = false, want true", word)
 		}
+	}
+}
+
+func TestAppNameAfterAnArticleScopesTheQuestion(t *testing.T) {
+	now := time.Date(2026, 11, 16, 15, 30, 0, 0, time.UTC)
+	apps := []KnownApp{{ID: "com.apple.Terminal", Name: "Terminal"}}
+	for _, question := range []string{"what did I do in the terminal yesterday", "what did I do in terminal yesterday", "wat heb ik gisteren in de terminal gedaan"} {
+		plan, err := PlanQuestion(question, now, apps)
+		if err != nil || len(plan.AppIDs) != 1 || !strings.EqualFold(plan.AppIDs[0], "com.apple.Terminal") {
+			t.Errorf("PlanQuestion(%q) apps = %v, %v, want Terminal", question, plan.AppIDs, err)
+		}
+	}
+	// Without a locative the word is a topic, not the app.
+	plan, err := PlanQuestion("what is the terminal velocity of a falling cat", now, apps)
+	if err != nil || len(plan.AppIDs) != 0 {
+		t.Errorf("topic word scoped to the app: %v, %v", plan.AppIDs, err)
 	}
 }

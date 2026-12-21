@@ -1,6 +1,10 @@
 package client
 
 import (
+	"slices"
+	"strings"
+	"unicode/utf8"
+
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/search"
 )
@@ -44,7 +48,93 @@ func focusEvidence(plan assistant.Plan, item *assistant.Evidence, terms []string
 		item.Layer != assistant.LayerSource || item.AppID == "sh.blur.notes" || item.AppID == "sh.blur.meetings" {
 		return
 	}
-	if start, end := search.FocusPassage(item.Text, terms, focusPassageBytes); end > start {
+	title := newWindowTitle(item.Title)
+	if _, end := search.FocusContentPassage(item.Text, terms, focusPassageBytes, title.repeatedBy); end > 0 {
+		// A line of the window's own holds a question word. The heading that
+		// repeats the title may hold another and then belongs to the passage.
+		if start, end := search.FocusPassage(item.Text, terms, focusPassageBytes); end > start {
+			item.MatchStart, item.MatchEnd = start, end
+		}
+		return
+	}
+	// Only the title holds the question's words. A question that names the
+	// window ("what does the school letter say", "how much was the hotel") asks
+	// for what is in it, so its text is shown from below its heading.
+	if wordBits(item.Title, plainSpellings(terms)) == 0 {
+		return
+	}
+	if start, end := title.textBelow(item.Text, assistant.MaxEvidenceBytes); start > 0 || end < len(item.Text) {
 		item.MatchStart, item.MatchEnd = start, end
 	}
+}
+
+// windowTitle is a window title as the words the index reads.
+type windowTitle []string
+
+func newWindowTitle(title string) windowTitle {
+	var words windowTitle
+	for _, word := range compoundWords(title) {
+		words = append(words, word.token)
+	}
+	return words
+}
+
+// repeatedBy reports a line made only of the title's words: the tab, heading
+// or chat header that names the window in its own text.
+func (t windowTitle) repeatedBy(line string) bool {
+	words := compoundWords(line)
+	for _, word := range words {
+		if !slices.Contains(t, word.token) {
+			return false
+		}
+	}
+	return len(words) > 0
+}
+
+// headedBy reports a line that reads as the title does from its first word:
+// the heading of the page, document or conversation. A site or app name, which
+// a title ends with, also stands in menus and footers and is not one.
+func (t windowTitle) headedBy(line string) bool {
+	words := compoundWords(line)
+	if len(words) == 0 || len(words) > len(t) {
+		return false
+	}
+	for i, word := range words {
+		if t[i] != word.token {
+			return false
+		}
+	}
+	return true
+}
+
+// textBelow is the text under the window's heading, at most maxBytes long and
+// ending on a whole line. Without a heading, or with nothing under it, the text
+// is taken from the top.
+func (t windowTitle) textBelow(text string, maxBytes int) (start, end int) {
+	for offset := 0; offset < len(text); {
+		line, next := text[offset:], len(text)
+		if i := strings.IndexByte(line, '\n'); i >= 0 {
+			line, next = line[:i], offset+i+1
+		}
+		if t.headedBy(line) {
+			start = next
+			break
+		}
+		offset = next
+	}
+	if strings.TrimSpace(text[start:]) == "" {
+		start = 0
+	}
+	end = len(text)
+	if end-start > maxBytes {
+		end = start + maxBytes
+		if i := strings.LastIndexByte(text[start:end], '\n'); i > 0 {
+			end = start + i
+		} else {
+			for end > start && !utf8.RuneStart(text[end]) {
+				end--
+			}
+		}
+	}
+	return start, end
 }

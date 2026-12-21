@@ -221,3 +221,45 @@ func recapSegmentsInWindow(segments []activity.Segment, start, end time.Time) []
 	}
 	return out
 }
+
+// appLookbackDays is how far a question about an app looks back for the last
+// day the app was used.
+const appLookbackDays = 14
+
+// lastUsedDayRecap answers "what did I do in Terminal" on a day Terminal was
+// not used. It recaps the last earlier day that holds activity in the named
+// app or website and records that day, so the answer can say which day it
+// shows. A day is read only when the days after it held nothing.
+func (c *Client) lastUsedDayRecap(ctx context.Context, plan assistant.Plan, today time.Time, zone *time.Location, diagnosis *assistant.Diagnosis) ([]assistant.Evidence, error) {
+	if _, ok := c.planActivity(); !ok {
+		return nil, nil
+	}
+	local := today.In(zone)
+	for back := 1; back <= appLookbackDays; back++ {
+		start := time.Date(local.Year(), local.Month(), local.Day()-back, 0, 0, 0, 0, zone)
+		end := time.Date(local.Year(), local.Month(), local.Day()-back+1, 0, 0, 0, 0, zone)
+		segments, err := c.windowSegments(ctx, start, end, MaxActivityReportSegments)
+		if err != nil {
+			return nil, err
+		}
+		scoped := filterSegments(segments, plan)
+		if len(scoped) == 0 {
+			continue
+		}
+		day := plan
+		day.Scope = assistant.Scope{Start: start, End: end, Label: "on " + start.Format("Monday 2 January")}
+		found := *diagnosis
+		evidence, sampled, err := c.recapEvidenceWithDiagnosis(ctx, day, start, end, scoped, &found)
+		if err != nil {
+			return nil, err
+		}
+		if len(evidence) == 0 {
+			continue
+		}
+		*diagnosis = found
+		diagnosis.RecapSampled, diagnosis.SourcesInScope, diagnosis.LastUsedDay = sampled, uniqueSources(scoped), start
+		return evidence, nil
+	}
+	diagnosis.LookedBackDays = appLookbackDays
+	return nil, nil
+}

@@ -75,3 +75,18 @@ func TestFocusPassage(t *testing.T) {
 		})
 	}
 }
+
+func TestFocusContentPassageTakesNoMatchFromAHeading(t *testing.T) {
+	text := "File Edit View\nschool-letter-november.pdf\nDear parents,\nThe meeting is on Thursday.\n"
+	heading := func(line string) bool { return line == "school-letter-november.pdf" }
+	if start, end := FocusContentPassage(text, []string{"letter", "school"}, 768, heading); end != 0 {
+		t.Fatalf("passage = %q, want none: only the heading holds the words", text[start:end])
+	}
+	start, end := FocusContentPassage(text, []string{"meeting", "school"}, 768, heading)
+	if got := text[start:end]; !strings.Contains(got, "The meeting is on Thursday.") || strings.Contains(got, "File Edit View") {
+		t.Fatalf("passage = %q, want the line of the letter", got)
+	}
+	if start, end := FocusPassage(text, []string{"letter", "school"}, 768); !strings.Contains(text[start:end], "school-letter-november.pdf") {
+		t.Fatalf("FocusPassage = %q, want the heading as before", text[start:end])
+	}
+}

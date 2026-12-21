@@ -112,6 +112,9 @@ type lookupRankInput struct {
 	// titled counts the query terms a hit's window title holds. A title names
 	// what the window is about, so it outranks a mention in the body.
 	titled func(search.IndexHit) int
+	// timed reports a hit whose matching lines name a day or a clock time. It
+	// is set for a question that asks when, which such lines answer.
+	timed func(search.IndexHit) bool
 }
 
 // rankLookupHits orders a candidate pool. The full order is, first to last:
@@ -120,19 +123,21 @@ type lookupRankInput struct {
 //  2. numbered topic phrase support (only when the hook is set),
 //  3. messaging-app boost (only when the question has a speech verb),
 //  4. matched-term count, more first,
-//  5. capture time, newest first (only when the question asks for the latest),
-//  6. window-title term count, more first (only when the hook is set),
-//  7. term rarity sum, rarer first,
-//  8. term closeness, tighter first (only when the closeness hook is set; Ask
+//  5. matching lines that state a day or time (only when the question asks when),
+//  6. capture time, newest first (only when the question asks for the latest),
+//  7. window-title term count, more first (only when the hook is set),
+//  8. term rarity sum, rarer first,
+//  9. term closeness, tighter first (only when the closeness hook is set; Ask
 //     leaves it nil, Search sets it from rows it has already read),
-//  9. capture time, newest first,
-//  10. source ID, ascending, as the deterministic final tie-break.
+//  10. capture time, newest first,
+//  11. source ID, ascending, as the deterministic final tie-break.
 //
 // Hits the demote hook marks are dropped before the pool is cut, unless
 // nothing else is left.
 func rankLookupHits(hits []search.IndexHit, in lookupRankInput) []search.IndexHit {
 	type key struct {
 		entity, messaging bool
+		timed             bool
 		numbered          int
 		matched, titled   int
 		rarity            float64
@@ -147,6 +152,9 @@ func rankLookupHits(hits []search.IndexHit, in lookupRankInput) []search.IndexHi
 		}
 		if in.titled != nil {
 			k.titled = in.titled(hit)
+		}
+		if in.timed != nil {
+			k.timed = in.timed(hit)
 		}
 		if in.speech && in.isMessaging != nil {
 			k.messaging = in.isMessaging(hit.SourceID)
@@ -181,6 +189,9 @@ func rankLookupHits(hits []search.IndexHit, in lookupRankInput) []search.IndexHi
 		}
 		if a.matched != b.matched {
 			return a.matched > b.matched
+		}
+		if a.timed != b.timed {
+			return a.timed
 		}
 		if in.newest && !a.at.Equal(b.at) {
 			return a.at.After(b.at)
@@ -390,6 +401,14 @@ func (c *Client) rankLookupPool(ctx context.Context, plan assistant.Plan, terms 
 		hits = keepLookupEntity(hits, entityMask)
 		hits = keepNamedConversation(hits, facts, spellings, plan.Question)
 		in.titled = func(hit search.IndexHit) int { return titled[hit.SourceID] }
+		if plan.EventTime || assistant.AsksWhen(plan.Question) {
+			words := spelledWords(terms, spellings)
+			in.timed = func(hit search.IndexHit) bool {
+				text := facts[hit.SourceID].text
+				start, end := search.FocusPassage(text, words, focusPassageBytes)
+				return end > start && assistant.StatesTime(text[start:end])
+			}
+		}
 		if len(plan.NumberedSubjects) > 0 {
 			in.numbered = func(hit search.IndexHit) int { return facts[hit.SourceID].numbered }
 			limited = len(facts) < len(hits)
@@ -415,4 +434,18 @@ func (c *Client) rankLookupPool(ctx context.Context, plan assistant.Plan, terms 
 		}
 	}
 	return rankLookupHits(hits, in), limited, nil
+}
+
+// spelledWords lists the question's terms with every spelling searched for
+// them, for locating the lines that hold them.
+func spelledWords(terms []string, spellings [][]string) []string {
+	words := slices.Clone(terms)
+	for _, forms := range spellings {
+		for _, form := range forms {
+			if len(words) < search.MaxTerms && !slices.Contains(words, form) {
+				words = append(words, form)
+			}
+		}
+	}
+	return words
 }

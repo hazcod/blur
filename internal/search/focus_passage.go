@@ -20,6 +20,14 @@ const (
 // who spoke or what followed. Offsets refer to the unchanged source. Zero End
 // means no line holds a term.
 func FocusPassage(text string, terms []string, maxBytes int) (start, end int) {
+	return FocusContentPassage(text, terms, maxBytes, nil)
+}
+
+// FocusContentPassage is FocusPassage that takes no match from a line heading
+// reports. A window repeats its own title in its text; a question word found
+// there names the window and does not answer anything about it. Such a line
+// can still be shown above the lines that do.
+func FocusContentPassage(text string, terms []string, maxBytes int, heading func(line string) bool) (start, end int) {
 	if maxBytes < 1 || len(terms) == 0 || len(terms) > MaxTerms || !utf8.ValidString(text) {
 		return 0, 0
 	}
@@ -27,6 +35,9 @@ func FocusPassage(text string, terms []string, maxBytes int) (start, end int) {
 	lines := textLines(text)
 	var matching []focusLine
 	for i, line := range lines {
+		if heading != nil && heading(text[line.start:line.end]) {
+			continue
+		}
 		if found := termMatches(text[line.start:line.end], wanted); len(found) > 0 {
 			entry := focusLine{index: i, terms: termSet(found), sentence: isSentence(text[line.start:line.end])}
 			entry.label = !entry.sentence && line.end-line.start <= focusHeadingBytes && bits.OnesCount64(entry.terms) == 1 &&

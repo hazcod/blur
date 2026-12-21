@@ -58,6 +58,13 @@ func readingScenarios() []recallScenario {
 			answerHas: []string{"depends on thermal limits"}},
 		{name: "article-conclusion", question: "what was the conclusion of the article about local LLMs", mustCite: []string{"orion-article"},
 			answerHas: []string{"Local LLMs are now practical for private work"}},
+		// The question names the document; what it says is the rest of the page.
+		{name: "school-letter-says", question: "what does the school letter say", mustCite: []string{"preview-school"},
+			answerHas: []string{"Thursday 26 November at 19:00"}},
+		{name: "hotel-cost", question: "how much was the hotel", mustCite: []string{"safari-hotel"},
+			answerHas: []string{"Total: 318 euro"}, answerLacks: []string{"Rooms  Wellness"}},
+		{name: "retest-date", question: "what's the retest date", lead: "slack-dima-retest",
+			answerHas: []string{"Thursday 20 November"}},
 		{name: "nothing-found", question: "what did I discuss with Marco?", insufficient: true, mustNotCite: []string{"any"},
 			answerLacks: []string{"bounded memory search"}},
 	}
@@ -77,6 +84,12 @@ func timeScenarios() []recallScenario {
 		{name: "around-two-yesterday", question: "what was I doing around 2pm yesterday", mustCite: []string{"teams-idelux", "slack-dima-retest"}, minCite: 1,
 			mustNotCite: []string{"finder-downloads", "slack-samira-3", "orion-article"}},
 		{name: "samira-latest", question: "what was the last thing samira asked me", lead: "slack-samira-4"},
+		// Terminal was not used today. The answer is the last day it was used,
+		// and it says which day that was.
+		{name: "terminal-last-used", question: "what did I work on in the terminal", mustCite: []string{"terminal-venice"},
+			mustNotCite: []string{"notion-*", "orion-article", "voice-youssef", "slack-*", "terminal-sync-2"},
+			answerHas:   []string{"Nothing saved from Terminal today", "Thursday 12 November"}},
+		{name: "terminal-activity", question: "show me my terminal activity", mustCite: []string{"terminal-venice"}, mustNotCite: []string{"slack-*"}},
 		{name: "apps-today", question: "which apps did I use today", answerHas: []string{"Orion", "Notion"}, answerLacks: []string{"Saved passages"}},
 	}
 }

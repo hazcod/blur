@@ -10,23 +10,34 @@ import (
 // headerTitleRunes keeps a long window title from burying its passage.
 const headerTitleRunes = 80
 
-// passageHeader says where and when a quoted screen capture was seen, for the
-// person reading the answer. Summaries, tasks, notes and voice transcripts are
-// not screens and get no header. now carries the person's time zone.
+// passageHeader says where and when a quoted passage was seen, for the person
+// reading the answer: the app and window of a screen capture, or that it is a
+// note or a voice note of their own. Summaries and tasks get no header. now
+// carries the person's time zone.
 func passageHeader(item Evidence, now time.Time) string {
-	if item.Layer != LayerSource || item.Origin != "" && item.Origin != OriginRelatedProject || strings.HasPrefix(item.AppID, "blur.") || strings.HasPrefix(item.AppID, "sh.blur.") {
+	if item.Layer != LayerSource || item.Origin != "" && item.Origin != OriginRelatedProject {
 		return ""
 	}
-	app := item.AppName
-	if app == "" {
-		if item.AppID == "" {
-			return ""
+	var header string
+	switch {
+	case item.AppID == "sh.blur.notes":
+		header = "Note"
+	case item.AppID == "sh.blur.meetings":
+		header = "Voice note"
+	case strings.HasPrefix(item.AppID, "blur."), strings.HasPrefix(item.AppID, "sh.blur."):
+		return ""
+	default:
+		app := item.AppName
+		if app == "" {
+			if item.AppID == "" {
+				return ""
+			}
+			app = appidentity.AppDisplayName(item.AppID)
 		}
-		app = appidentity.AppDisplayName(item.AppID)
-	}
-	header := app
-	if title := windowLabel(item.Title, app); title != "" {
-		header += " · " + title
+		header = app
+		if title := windowLabel(item.Title, app); title != "" {
+			header += " · " + title
+		}
 	}
 	if item.TimeUnknown || item.CapturedAt.IsZero() {
 		return header

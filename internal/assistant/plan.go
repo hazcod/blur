@@ -123,6 +123,8 @@ type Diagnosis struct {
 	Chronological              bool          // a recap over more than 24 hours is packed oldest first
 	TermsRelaxed               bool          // an item actually packed for the answer matches only some of the question's terms (set after packing)
 	ScopeWidened               time.Duration // a recency question found nothing in its window and looked this far back instead
+	LastUsedDay                time.Time     // a question about an app found nothing today; the evidence is from this earlier day, its last day of use
+	LookedBackDays             int           // such a question also found nothing in this many days before today
 	askedAt                    time.Time     // the planning clock and the person's zone, for dating quoted passages
 }
 

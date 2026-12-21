@@ -96,3 +96,18 @@ func TestTermDocumentFrequencyFallsBackToCommonWhenTheProbeIsBudgetLimited(t *te
 		t.Fatal("a canceled context must still surface")
 	}
 }
+
+// For "when is the retest" a source that says when leads one that only
+// mentions the retest, even a newer one. It never leads a fuller match.
+func TestLookupRankStatedTimeLeadsEqualMatches(t *testing.T) {
+	old, recent := time.Date(2026, 11, 15, 14, 47, 0, 0, time.UTC), time.Date(2026, 11, 16, 15, 5, 0, 0, time.UTC)
+	hits := []search.IndexHit{
+		{SourceID: "plan-newer", MatchedTerms: 0b01, CapturedAt: recent},
+		{SourceID: "message-with-date", MatchedTerms: 0b01, CapturedAt: old},
+	}
+	timed := func(hit search.IndexHit) bool { return hit.SourceID == "message-with-date" }
+	sameIDs(t, rankLookupHits(hits, lookupRankInput{}), "plan-newer", "message-with-date")
+	sameIDs(t, rankLookupHits(hits, lookupRankInput{timed: timed}), "message-with-date", "plan-newer")
+	hits[0].MatchedTerms = 0b11
+	sameIDs(t, rankLookupHits(hits, lookupRankInput{timed: timed}), "plan-newer", "message-with-date")
+}

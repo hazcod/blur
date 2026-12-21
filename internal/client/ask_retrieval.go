@@ -522,7 +522,6 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 		return assistant.Retrieval{}, ErrNotConfigured
 	}
 	start, end, bounded, zone := c.planWindow(plan)
-	_ = zone
 	var retrieval assistant.Retrieval
 	pending, coverageErr := c.ExactIndexPending(ctx)
 	if coverageErr != nil {
@@ -609,6 +608,9 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 			retrieval.Evidence, retrieval.Diagnosis.ScopeWidened, _, err = c.captureEvidence(ctx, plan, start, end, scoped, planEvidenceItems)
 		case assistant.KindRecap:
 			retrieval.Evidence, retrieval.Diagnosis.RecapSampled, err = c.recapEvidenceWithDiagnosis(ctx, plan, start, end, scoped, &retrieval.Diagnosis)
+			if err == nil && len(retrieval.Evidence) == 0 && plan.Scope.IsZero() && len(plan.AppIDs)+len(plan.Domains) > 0 && retrieval.Diagnosis.AppKnown {
+				retrieval.Evidence, err = c.lastUsedDayRecap(ctx, plan, start, zone, &retrieval.Diagnosis)
+			}
 		case assistant.KindLookup:
 			retrieval.Evidence, searchPending, err = c.lookupEvidenceWithExpansion(ctx, plan, bounded, windowSegs, scoped, &retrieval.Diagnosis, &retrieval.AlternateQueries, expansionQueries)
 			if err == nil && len(retrieval.Evidence) == 0 && plan.Scope.Label == assistant.ScopeJustNow {

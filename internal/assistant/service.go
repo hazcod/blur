@@ -791,6 +791,8 @@ func EmptyAnswerText(plan Plan, d Diagnosis) string {
 		return "Capture has been paused since " + d.PausedSince.Format("15:04") + ", so nothing new has been saved. Resume capture and ask again."
 	case len(plan.AppNames) > 0 && !d.AppKnown:
 		return "I haven't captured anything from " + plan.AppNames[0] + " yet. Check Capture scope in Settings if it should be included."
+	case d.LookedBackDays > 0:
+		return "Nothing saved from " + askedSource(plan) + " today or in the " + strconv.Itoa(d.LookedBackDays) + " days before. Name a day to look further back."
 	case d.ScopeWidened > 0 && plan.Kind == KindLookup:
 		return "I found nothing matching in the last " + strconv.Itoa(int(d.ScopeWidened/time.Hour)) + " hours."
 	case d.ScopeWidened > 0:

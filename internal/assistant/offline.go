@@ -44,7 +44,9 @@ func quotedEvidenceAnswer(question string, plan Plan, evidence []Evidence, diagn
 	} else {
 		// Passages that only share some of the question's words are shown as
 		// the closest matches, never as if they matched everything asked.
-		if packedTermsRelaxed(evidence, packed.SourceIDs) {
+		if lead := lastUsedLead(plan, diagnosis); lead != "" {
+			text.WriteString(lead + "\n\n")
+		} else if packedTermsRelaxed(evidence, packed.SourceIDs) {
 			text.WriteString("Saved passages (the closest matches; not every word of your question appears in each):\n\n")
 		} else {
 			text.WriteString("Saved passages:\n\n")
@@ -192,4 +194,24 @@ func packedTermsRelaxed(evidence []Evidence, packedIDs []string) bool {
 		}
 	}
 	return false
+}
+
+// lastUsedLead opens an answer about an app that was not used today: the
+// passages are from the last day it was used, and the person is told which.
+func lastUsedLead(plan Plan, diagnosis Diagnosis) string {
+	if diagnosis.LastUsedDay.IsZero() {
+		return ""
+	}
+	return "Nothing saved from " + askedSource(plan) + " today. The last time was " + diagnosis.LastUsedDay.Format("Monday 2 January") + ":"
+}
+
+// askedSource names the app or website a question is about.
+func askedSource(plan Plan) string {
+	switch {
+	case len(plan.AppNames) > 0:
+		return plan.AppNames[0]
+	case len(plan.Domains) > 0:
+		return plan.Domains[0]
+	}
+	return "that app"
 }

@@ -111,6 +111,8 @@ var genericWords = map[string]struct{}{
 	"ask": {}, "asks": {}, "asked": {}, "asking": {}, "bring": {}, "brings": {}, "brought": {}, "come": {}, "comes": {}, "came": {}, "coming": {},
 	"will": {}, "would": {}, "message": {}, "messages": {}, "messaged": {}, "talk": {}, "talks": {}, "talked": {}, "talking": {},
 	"thing": {}, "things": {}, "last": {},
+	// "what's the retest date" asks when, as "when is the retest" does.
+	"date": {}, "dates": {}, "day": {}, "datum": {}, "dag": {},
 }
 
 // otherWords are words in their own right that an inflection rule can reach
@@ -175,6 +177,9 @@ var ambiguousApp = map[string]struct{}{
 	"notes": {}, "mail": {}, "messages": {}, "word": {}, "preview": {}, "calendar": {}, "signal": {}, "teams": {},
 	"cursor": {}, "arc": {}, "terminal": {}, "claude": {}, "finder": {}, "reminders": {},
 }
+
+// appArticles may stand between a locative and an app name.
+var appArticles = map[string]struct{}{"the": {}, "my": {}, "de": {}, "het": {}, "mijn": {}}
 
 var locativeWords = map[string]struct{}{
 	"in": {}, "on": {}, "from": {}, "into": {}, "using": {}, "via": {}, "with": {}, "open": {}, "opened": {}, "inside": {}, "of": {}, "at": {},
@@ -291,8 +296,13 @@ func matchApps(q string, ws []word, apps []KnownApp) (ids, names, domains []stri
 					if i > 0 {
 						_, prevOK = locativeWords[ws[i-1].s]
 						prevOK = prevOK || ws[i-1].s == "uit" && dutchRecallGrammar(q, ws).active
+						// "in the terminal", "in de terminal"
+						if _, article := appArticles[ws[i-1].s]; !prevOK && article && i > 1 {
+							_, prevOK = locativeWords[ws[i-2].s]
+						}
 					}
-					nextOK := i+1 < len(ws) && ws[i+1].s == "app"
+					// "notes app", "my terminal activity"
+					nextOK := i+1 < len(ws) && hasWord(ws[i+1:i+2], "app", "activity", "history")
 					if !prevOK && !nextOK {
 						continue
 					}
