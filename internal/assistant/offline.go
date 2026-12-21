@@ -92,7 +92,8 @@ func quotedEvidenceAnswer(question string, plan Plan, evidence []Evidence, diagn
 		return Result{}, err
 	}
 	diagnosis.TermsRelaxed = packedTermsRelaxed(evidence, packed.SourceIDs)
-	return Result{TermsRelaxed: diagnosis.TermsRelaxed, Answer: answer, Sources: sources, Direct: true, Plan: plan, IndexingPending: diagnosis.IndexingPending, Omitted: packed.Omitted, Truncated: packed.Truncated, CoverageLimited: memoryCoverageLimited(plan, diagnosis, packed) || hasUncertainTimeScope(sources)}, nil
+	return Result{TermsRelaxed: diagnosis.TermsRelaxed, Answer: answer, Sources: sources, Direct: true, Plan: plan, IndexingPending: diagnosis.IndexingPending, Omitted: packed.Omitted, Truncated: packed.Truncated, CoverageLimited: memoryCoverageLimited(plan, diagnosis, packed) || hasUncertainTimeScope(sources),
+		ExcerptOnly: excerptOnly(plan, diagnosis, packed) && !hasUncertainTimeScope(sources)}, nil
 }
 
 func hasUncertainTimeScope(sources []Evidence) bool {
@@ -102,6 +103,18 @@ func hasUncertainTimeScope(sources []Evidence) bool {
 		}
 	}
 	return false
+}
+
+// excerptOnly reports that the one limit on an answer is that its sources are
+// quoted as the passages chosen from them. Nothing was left out for space,
+// sampled or left unchecked, so no evidence is missing: the rest of each source
+// can still be read.
+func excerptOnly(plan Plan, diagnosis Diagnosis, packed PackedContext) bool {
+	if packed.Truncated == 0 || packed.Excerpted != packed.Truncated {
+		return false
+	}
+	packed.Truncated = 0
+	return !memoryCoverageLimited(plan, diagnosis, packed)
 }
 
 func memoryCoverageLimited(plan Plan, diagnosis Diagnosis, packed PackedContext) bool {
@@ -130,7 +143,7 @@ func quotedGenerationFallback(ctx context.Context, question string, plan Plan, e
 		// text and citations still come only from retrieved original evidence.
 		result, err = quotedEvidenceAnswer(truncateUTF8(question, 1024), plan, evidence, retrieval.Diagnosis, limit)
 		if err == nil {
-			result.CoverageLimited = true
+			result.CoverageLimited, result.ExcerptOnly = true, false
 		}
 	}
 	if err != nil {

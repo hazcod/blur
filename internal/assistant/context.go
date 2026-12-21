@@ -108,6 +108,7 @@ type PackedContext struct {
 	SourceIDs                []string
 	Omitted                  int
 	Truncated                int
+	Excerpted                int // truncated items that hold their whole selected passage: shortened by choice, not for space
 	InputBytes               int
 	AppliedRules             int
 	OmittedRules             int
@@ -188,6 +189,7 @@ func packContextWithOptions(question string, evidence []Evidence, rules []string
 	payload := contextPayload{TechnicalSubjects: options.technicalSubjects, Transcript: options.transcript, Question: question, WritingRules: append([]string(nil), rules...), Sampled: options.sampled}
 	seen := make(map[string]struct{}, min(len(evidence), itemLimit))
 	allowedSourceIDs := make([]string, 0, min(len(evidence), itemLimit))
+	var passages []int // per packed item: bytes of its chosen passage, or -1; kept in step with payload.Evidence
 	used := ruleBytes
 	evidenceLimit := MaxEvidenceBytes
 	if options.evidenceBytes > evidenceLimit {
@@ -261,6 +263,13 @@ func packContextWithOptions(question string, evidence []Evidence, rules []string
 		}
 		payload.Evidence = append(payload.Evidence, packed)
 		allowedSourceIDs = append(allowedSourceIDs, item.SourceID)
+		// A passage chosen from a complete source and packed whole is an
+		// excerpt by choice. Anything cut for space is recorded as -1.
+		passage := -1
+		if !item.Partial && len(text) == len(relevant) && len(relevant) != len(item.Text) {
+			passage = len(relevant)
+		}
+		passages = append(passages, passage)
 		used += len(text)
 		if packed.Truncated {
 			payload.Truncated++
@@ -327,7 +336,13 @@ func packContextWithOptions(question string, evidence []Evidence, rules []string
 		}
 		inputBytes := len(system) + len(user)
 		if inputBytes <= inputLimit {
-			return PackedContext{TechnicalSubjects: options.technicalSubjects, MissingTechnicalSubjects: missing, TechnicalSources: technicalSources, Transcript: options.transcript, AssociationUnverified: associationUnverified, System: system, User: string(user), SourceIDs: allowedSourceIDs, Omitted: payload.Omitted, Truncated: payload.Truncated, InputBytes: inputBytes, AppliedRules: len(payload.WritingRules), OmittedRules: len(rules) - len(payload.WritingRules)}, nil
+			excerpted := 0
+			for i, item := range payload.Evidence {
+				if item.Truncated && passages[i] == len(item.Text) {
+					excerpted++
+				}
+			}
+			return PackedContext{TechnicalSubjects: options.technicalSubjects, MissingTechnicalSubjects: missing, TechnicalSources: technicalSources, Transcript: options.transcript, AssociationUnverified: associationUnverified, System: system, User: string(user), SourceIDs: allowedSourceIDs, Omitted: payload.Omitted, Truncated: payload.Truncated, Excerpted: excerpted, InputBytes: inputBytes, AppliedRules: len(payload.WritingRules), OmittedRules: len(rules) - len(payload.WritingRules)}, nil
 		}
 		if options.balanced {
 			// Share serialized-wire reductions before dropping a time period.
@@ -386,6 +401,7 @@ func packContextWithOptions(question string, evidence []Evidence, rules []string
 			}
 			payload.Evidence = append(payload.Evidence[:drop], payload.Evidence[drop+1:]...)
 			allowedSourceIDs = append(allowedSourceIDs[:drop], allowedSourceIDs[drop+1:]...)
+			passages = append(passages[:drop], passages[drop+1:]...)
 			payload.Omitted++
 			continue
 		}
@@ -397,6 +413,7 @@ func packContextWithOptions(question string, evidence []Evidence, rules []string
 		// label and selected text when optional metadata cannot accompany it.
 		if last.App != "" || last.AppID != "" || last.Domain != "" {
 			last.App, last.AppID, last.Domain = "", "", ""
+			passages[len(passages)-1] = -1
 			if !last.Truncated {
 				last.Truncated = true
 				payload.Truncated++

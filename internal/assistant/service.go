@@ -75,6 +75,7 @@ type Result struct {
 	Publication           PublicationGuard `json:"-"`
 	GenerationIssue       string
 	CoverageLimited       bool // recap retrieval or model context omitted/excerpted saved evidence
+	ExcerptOnly           bool // the only limit is that sources are quoted as chosen passages; nothing was left out, sampled or unchecked
 	IndexingPending       bool
 	TermsRelaxed          bool // a packed item matches only some of the question's words
 	Answer                Answer
@@ -616,6 +617,7 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 	return Result{
 		TermsRelaxed:      retrieval.Diagnosis.TermsRelaxed,
 		CoverageLimited:   memoryCoverageLimited(plan, retrieval.Diagnosis, packed) || hasUncertainTimeScope(sources),
+		ExcerptOnly:       excerptOnly(plan, retrieval.Diagnosis, packed) && !hasUncertainTimeScope(sources),
 		ConversationTurns: conversationTurns, ConversationTruncated: conversationTruncated,
 		IndexingPending: retrieval.Diagnosis.IndexingPending,
 		Targets:         targets,

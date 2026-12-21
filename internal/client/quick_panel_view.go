@@ -230,12 +230,19 @@ func answerSentLine(general, direct bool, sent, sources int) string {
 const recapCoverageNotice = "Some evidence was sampled or excerpted; this recap may miss work."
 const partialCaptureCoverageNotice = "Only part of this page was captured, so the answer may miss relevant details."
 
-func answerCoverageNotice(coverageLimited, recap, partialCapture bool) string {
+// matchingLinesNotice says an answer quotes part of each source by choice. It
+// is no warning: nothing was left out, and each source can be opened in full.
+const matchingLinesNotice = "Shows the matching lines of each source, not all of its text."
+
+func answerCoverageNotice(coverageLimited, recap, partialCapture, excerptOnly bool) string {
 	if !coverageLimited {
 		return ""
 	}
 	if partialCapture {
 		return partialCaptureCoverageNotice
+	}
+	if excerptOnly {
+		return matchingLinesNotice
 	}
 	if recap {
 		return recapCoverageNotice
@@ -267,7 +274,7 @@ func quickTurnMeta(turn quickConversationTurn) string {
 		line += fmt.Sprintf("; %d preferences omitted", turn.preferencesOmitted)
 	}
 	if turn.coverageLimited {
-		line += "; " + answerCoverageNotice(true, turn.plan.Kind == assistant.KindRecap, turn.partialCapture)
+		line += "; " + answerCoverageNotice(true, turn.plan.Kind == assistant.KindRecap, turn.partialCapture, turn.excerptOnly)
 	}
 	if turn.general && turn.conversation > 0 {
 		line += fmt.Sprintf("; %d earlier exchange", turn.conversation)

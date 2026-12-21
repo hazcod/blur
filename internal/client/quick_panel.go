@@ -55,6 +55,7 @@ type quickConversationTurn struct {
 	generationIssue       string
 	coverageLimited       bool
 	partialCapture        bool
+	excerptOnly           bool
 	question              string
 	answer                string
 	sources               int
@@ -183,7 +184,7 @@ func appendQuickConversation(turns []quickConversationTurn, question string, res
 			subjects[item.SourceID] = item.CorrectionSubjectID
 		}
 	}
-	turns = append(turns, quickConversationTurn{generationIssue: result.GenerationIssue, coverageLimited: result.CoverageLimited, partialCapture: hasPartialCapture(result.Sources), question: question, answer: answer, sources: len(result.Sources), sourceIDs: append([]string(nil), result.Answer.SourceIDs...), sourceDigests: assistant.EvidenceDigests(result.Sources), correctionSubjects: subjects, general: result.General, direct: result.Direct, sent: result.SentItems, rules: result.AppliedRules, preferencesOmitted: result.PreferencesOmitted, indexingPending: result.IndexingPending, plan: plan, conversation: result.ConversationTurns, conversationOmitted: result.ConversationOmitted, conversationTruncated: result.ConversationTruncated})
+	turns = append(turns, quickConversationTurn{generationIssue: result.GenerationIssue, coverageLimited: result.CoverageLimited, partialCapture: hasPartialCapture(result.Sources), excerptOnly: result.ExcerptOnly, question: question, answer: answer, sources: len(result.Sources), sourceIDs: append([]string(nil), result.Answer.SourceIDs...), sourceDigests: assistant.EvidenceDigests(result.Sources), correctionSubjects: subjects, general: result.General, direct: result.Direct, sent: result.SentItems, rules: result.AppliedRules, preferencesOmitted: result.PreferencesOmitted, indexingPending: result.IndexingPending, plan: plan, conversation: result.ConversationTurns, conversationOmitted: result.ConversationOmitted, conversationTruncated: result.ConversationTruncated})
 	if len(turns) > quickConversationLimit {
 		turns = append([]quickConversationTurn(nil), turns[len(turns)-quickConversationLimit:]...)
 	}

@@ -959,7 +959,7 @@ func (d *desktop) askView() ui.View {
 			}
 		}
 		if result.CoverageLimited {
-			notice := answerCoverageNotice(true, result.Plan.Kind == assistant.KindRecap, hasPartialCapture(result.Sources))
+			notice := answerCoverageNotice(true, result.Plan.Kind == assistant.KindRecap, hasPartialCapture(result.Sources), result.ExcerptOnly)
 			rows = append(rows, wrapLabel(notice).Style(styleMeta))
 		}
 		var sourceBlocks, recapBlocks, capturedBlocks []ui.View
