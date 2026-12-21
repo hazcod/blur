@@ -361,6 +361,8 @@ func TestCorrectionOriginalFollowupRejectsDeletionDuringGeneration(t *testing.T)
 			}
 			c := NewClient(store)
 			defer c.Close()
+			// One read: this test pins that the read crossed by the deletion is rejected.
+			c.askAttemptLimit = 1
 			first, err := c.RetrieveSources(ctx, plan, []string{old})
 			if err != nil || len(first.Evidence) != 1 {
 				t.Fatalf("fixture missing correction: %+v err=%v", first.Evidence, err)
@@ -383,6 +385,8 @@ func TestTechnicalSourceFollowupRejectsDeletionDuringGeneration(t *testing.T) {
 	old, _ := directEntityCorrectionSource(t, store, "Mira", "editor.app", "work.example", "Mira owns agent_build_01.", now)
 	c := NewClient(store)
 	defer c.Close()
+	// One read: this test pins that the read crossed by the deletion is rejected.
+	c.askAttemptLimit = 1
 	plan := assistant.Plan{Kind: assistant.KindLookup, Question: "Who owns agent_build_01?", Terms: []string{"01", "agent", "build"}, TechnicalSubjects: []string{"agent_build_01"}, MatchOnly: true}
 	history := []assistant.Turn{{Question: plan.Question, Plan: plan, Answer: "Mira owns it.", SourceIDs: []string{old}}}
 	model := &deletingOriginalAnswerModel{store: store, id: old}

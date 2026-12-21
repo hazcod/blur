@@ -232,6 +232,8 @@ func TestTechnicalCorrectionRejectsSourceDeletionDuringGeneration(t *testing.T) 
 	}
 	c := NewClient(store)
 	defer c.Close()
+	// One read: this test pins that the read crossed by the deletion is rejected.
+	c.askAttemptLimit = 1
 	model := &deletingOriginalAnswerModel{store: store, id: old}
 	c.localAI = &localAIController{settings: LocalAISettings{Enabled: true, Provider: ProviderApple, Model: AppleSystemModel}, askModel: model, service: notes.NewService(store, nil, nil)}
 	got, err := c.AskMemory(ctx, "Who owns agent_build_01?")

@@ -368,6 +368,14 @@ func (p *voiceArchiveReadProbe) AppendQuestionAtVoiceRead(ctx context.Context, q
 	return p.Store.AppendQuestionAtVoiceRead(ctx, q, epoch)
 }
 
+// Answers that mix recordings with screen sources write at the answer read.
+func (p *voiceArchiveReadProbe) AppendQuestionAtAnswerRead(ctx context.Context, q storage.QuestionRecord, epoch uint64) (uint64, bool, error) {
+	if p.beforeHistory != nil {
+		p.beforeHistory()
+	}
+	return p.Store.AppendQuestionAtAnswerRead(ctx, q, epoch)
+}
+
 func TestVoiceArchiveSplitReadNeverPublishesChangedOrFailedPrefix(t *testing.T) {
 	for _, mutation := range []string{"erase-after-first-window", "mandatory-later-failure"} {
 		t.Run(mutation, func(t *testing.T) {
@@ -412,6 +420,8 @@ func TestVoiceArchiveOwnHistoryCannotRefreshErasedSpeech(t *testing.T) {
 	}}
 	c := NewClient(probe)
 	c.askNow = base.askNow
+	// One read: this test pins that the read crossed by the erasure is rejected.
+	c.askAttemptLimit = 1
 	t.Cleanup(c.Close)
 	answer, err := c.AskMemory(context.Background(), "What did I say in my voice note about Cobalt?")
 	if !called || !errors.Is(err, ErrMemoryChanging) || answer.Answer.Text != "" || len(answer.Sources) != 0 {

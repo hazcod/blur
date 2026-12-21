@@ -22,3 +22,14 @@ type TopicReadPublicationFence interface {
 	BeginTopicPublicationRead() (uint64, bool)
 	PublishTopicRead(epoch uint64, publish func()) bool
 }
+
+// AnswerReadPublicationFence binds everything one answer may cite: screen
+// sources, corrections, committed activity and the recording archive. It
+// tolerates only the appends TopicReadPublicationFence tolerates, and none of
+// those when they touch the recording archive, so a screen capture that
+// arrives while an answer is being prepared does not reject it. Erasure, every
+// other committed change and store closure do.
+type AnswerReadPublicationFence interface {
+	BeginAnswerPublicationRead() (uint64, bool)
+	PublishAnswerRead(epoch uint64, publish func()) bool
+}

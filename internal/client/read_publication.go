@@ -66,6 +66,20 @@ func (c *Client) beginTopicPublication() (memoryReadPublication, bool) {
 	return c.beginMemoryPublication()
 }
 
+// beginAnswerPublication binds an answer to everything it may cite: screen
+// sources, corrections, committed activity and recordings. Capture is
+// continuous while a person waits, and a new capture cannot edit any of those,
+// so a store that can tell one from every other change keeps the answer
+// through it. Any other store rejects every committed write, as before.
+func (c *Client) beginAnswerPublication() (memoryReadPublication, bool) {
+	if c != nil {
+		if answer, ok := c.data.(storage.AnswerReadPublicationFence); ok {
+			return c.beginPublication(answerPublicationFence{answer})
+		}
+	}
+	return c.beginMemoryPublication()
+}
+
 func (c *Client) beginPublication(fence storage.ReadPublicationFence) (memoryReadPublication, bool) {
 	if c == nil {
 		return memoryReadPublication{}, false
@@ -156,6 +170,23 @@ func (f voicePublicationFence) AppendQuestionAtRead(ctx context.Context, record 
 		return writer.AppendQuestionAtVoiceRead(ctx, record, epoch)
 	}
 	return 0, false, nil // Optional convenience history cannot refresh an unproved read.
+}
+
+type answerPublicationFence struct {
+	storage.AnswerReadPublicationFence
+}
+
+func (f answerPublicationFence) BeginPublicationRead() (uint64, bool) {
+	return f.BeginAnswerPublicationRead()
+}
+func (f answerPublicationFence) PublishRead(epoch uint64, install func()) bool {
+	return f.PublishAnswerRead(epoch, install)
+}
+func (f answerPublicationFence) AppendQuestionAtRead(ctx context.Context, record storage.QuestionRecord, epoch uint64) (uint64, bool, error) {
+	if writer, ok := f.AnswerReadPublicationFence.(storage.AnswerQuestionHistoryReadWriter); ok {
+		return writer.AppendQuestionAtAnswerRead(ctx, record, epoch)
+	}
+	return 0, false, nil
 }
 
 type memoryAnswerPublication struct {

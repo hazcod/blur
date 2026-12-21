@@ -742,6 +742,8 @@ func TestVoiceTitleIndexRejectsRenameOrDeletionDuringAsk(t *testing.T) {
 			c := NewClient(store)
 			defer c.Close()
 			c.askNow = func() time.Time { return at.Add(24 * time.Hour) }
+			// One read: this test pins that the read crossed by the change is rejected.
+			c.askAttemptLimit = 1
 			probe := &changingTitleSearchRepo{Store: store}
 			probe.afterSearch = func() {
 				if mutation == "rename" {

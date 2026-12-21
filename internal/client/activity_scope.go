@@ -42,7 +42,10 @@ func (c *Client) walkActivityScope(ctx context.Context, start, end time.Time, pl
 	if !ok {
 		return activityScopeRead{}, ErrNotConfigured
 	}
-	publication, stable := c.beginMemoryPublication()
+	// Totals are read from committed activity across several transactions. A
+	// capture that arrives meanwhile cannot change committed activity; any
+	// write that can still rejects the total.
+	publication, stable := c.beginAnswerPublication()
 	if !stable {
 		return activityScopeRead{}, ErrMemoryChanging
 	}

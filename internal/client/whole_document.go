@@ -18,7 +18,9 @@ func (c *Client) RetrieveWholeDocumentSources(ctx context.Context, selected assi
 	if c == nil || c.data == nil || ctx == nil || len(ids) == 0 || len(ids) > assistant.MaxEvidenceItems {
 		return nil, nil, ErrInvalidRequest
 	}
-	read, stable := c.beginMemoryPublication()
+	// Saved parts are immutable: a capture that arrives while a long page is
+	// read cannot edit them. Erasure and every other change reject the read.
+	read, stable := c.beginAnswerPublication()
 	if !stable {
 		return nil, nil, ErrMemoryChanging
 	}

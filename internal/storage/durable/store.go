@@ -118,22 +118,23 @@ type Store struct {
 }
 
 type storeState struct {
-	mu                    sync.RWMutex
-	publicationMu         sync.RWMutex
-	publicationEpoch      uint64
-	voicePublicationEpoch uint64
-	topicPublicationEpoch uint64
-	knowledgeMu           sync.RWMutex
-	taskMu                sync.RWMutex
-	profileMu             sync.RWMutex
-	noteMu                sync.Mutex
-	db                    *bolt.DB
-	codec                 *recordcodec.Codec
-	idKey                 []byte
-	manifestKey           []byte
-	storeID               [16]byte
-	titleCursorNonce      [16]byte
-	schemaVer             uint32
+	mu                     sync.RWMutex
+	publicationMu          sync.RWMutex
+	publicationEpoch       uint64
+	voicePublicationEpoch  uint64
+	topicPublicationEpoch  uint64
+	answerPublicationEpoch uint64
+	knowledgeMu            sync.RWMutex
+	taskMu                 sync.RWMutex
+	profileMu              sync.RWMutex
+	noteMu                 sync.Mutex
+	db                     *bolt.DB
+	codec                  *recordcodec.Codec
+	idKey                  []byte
+	manifestKey            []byte
+	storeID                [16]byte
+	titleCursorNonce       [16]byte
+	schemaVer              uint32
 	// Immutable after OpenDurable publishes the store. This retention baseline
 	// is not proof of a historical capture at the same timestamp.
 	captureTimeBaseline         time.Time
@@ -848,11 +849,18 @@ func (s *Store) updateLocked(ctx context.Context, callback func(*Tx) error) erro
 	}
 	if err == nil && dirty {
 		s.state.publicationEpoch++
-		if safe, _ := ctx.Value(topicSafeAppendKey{}).(bool); !safe {
+		safe, _ := ctx.Value(topicSafeAppendKey{}).(bool)
+		if !safe {
 			s.state.topicPublicationEpoch++
 		}
 		if voiceDirty {
 			s.state.voicePublicationEpoch++
+		}
+		// An answer may cite screen sources and recordings together: it keeps
+		// its read through a safe append only when that append left the
+		// recording archive alone.
+		if !safe || voiceDirty {
+			s.state.answerPublicationEpoch++
 		}
 	}
 	return mapStorePhysicalError(err)

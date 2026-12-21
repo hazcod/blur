@@ -127,57 +127,60 @@ type AllSourceDeleter interface {
 }
 
 type Client struct {
-	data                      Data
-	meetings                  *meetingController
-	chronicles                storage.ChronicleStore
-	notes                     NoteAdder
-	noteProcessingMu          sync.Mutex
-	noteProcessing            *noteProcessingWorker
-	noteProcessingChanges     chan struct{}
-	noteWorkPending           bool
-	noteWorkPresenceSeq       uint64
-	noteWorkPresenceRunning   bool
-	noteWorkPresenceDirty     bool
-	deletion                  SourceDeleter
-	localAI                   *localAIController
-	memoryIndex               *memoryIndexController
-	exactIndex                *exactIndexController
-	memoryIndexChanges        chan struct{}
-	reminders                 *reminders.Service
-	taskChanges               chan struct{}
-	taskOpened                <-chan string
-	retention                 *retention.Service
-	power                     *power.Controller
-	preferences               *preferences.Store
-	preferencesConfigMu       sync.Mutex
-	mcpControl                MCPPreferenceControl
-	replica                   *replicaService
-	retentionStartupFailed    bool
-	noteWorkStartupBlocked    atomic.Bool
-	captureChanges            chan struct{}
-	captureStateChanges       chan struct{}
-	captureHealth             captureHealthState
-	safariCaptureMu           sync.Mutex
-	safariCaptureStatus       string
-	safariCaptureChanges      chan struct{}
-	memoryChangeMu            sync.RWMutex
-	memoryStartMu             sync.Mutex
-	aiPolicyMu                sync.RWMutex
-	aiPolicyEpoch             uint64
-	asksMu                    sync.Mutex
-	activeAsks                map[uint64]context.CancelFunc
-	nextAskID                 uint64
-	memoryChanges             chan struct{}
-	memoryMutationDepth       int
-	memoryMutationEpoch       uint64
-	memoryInvalidator         func()
-	retentionInvalidator      func(time.Time)
-	memoryFullyInvalidated    bool
-	memoryHooks               []func()
-	appsMu                    sync.Mutex
-	apps                      appsCache
-	captureState              func() (bool, time.Time)
-	askNow                    func() time.Time
+	data                    Data
+	meetings                *meetingController
+	chronicles              storage.ChronicleStore
+	notes                   NoteAdder
+	noteProcessingMu        sync.Mutex
+	noteProcessing          *noteProcessingWorker
+	noteProcessingChanges   chan struct{}
+	noteWorkPending         bool
+	noteWorkPresenceSeq     uint64
+	noteWorkPresenceRunning bool
+	noteWorkPresenceDirty   bool
+	deletion                SourceDeleter
+	localAI                 *localAIController
+	memoryIndex             *memoryIndexController
+	exactIndex              *exactIndexController
+	memoryIndexChanges      chan struct{}
+	reminders               *reminders.Service
+	taskChanges             chan struct{}
+	taskOpened              <-chan string
+	retention               *retention.Service
+	power                   *power.Controller
+	preferences             *preferences.Store
+	preferencesConfigMu     sync.Mutex
+	mcpControl              MCPPreferenceControl
+	replica                 *replicaService
+	retentionStartupFailed  bool
+	noteWorkStartupBlocked  atomic.Bool
+	captureChanges          chan struct{}
+	captureStateChanges     chan struct{}
+	captureHealth           captureHealthState
+	safariCaptureMu         sync.Mutex
+	safariCaptureStatus     string
+	safariCaptureChanges    chan struct{}
+	memoryChangeMu          sync.RWMutex
+	memoryStartMu           sync.Mutex
+	aiPolicyMu              sync.RWMutex
+	aiPolicyEpoch           uint64
+	asksMu                  sync.Mutex
+	activeAsks              map[uint64]context.CancelFunc
+	nextAskID               uint64
+	memoryChanges           chan struct{}
+	memoryMutationDepth     int
+	memoryMutationEpoch     uint64
+	memoryInvalidator       func()
+	retentionInvalidator    func(time.Time)
+	memoryFullyInvalidated  bool
+	memoryHooks             []func()
+	appsMu                  sync.Mutex
+	apps                    appsCache
+	captureState            func() (bool, time.Time)
+	askNow                  func() time.Time
+	// askAttemptLimit overrides askMemoryAttempts when positive. Tests set it
+	// to one to observe a single read being rejected.
+	askAttemptLimit           int
 	lifeMu                    sync.RWMutex
 	lifeCtx                   context.Context
 	lifeCancel                context.CancelFunc
@@ -948,23 +951,119 @@ func (c *Client) askMemoryWithModeProgress(ctx context.Context, question string,
 		return assistant.Result{}, err
 	}
 	defer finishAsk()
+	// Capture, indexing and recap workers write while people ask. A write that
+	// crosses an attempt invalidates that attempt only: the question is read
+	// again from settled memory, a bounded number of times, before the person
+	// is told to retry. Every attempt passes the same fences, so a published
+	// answer never mixes memory from before and after a change.
+	//
+	// One wait budget covers the whole question. Memory that never settles
+	// within it (a long deletion, a closing store) is reported after that one
+	// wait; reading again could not help.
+	attempts := askMemoryAttempts
+	if c.askAttemptLimit > 0 {
+		attempts = c.askAttemptLimit
+	}
+	settleBy := time.Now().Add(memorySettleWait)
+	for attempt := 1; ; attempt++ {
+		fences := c.awaitAskFences(askCtx, settleBy)
+		result, err := c.askMemoryAttempt(askCtx, service, question, history, mode, progress, fences)
+		if !errors.Is(err, ErrMemoryChanging) || attempt >= attempts || !fences.settled() || askCtx.Err() != nil {
+			return result, err
+		}
+	}
+}
+
+const (
+	// askMemoryAttempts bounds how often one Ask reads memory again after a
+	// durable write or mutation crossed it.
+	askMemoryAttempts = 3
+	// memorySettleWait bounds how long one Ask waits, in total, for writes
+	// that are in flight when an attempt begins; memorySettlePoll is how often
+	// it looks.
+	memorySettleWait = 750 * time.Millisecond
+	memorySettlePoll = 2 * time.Millisecond
+)
+
+// askFences are the read fences one Ask attempt is validated against.
+type askFences struct {
+	historyEpoch                          uint64
+	historyStable                         bool
+	whole, voice, topic                   memoryReadPublication
+	wholeStable, voiceStable, topicStable bool
+}
+
+func (f askFences) settled() bool {
+	return f.historyStable && f.wholeStable && f.voiceStable && f.topicStable
+}
+
+func (c *Client) beginAskFences() askFences {
+	var f askFences
 	// Taken once the ask is registered (a deletion before this point is
 	// rejected by registration; one after bumps the epoch), so the question
 	// history write below is fenced against deletions.
-	historyEpoch, historyStable := c.BeginMemoryRead()
+	f.historyEpoch, f.historyStable = c.BeginMemoryRead()
 	// Grounded time follow-ups are transformed by the assistant service, so
 	// they do not retain the direct-answer guard. Fence their entire Ask read
 	// before planning/retrieval and carry it through the same history/install
 	// path. A direct time answer keeps its more precise scanner token.
-	wholeAskRead := memoryReadPublication{memoryEpoch: historyEpoch}
-	wholeAskStable := historyStable
-	if fence, ok := c.data.(storage.ReadPublicationFence); ok {
-		wholeAskRead.fence = fence
-		wholeAskRead.epoch, wholeAskStable = fence.BeginPublicationRead()
+	//
+	// The whole-Ask read covers answers that mix screen sources, tracked time
+	// and recordings. It passes new captures, which cannot edit any of them,
+	// and nothing else.
+	f.whole = memoryReadPublication{memoryEpoch: f.historyEpoch}
+	f.wholeStable = f.historyStable
+	if answer, ok := c.data.(storage.AnswerReadPublicationFence); ok {
+		f.whole.fence = answerPublicationFence{answer}
+		f.whole.epoch, f.wholeStable = answer.BeginAnswerPublicationRead()
+	} else if fence, ok := c.data.(storage.ReadPublicationFence); ok {
+		f.whole.fence = fence
+		f.whole.epoch, f.wholeStable = fence.BeginPublicationRead()
 	}
-	wholeVoiceRead, wholeVoiceStable := c.beginVoicePublication()
-	wholeTopicRead, wholeTopicStable := c.beginTopicPublication()
+	f.voice, f.voiceStable = c.beginVoicePublication()
+	f.topic, f.topicStable = c.beginTopicPublication()
+	return f
+}
+
+// awaitAskFences begins the Ask fences once no durable write or mutation is
+// in flight. A begin never blocks on a lock, it polls, so writers and Close
+// keep their lock order. Past settleBy the last fences are returned unsettled
+// and the attempt proceeds as it always did: an answer that needs a fence
+// which never settled is rejected.
+func (c *Client) awaitAskFences(ctx context.Context, settleBy time.Time) askFences {
+	f := c.beginAskFences()
+	if f.settled() {
+		return f
+	}
+	remaining := time.Until(settleBy)
+	if remaining <= 0 {
+		return f
+	}
+	deadline := time.NewTimer(remaining)
+	defer deadline.Stop()
+	poll := time.NewTicker(memorySettlePoll)
+	defer poll.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return f
+		case <-deadline.C:
+			return f
+		case <-poll.C:
+		}
+		if f = c.beginAskFences(); f.settled() {
+			return f
+		}
+	}
+}
+
+func (c *Client) askMemoryAttempt(askCtx context.Context, service *assistant.Service, question string, history []assistant.Turn, mode string, progress func(assistant.DocumentProgress), fences askFences) (assistant.Result, error) {
+	historyEpoch, historyStable := fences.historyEpoch, fences.historyStable
+	wholeAskRead, wholeAskStable := fences.whole, fences.wholeStable
+	wholeVoiceRead, wholeVoiceStable := fences.voice, fences.voiceStable
+	wholeTopicRead, wholeTopicStable := fences.topic, fences.topicStable
 	var result assistant.Result
+	var err error
 	if text, calculated := assistant.Calculate(question); calculated {
 		result = assistant.Result{Answer: assistant.Answer{Text: text}, Direct: true, General: true, Plan: assistant.Plan{Question: question}}
 	} else {

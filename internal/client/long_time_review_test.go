@@ -61,6 +61,14 @@ func (p *longTimeHistoryProbe) AppendQuestionAtRead(ctx context.Context, record 
 	return p.Store.AppendQuestionAtRead(ctx, record, epoch)
 }
 
+// Time answers write their history at the answer read.
+func (p *longTimeHistoryProbe) AppendQuestionAtAnswerRead(ctx context.Context, record storage.QuestionRecord, epoch uint64) (uint64, bool, error) {
+	if p.beforeHistory != nil {
+		p.beforeHistory()
+	}
+	return p.Store.AppendQuestionAtAnswerRead(ctx, record, epoch)
+}
+
 func TestLongTimeAskCannotAdoptDeletionDuringOwnHistoryWrite(t *testing.T) {
 	_, p := longTimeFixture(t)
 	probe := &longTimeHistoryProbe{longTimeProbe: p, beforeHistory: func() {
@@ -74,6 +82,8 @@ func TestLongTimeAskCannotAdoptDeletionDuringOwnHistoryWrite(t *testing.T) {
 	}}
 	c := NewClient(probe)
 	t.Cleanup(c.Close)
+	// One read: this test pins that the read crossed by the deletion is rejected.
+	c.askAttemptLimit = 1
 	got, err := c.AskMemory(context.Background(), "How much time did I spend in 2024?")
 	if err != ErrMemoryChanging || got.Answer.Text != "" {
 		t.Fatalf("erased answer was retokened by history: %+v %v", got, err)

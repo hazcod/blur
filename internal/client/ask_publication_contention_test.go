@@ -47,6 +47,10 @@ func TestAskPublicationContentionAndDeletion(t *testing.T) {
 				}
 			}
 			c.data = data
+			if deleted {
+				// One read: this case pins that the read crossed by the deletion is rejected.
+				c.askAttemptLimit = 1
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			got, err := c.AskMemory(ctx, "What do you remember about Mira?")

@@ -96,12 +96,17 @@ func (s *Store) AppendQuestionAtTopicRead(ctx context.Context, record storage.Qu
 	return s.appendQuestion(ctx, record, &epoch, questionReadTopic)
 }
 
+func (s *Store) AppendQuestionAtAnswerRead(ctx context.Context, record storage.QuestionRecord, epoch uint64) (uint64, bool, error) {
+	return s.appendQuestion(ctx, record, &epoch, questionReadAnswer)
+}
+
 type questionReadKind uint8
 
 const (
 	questionReadAll questionReadKind = iota
 	questionReadVoice
 	questionReadTopic
+	questionReadAnswer
 )
 
 func (s *Store) appendQuestion(ctx context.Context, record storage.QuestionRecord, expected *uint64, kind questionReadKind) (uint64, bool, error) {
@@ -129,6 +134,8 @@ func (s *Store) appendQuestion(ctx context.Context, record storage.QuestionRecor
 			current = s.state.voicePublicationEpoch
 		} else if kind == questionReadTopic {
 			current = s.state.topicPublicationEpoch
+		} else if kind == questionReadAnswer {
+			current = s.state.answerPublicationEpoch
 		}
 		if expected != nil && current != *expected {
 			return nil

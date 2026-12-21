@@ -42,6 +42,37 @@ func (s *Store) PublishTopicRead(epoch uint64, publish func()) bool {
 	return true
 }
 
+// BeginAnswerPublicationRead captures the epoch of every committed write that
+// could change what an answer says. Only safe appends that leave the recording
+// archive alone do not advance it.
+func (s *Store) BeginAnswerPublicationRead() (uint64, bool) {
+	if s == nil || s.state == nil || !s.state.mu.TryRLock() {
+		return 0, false
+	}
+	defer s.state.mu.RUnlock()
+	if s.state.closed || s.state.deletionPending.Load() || !s.state.publicationMu.TryRLock() {
+		return 0, false
+	}
+	defer s.state.publicationMu.RUnlock()
+	return s.state.answerPublicationEpoch, true
+}
+
+func (s *Store) PublishAnswerRead(epoch uint64, publish func()) bool {
+	if s == nil || s.state == nil || publish == nil || !s.state.mu.TryRLock() {
+		return false
+	}
+	defer s.state.mu.RUnlock()
+	if s.state.closed || s.state.deletionPending.Load() || !s.state.publicationMu.TryRLock() {
+		return false
+	}
+	defer s.state.publicationMu.RUnlock()
+	if s.state.answerPublicationEpoch != epoch {
+		return false
+	}
+	publish()
+	return true
+}
+
 func (s *Store) beginPublicationRead(voice bool) (uint64, bool) {
 	if s == nil || s.state == nil || !s.state.mu.TryRLock() {
 		return 0, false
