@@ -600,6 +600,11 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 		return result, nil
 	}
 	answer.Text = technicalCoverageCopy(answer.Text, packed.MissingTechnicalSubjects)
+	if note := lastUsedNote(plan, retrieval.Diagnosis); note != "" && !answer.InsufficientEvidence {
+		// A model reads the evidence, not the calendar: it would describe an
+		// earlier day as if it were today.
+		answer.Text = note + ".\n\n" + answer.Text
+	}
 	byID := make(map[string]Evidence, len(evidence))
 	for _, item := range evidence {
 		if _, exists := byID[item.SourceID]; !exists {
