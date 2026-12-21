@@ -20,7 +20,11 @@ type Draft struct {
 }
 
 var relativePattern = regexp.MustCompile(`(?i)^(?:in ?)?([0-9]{1,6}) ?(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|weeks?)$`)
-var titleSchedulePattern = regexp.MustCompile(`(?i)^(.+?)\s+((?:in ?[0-9a-z-]+ ?[a-z]+)|(?:(?:day after tomorrow|today|tomorrow|tonight|` + calendarWeekdayPattern + `|` + namedDatePattern + `)(?: .+)?)|(?:(?:on|for|next|this|every|at) .+))$`)
+var titleSchedulePattern = regexp.MustCompile(`(?i)^(.+?)\s+((?:` + spokenDelayPattern + `)|(?:in ?[0-9a-z-]+ ?[a-z]+)|(?:(?:day after tomorrow|today|tomorrow|tonight|` + calendarWeekdayPattern + `|` + namedDatePattern + `)(?: .+)?)|(?:(?:on|for|next|this|every|at) .+))$`)
+
+// "Turn the heating on tomorrow": "on tomorrow" is not a date, so that "on"
+// finishes the verb. "On Friday" is a date and stays in the schedule.
+var particleOn = regexp.MustCompile(`(?i)^(on)\s+((?:day after tomorrow|today|tomorrow|tonight|at)(?:\s.*)?)$`)
 
 // Words that introduce a deadline belong to the schedule, not to the title.
 // "Drop by" and similar verbs keep their own "by".
@@ -60,6 +64,9 @@ func Parse(input string, now time.Time, zoneName string) (Draft, error) {
 		title = strings.TrimSpace(body[3:])
 		if match := titleSchedulePattern.FindStringSubmatch(title); match != nil {
 			title, spec = strings.TrimSpace(match[1]), strings.TrimSpace(match[2])
+			if particle := particleOn.FindStringSubmatch(spec); particle != nil {
+				title, spec = title+" "+particle[1], particle[2]
+			}
 			if !phrasalBy.MatchString(title) {
 				title = deadlineWord.ReplaceAllString(title, "")
 			}

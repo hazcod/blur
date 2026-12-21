@@ -65,6 +65,36 @@ func entryScenarios() []entryScenario {
 		{input: "i need to send chloe the template by wednesday", kind: intent.Reminder, text: "send chloe the template", due: "2026-11-18 09:00"},
 		{input: "don't forget to buy flowers on friday", kind: intent.Reminder, text: "buy flowers", due: "2026-11-20 09:00"},
 		{input: "herinner me morgen om 9 uur aan de tandarts", kind: intent.Reminder, text: "tandarts", due: "2026-11-17 09:00"},
+		{input: "remind me to turn the heating on tomorrow", kind: intent.Reminder, text: "turn the heating on", due: "2026-11-17 09:00"},
+		{input: "remind me to turn the heating on friday", kind: intent.Reminder, text: "turn the heating", due: "2026-11-20 09:00"},
+		{input: "remind me in half an hour to call mama", kind: intent.Reminder, text: "call mama", due: "2026-11-16 16:00"},
+		{input: "remind me to call mama in half an hour", kind: intent.Reminder, text: "call mama", due: "2026-11-16 16:00"},
+		{input: "remind me in an hour to call mama", kind: intent.Reminder, text: "call mama", due: "2026-11-16 16:30"},
+		{input: "remind me in a quarter of an hour to call mama", kind: intent.Reminder, text: "call mama", due: "2026-11-16 15:45"},
+		{input: "remind me in 15 minutes to call mama", kind: intent.Reminder, text: "call mama", due: "2026-11-16 15:45"},
+		{input: "remind me in an hour and a half to call mama", kind: intent.Reminder, text: "call mama", due: "2026-11-16 17:00"},
+		{input: "herinner me over een half uur aan de was", kind: intent.Reminder, text: "de was", due: "2026-11-16 16:00"},
+		{input: "herinner me over een uur aan de was", kind: intent.Reminder, text: "de was", due: "2026-11-16 16:30"},
+		{input: "herinner me over 10 minuten aan de was", kind: intent.Reminder, text: "de was", due: "2026-11-16 15:40"},
+		{input: "herinner me over een kwartier aan de was", kind: intent.Reminder, text: "de was", due: "2026-11-16 15:45"},
+		// Task creation in everyday words.
+		{input: "add a task to book the dentist", kind: intent.Task, text: "book the dentist"},
+		{input: "add a task: to-do list review", kind: intent.Task, text: "to-do list review"},
+		{input: "zet melk op mijn takenlijst", kind: intent.Task, text: "melk"},
+		{input: "zet melk op mijn todo lijst", kind: intent.Task, text: "melk"},
+		{input: "zet melk op mijn to-do lijst", kind: intent.Task, text: "melk"},
+		{input: "Zet melk op de takenlijst.", kind: intent.Task, text: "melk"},
+		{input: "put milk on my task list", kind: intent.Task, text: "milk"},
+		{input: "put milk on my tasks", kind: intent.Task, text: "milk"},
+		{input: "vergeet niet de vuilbakken buiten te zetten", kind: intent.Task, text: "de vuilbakken buiten te zetten"},
+		{input: "don't forget to put the bins out", kind: intent.Task, text: "put the bins out"},
+		// A timed "vergeet niet" is not reduced to an undated task.
+		{input: "vergeet niet om 18:00 de vuilbakken buiten te zetten", kind: intent.Note},
+		{input: "vergeet niet dat de poort dicht is", kind: intent.Note},
+		// Asking about a task stays a question.
+		{input: "what did I forget to do", kind: intent.Ask},
+		{input: "did I put milk on my task list", kind: intent.Ask},
+		{input: "wat staat er op mijn takenlijst", kind: intent.Ask},
 	}
 }
 

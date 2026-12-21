@@ -796,6 +796,16 @@ var quickTaskListSuffixes = []string{" to my todo list", " to my to-do list", " 
 var quickTodoPrefix = regexp.MustCompile(`(?i)^(?:todo|to-do|to do)\s+(\S.*)$`)
 var quickTodoSentence = regexp.MustCompile(`(?i)^(?:list|lists|item|items|app|this|that|it|so|is|are|was|were)(?:\s|$)`)
 
+// "Put X on my tasks" is left to a selected model, which may read it better;
+// without one it must still not be saved as a note.
+var quickPutListTask = regexp.MustCompile(`(?i)^(?:please\s+)?put\s+(.+?)\s+on\s+(?:(?:my|the)\s+)?(?:tasks|task list|todo list|to-do list|to do list|todos|to-dos)[.! ]*$`)
+
+var quickDutchListTask = regexp.MustCompile(`(?i)^zet\s+(.+?)\s+op\s+(?:(?:mijn|de|onze)\s+)?(?:takenlijst|(?:todo|to-do|to do)[- ]?lijst)[.! ]*$`)
+
+// "Vergeet niet X" is a task. "Vergeet niet dat ..." states something to keep.
+var quickDutchForget = regexp.MustCompile(`(?i)^vergeet\s+niet\s+(?:om\s+)?(.+?)[.! ]*$`)
+var quickDutchClause = regexp.MustCompile(`(?i)^(?:dat|wat|wie|waar|wanneer|waarom|hoe|hoeveel|welke?)\s`)
+
 // quickTaskCreation recognizes unambiguous task-creation phrasings that do
 // not use the short "task:" prefix. The text must be non-empty after trimming;
 // it is cut to tasks.MaxTitleBytes at a rune boundary.
@@ -806,7 +816,14 @@ func quickTaskCreation(text, lower string) (string, bool) {
 	}
 	todo := quickTodoPrefix.FindStringSubmatch(text)
 	_, listRead := intent.TaskListRequest(text)
+	dutchList := quickDutchListTask.FindStringSubmatch(text)
+	forget := quickDutchForget.FindStringSubmatch(text)
 	switch {
+	case dutchList != nil:
+		body = dutchList[1]
+	// A timed request is not reduced to an undated task.
+	case forget != nil && !quickDutchClause.MatchString(forget[1]) && !reminders.DutchTimed(text):
+		body = forget[1]
 	case todo != nil && !listRead && !quickTodoSentence.MatchString(todo[1]):
 		body = todo[1]
 	case strings.HasPrefix(lower, "add a task:"), strings.HasPrefix(lower, "add task:"), strings.HasPrefix(lower, "new task:"):
@@ -815,6 +832,10 @@ func quickTaskCreation(text, lower string) (string, bool) {
 		body = text[strings.Index(lower, "task ")+len("task "):]
 		if rest := strings.ToLower(strings.TrimSpace(body)); rest == "list" || strings.HasPrefix(rest, "list ") || strings.HasPrefix(rest, "lists ") {
 			return "", false
+		}
+		// "Add a task to book ..." names the action after "to".
+		if fields := strings.Fields(strings.ToLower(body)); len(fields) > 1 && fields[0] == "to" && fields[1] != "my" && fields[1] != "the" {
+			body = strings.TrimSpace(body)[len("to "):]
 		}
 	case strings.HasPrefix(lower, "add "):
 		sentence := strings.TrimRight(lower, ".! ")

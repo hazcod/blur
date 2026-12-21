@@ -435,6 +435,9 @@ func (c *Client) resolveEntry(parent context.Context, input string, state EntryS
 		return result, err
 	default:
 		result.Action = intent.Action{Kind: intent.Note, Text: text}
+		if match := quickPutListTask.FindStringSubmatch(input); match != nil && len(match[1]) <= tasks.MaxTitleBytes {
+			result.Action = intent.Action{Kind: intent.Task, Text: match[1]}
+		}
 	}
 	return result, nil
 }

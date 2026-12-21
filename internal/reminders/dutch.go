@@ -20,6 +20,11 @@ var dutchDays = map[string]string{
 	"dagelijks": "daily", "elke dag": "every day", "iedere dag": "every day",
 }
 
+var dutchSpokenDelays = map[string]string{
+	"een half uur": "in 30 minutes", "een half uurtje": "in 30 minutes", "anderhalf uur": "in 90 minutes",
+	"een kwartier": "in 15 minutes", "een kwartiertje": "in 15 minutes",
+}
+
 const dutchWeekday = `(?:maandag|dinsdag|woensdag|donderdag|vrijdag|zaterdag|zondag)`
 const dutchMonth = `(?:januari|februari|maart|april|mei|juni|juli|augustus|september|oktober|november|december)`
 
@@ -41,11 +46,25 @@ var dutchPhrases = []dutchPhrase{
 	{`om\s+(?:half|kwart)(?:\s+(?:voor|over))?(?:\s+[\pL\pN]+)?`, dutchUnclear},
 	{`(?:volgende|komende)\s+(?:week|maand)|(?:dit|volgend|komend)\s+weekend|straks|later`, dutchUnclear},
 	{`om\s+[0-9]{1,2}(?:[:.][0-9]{2})?(?:\s*(?:uur|u))?(?:\s+['’]s\s+(?:ochtends|morgens|middags|avonds))?`, dutchClock},
-	{`over\s+(?:[0-9]{1,6}|een)\s+(?:seconden?|minuten|minuut|uur|dagen|dag|weken|week)`, dutchDelay},
+	{`over\s+(?:een\s+half\s+uur(?:tje)?|een\s+kwartier(?:tje)?|anderhalf\s+uur|(?:[0-9]{1,6}|een)\s+(?:seconden?|minuten|minuut|uur|dagen|dag|weken|week))`, dutchDelay},
 	{`(?:op\s+)?[0-9]{1,2}\s+` + dutchMonth + `(?:\s+[0-9]{4})?`, dutchDate},
 	{`(?:(?:op|elke|iedere|volgende|aanstaande)\s+)?` + dutchWeekday, dutchDate},
 	{`elke\s+dag|iedere\s+dag|dagelijks|vandaag|overmorgen|morgenochtend|morgenmiddag|morgenavond|vanmorgen|vanochtend|vanmiddag|vanavond|morgen`, dutchDate},
 }
+
+var dutchTiming = compileDutchTiming()
+
+func compileDutchTiming() *regexp.Regexp {
+	patterns := make([]string, len(dutchPhrases))
+	for i, phrase := range dutchPhrases {
+		patterns[i] = phrase.pattern
+	}
+	return regexp.MustCompile(`(?i)(?:^|\s)(?:` + strings.Join(patterns, "|") + `)(?:$|[\s,.!])`)
+}
+
+// DutchTimed reports whether a Dutch timing phrase occurs anywhere in the
+// text, so that a caller does not save a timed request as an undated one.
+func DutchTimed(text string) bool { return dutchTiming.MatchString(text) }
 
 var dutchLeading, dutchTrailing = compileDutchPhrases()
 
@@ -68,6 +87,10 @@ func (s *dutchSchedule) add(kind int, phrase string) {
 	case dutchUnclear:
 		s.unclear = true
 	case dutchDelay:
+		if delay, ok := dutchSpokenDelays[strings.Join(words[1:], " ")]; ok {
+			s.delay = delay
+			return
+		}
 		number := words[1]
 		if number == "een" {
 			number = "1"
@@ -157,8 +180,12 @@ func parseDutch(rest string, now time.Time, zoneName string) (Draft, error) {
 	var when dutchSchedule
 	text := dutchPolite.ReplaceAllString(strings.TrimRight(rest, ".! "), "")
 	text = when.take(text, dutchLeading)
-	text = text[len(dutchConnector.FindString(text)):]
-	title := when.take(text, dutchTrailing)
+	connector := dutchConnector.FindString(text)
+	title := when.take(text[len(connector):], dutchTrailing)
+	// "De was" is the laundry; without its article the title reads as a verb.
+	if strings.EqualFold(title, "was") && strings.HasSuffix(strings.ToLower(connector), "de ") {
+		title = "de " + title
+	}
 	spec, clear := when.spec()
 	if clear {
 		return schedule(title, NormalizeSchedule(spec), now, zoneName)

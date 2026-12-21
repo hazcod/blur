@@ -12,10 +12,18 @@ import (
 var spokenNumber = map[string]int{"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "forty-five": 45, "sixty": 60}
 var bareDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}(?:\s|$)`)
 
+// Delays said as a phrase rather than as a number and a unit.
+const spokenDelayPattern = `in (?:half an hour|a quarter of an hour|an hour and a half|an hour)`
+
+var spokenDelays = map[string]string{"in half an hour": "in 30 minutes", "in a quarter of an hour": "in 15 minutes", "in an hour and a half": "in 90 minutes", "in an hour": "in 1 hour"}
+
 // NormalizeSchedule converts equivalent explicit words only. Calendar default
 // times are resolved by Parse, never inserted into the original scheduling span.
 func NormalizeSchedule(spec string) string {
 	spec = strings.TrimSpace(spec)
+	if delay, ok := spokenDelays[strings.ToLower(strings.Join(strings.Fields(spec), " "))]; ok {
+		return delay
+	}
 	spec = punctuatedMeridiem.ReplaceAllString(spec, "${1}m")
 	fields := strings.Fields(spec)
 	for n, word := range fields {
