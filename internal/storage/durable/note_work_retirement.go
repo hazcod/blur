@@ -71,6 +71,26 @@ func (s *Store) wakeNoteWorkRetirement() {
 // drainNoteWorkRetirement performs one bounded, resumable transaction. A
 // source's marker is removed only after every old receipt is gone.
 func (s *Store) drainNoteWorkRetirement(ctx context.Context) (bool, error) {
+	// An idle queue is the common case at every open and after every note
+	// save. Establish it with a read: a write transaction holds the
+	// publication lock, and an Ask or Search that begins while it is held is
+	// rejected as changing memory. A marker committed after this read wakes
+	// the worker again once its transaction returns.
+	pending := false
+	if err := s.view(ctx, func(reader bolt.Reader) error {
+		entries, more, err := reader.Scan([]byte{noteWorkRetiredGroup, noteWorkRetiredKind}, nil, 1, 1024)
+		if err != nil {
+			return mapStorePhysicalError(err)
+		}
+		defer clearBoltEntries(entries)
+		if len(entries) == 0 && more {
+			return ErrCorrupt
+		}
+		pending = len(entries) > 0
+		return nil
+	}); err != nil || !pending {
+		return false, err
+	}
 	found := false
 	err := s.Update(ctx, func(tx *Tx) error {
 		tx.mu.Lock()
