@@ -1,5 +1,35 @@
 # Goldfish local architecture inspection
 
+## Installed version check (2026-12-21)
+
+The installed bundle identifies itself as 0.1.79. The app was not running and
+was not started for this check, so no tool was called and no current-version
+behaviour was compared. Three things changed in what can be seen from outside:
+
+- The local database is encrypted at rest. `goldfish.db` (about 1.14 GB) no
+  longer starts with the SQLite header, and `goldfish.db.cipher` and
+  `goldfish.db.recovery` files sit next to it. Neither file was opened and no
+  decryption was attempted. The schema and row observations below date from
+  0.1.69 to 0.1.71 and can no longer be refreshed by reading the file.
+- The bundle has a fourth executable, `goldfish-diarize`, next to the app,
+  `goldfish_d` and `goldfish-mcp`. The name points at speaker separation for
+  recordings; what it does was not observed.
+- The MCP server lists 17 tools. Blur lists 13.
+
+| Goldfish 0.1.79 tool | Blur |
+| --- | --- |
+| `search_memory`, `get_snapshots`, `get_recent_activity`, `get_working_memory`, `get_chronicle`, `search_wiki`, `get_wiki_page`, `list_wiki`, `get_promises`, `get_time_report`, `read_session` | Same names. Argument and result shapes were not compared again in this check. |
+| `get_work_context` (what the person owes and is working on now) | No single tool. `list_tasks` and `get_promises` return explicit tasks, reminders and open loops. |
+| `get_attention_context` (messages and coming meetings that need attention) | No equivalent. |
+| `get_memory_facts` (what is known about the person, with dates, including what no longer holds) | No equivalent. Library facts are read through `get_wiki_page`. |
+| `get_nudge_history` (what the app itself sent the person before) | No equivalent. |
+| `get_wiki_article` (one person, project or topic written out as an article) | No equivalent. `get_wiki_page` returns the structured entry. |
+| `list_time_rules` | No equivalent. Classification rules exist in `internal/activity` without a read tool. |
+| none | `get_chronicles` (several periods in one call) and `list_tasks`. |
+
+With the store encrypted and the app closed, the tool list is the only current
+evidence. A behavioural comparison against 0.1.79 needs the app running.
+
 ## Installed version check (2026-11-29)
 
 The installed bundle identifies itself as 0.1.71. Read-only inspection of its
@@ -826,3 +856,47 @@ guard. Native failure or cancellation before journal admission preserves the
 source. Targeted reminder cleanup authenticates current source/revision authority
 without exposing captured text and preserves unrelated pending and delivered
 notices. The actual erasure journal then drains every accepted part and derivative.
+
+## Answering while memory is being written (2026-12-21)
+
+Capture writes continuously, so a question is almost always answered while
+something is being saved. Four causes made the answer fail with "Memory changed
+or is busy. Try your question again in a moment."
+
+1. The worker that retires old note work opened a write transaction at every
+   store open and after every note save, also with nothing to retire. A question
+   that began during it was rejected. This regression dates from 30 November
+   and failed tests on `main`. An idle queue is now established with a read.
+2. Answers that total tracked time, read a whole page or draw on a recording
+   were tied to every committed write, so one screen capture rejected them. They
+   now use an answer-scoped read. It stays valid through the fixed append entry
+   points the store already certifies as unable to change an existing source, a
+   correction or committed activity (a new capture, a staged activity segment,
+   the question's own history record), and through none of them when the append
+   touches the recording archive. Erasure, corrections, activity commits,
+   recording changes, index batches and store closure still reject the read.
+3. A question that began while a write was in flight started on a read it could
+   never publish. It now waits for the write, within one budget of 750 ms per
+   question.
+4. A change that crosses a question invalidates that read only. The question is
+   read again from settled memory, at most three times. A crossed read is never
+   published; the person sees the error only when memory does not settle.
+
+A probe asked eight kinds of question twelve times each through the production
+path:
+
+| Writes during the question | Answered before | Answered now |
+| --- | --- | --- |
+| None | not recorded | 96 of 96 |
+| A screen capture every 50 ms | 44 to 46 of 60 | 96 of 96 |
+| A capture and an index batch every 5 ms | not measured | 88 of 96 |
+
+The eight remaining failures are the whole-page summary at about 200 writes a
+second, a rate capture does not reach. The earlier runs asked 60 questions, so
+the totals differ.
+
+Remaining limit: a dense stream of writes that are not safe appends, such as a
+bulk re-index, a long correction or an erasure, can outlast three reads. The
+answer is then withheld with the message above; it is never built from a read
+that a change crossed. Removing this limit needs either validation of the exact
+records an answer read, or background work that yields to a question.

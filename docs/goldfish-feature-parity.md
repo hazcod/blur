@@ -1,10 +1,16 @@
 # Observable Goldfish feature parity
 
 This checklist is based on Goldfish 0.1.70's installed app manual and static
-binary strings, with Blur's implementation status maintained through 2026-11-22 on `main`. It tracks
+binary strings, with Blur's implementation status maintained through 2026-12-22 on `main`. It tracks
 observable feature areas rather than asserting internal source-code parity.
 The stripped Goldfish binaries do not expose enough information to reconstruct
 every ranking rule, model prompt, or runtime edge case.
+
+The installed Goldfish is now 0.1.79. Its store is encrypted and the app was
+closed, so nothing below was compared against that version; only its tool list
+was read. See [the installed version check](goldfish-local-architecture.md#installed-version-check-2026-12-21).
+The state of recall and what is still missing are in
+[Recall and Ask status](#recall-and-ask-status-2026-12-22) at the end.
 
 Live basic acceptance on 2026-11-22 used disposable local content in the
 canonical installed app. TextEdit capture was found in Search and opened with
@@ -57,7 +63,7 @@ status.
 | Area | Goldfish evidence | Blur status |
 | --- | --- | --- |
 | Background desktop capture | App manual and daemon capture strings | Implemented for macOS. Any non-empty sanitized text qualifies on native, browser and local write paths, including short commands and single-code-point text; blank text is excluded for every app. Privacy, sensitive-field and authorization gates remain authoritative. Repeated sightings of identical content update a per-source sighting count and last-seen time (legacy sources derive both from their sighting chain once), exposed on `get_snapshots`, `get_working_memory` and `read_session`. Each capture also records a focused-element breadcrumb (role, name, up to three ancestor names; never the element's value, nothing for secure fields, redacted and bounded, dropped rather than failing a capture) exposed on the same three reads; the live Accessibility path is unverified until native acceptance. Remaining: learned boilerplate stripping / normalized body text, native acceptance and cross-app coverage validation. |
-| Search and assistant recall | MCP search, recent activity, working memory, chronicles, Wiki and full snapshots | A recall scenario harness (`internal/client/scenario_recall_test.go`, 15 natural-language scenarios × no-model and fake-generator modes over a realistic multi-app, multi-day corpus) drives the real Ask pipeline and the MCP reads. Native Ask now routes recency ("what was I just working on", one widening to 6 h), day parts ("yesterday afternoon"), conversation recaps with a person, speaker questions ("what did Dima say about…"), pronoun follow-ups anchored to previously cited sources, and stored-location questions ("where is … stored again?"), all model-free; whole-page requests answer extractively without a model. `get_working_memory`, `get_recent_activity`, `search_memory`, `get_snapshots`, `read_session`, `get_chronicle` (hour/day/week/month/year) are exposed over MCP. Captures now carry the window title (redacted, ≤ 256 bytes, indexed with weight 2 and shown as `window_title` on reads), and tokens fold diacritics and trailing possessives so "résumé"/"resume" and "Dima's"/"Dima" match; existing stores re-index in the background and report `indexing_pending` until done. Lookups now add majority-term matches ranked entity-first (messaging-app boost for speech-verb questions, matched terms, term rarity, recency), demote sign-in chrome before truncation unless the question is about a login page, and pack multi-day recaps chronologically with one item per day first; partial matches are flagged and the no-model answer says "closest matches". All 30 recall harness runs pass. The native Search page and MCP `search_memory` now share one ranked core: all-terms matches first, then majority-term "closest matches" flagged as relaxed, ranked by matched terms, term rarity, term closeness and recency; day/week/month/year rollups and hour recaps that match the query appear as summary rows (`chronicle:day:…`, at most 5, with source samples); rows carry 240-byte match-centred excerpts, window titles, sighting counts and matched terms; `search_memory` returns up to 30 rows (default 20) inside 16 KiB by shortening excerpts before dropping rows, and its description tells hosts to open `get_snapshots` before quoting; the optional meaning step runs only when the exact core is empty or the query is natural language and can only append. The search harness (9 queries across both surfaces) passes. Accent folding covers index, queries, planner, passage selection and meeting recall. Inferred Library names now have a keyed, encrypted folded-name posting index: ASCII questions find accented and decomposed stored names, contexts remain separate, old entries backfill through the model-free indexing worker, and Ask reports pending coverage. App/domain scope is applied before the eligible-result cap so unrelated same-name contexts cannot hide a requested correction; omitted contexts are reported. Recognized Find/Search/Look up/Pull up commands and stored-record location questions keep lookup intent after source deletion and abstain without a model; explicit general mode stays separate. Clear event-time questions now use content date cues instead of capture-date windows; observation clauses retain independent capture scope and provenance. Date continuations preserve numeric/month topic names, including through app refinements and answer shortening. Numbered topic pairs now rank local phrase support before broad token/app/recency boosts across Ask, Search and MCP; unverified relationships are closest matches, and incomplete candidate support is reported. Bare/entity lookup and mixed quoted qualifiers retain the cues. General event extraction and semantic ID resolution remain open. Dynamic stateful journey testing now mutates real encrypted memory and action histories; see [coverage boundaries](dynamic-memory-scenarios.md). Remaining: no vector index over Library pages (raw captures stay lexical, as in Goldfish, but Goldfish adds Wiki vectors); lowercase-name entity detection. Old published capture tokens now migrate through a bounded, restart-safe cursor and per-part proof removal/rebuild. Original payload ciphertext, publication/source identities and visit provenance remain intact; cited parts stay readable and deletable between every work quantum, and pending coverage is reported. |
+| Search and assistant recall | MCP search, recent activity, working memory, chronicles, Wiki and full snapshots | A recall scenario harness (`internal/client/scenario_recall_test.go` and `scenario_everyday_recall_test.go`, 64 natural-language scenarios × no-model and fake-generator modes over a realistic multi-app, multi-day corpus of work and everyday content; 15 scenarios until 2026-12-21) drives the real Ask pipeline and the MCP reads. Native Ask now routes recency ("what was I just working on", one widening to 6 h), day parts ("yesterday afternoon"), conversation recaps with a person, speaker questions ("what did Dima say about…"), pronoun follow-ups anchored to previously cited sources, and stored-location questions ("where is … stored again?"), all model-free; whole-page requests answer extractively without a model. `get_working_memory`, `get_recent_activity`, `search_memory`, `get_snapshots`, `read_session`, `get_chronicle` (hour/day/week/month/year) are exposed over MCP. Captures now carry the window title (redacted, ≤ 256 bytes, indexed with weight 2 and shown as `window_title` on reads), and tokens fold diacritics and trailing possessives so "résumé"/"resume" and "Dima's"/"Dima" match; existing stores re-index in the background and report `indexing_pending` until done. Lookups now add majority-term matches ranked entity-first (messaging-app boost for speech-verb questions, matched terms, term rarity, recency), demote sign-in chrome before truncation unless the question is about a login page, and pack multi-day recaps chronologically with one item per day first; partial matches are flagged and the no-model answer says "closest matches". All 128 recall harness runs pass (30 until 2026-12-21). The native Search page and MCP `search_memory` now share one ranked core: all-terms matches first, then majority-term "closest matches" flagged as relaxed, ranked by matched terms, term rarity, term closeness and recency; day/week/month/year rollups and hour recaps that match the query appear as summary rows (`chronicle:day:…`, at most 5, with source samples); rows carry 240-byte match-centred excerpts, window titles, sighting counts and matched terms; `search_memory` returns up to 30 rows (default 20) inside 16 KiB by shortening excerpts before dropping rows, and its description tells hosts to open `get_snapshots` before quoting; the optional meaning step runs only when the exact core is empty or the query is natural language and can only append. The search harness (9 queries across both surfaces) passes. Accent folding covers index, queries, planner, passage selection and meeting recall. Inferred Library names now have a keyed, encrypted folded-name posting index: ASCII questions find accented and decomposed stored names, contexts remain separate, old entries backfill through the model-free indexing worker, and Ask reports pending coverage. App/domain scope is applied before the eligible-result cap so unrelated same-name contexts cannot hide a requested correction; omitted contexts are reported. Recognized Find/Search/Look up/Pull up commands and stored-record location questions keep lookup intent after source deletion and abstain without a model; explicit general mode stays separate. Clear event-time questions now use content date cues instead of capture-date windows; observation clauses retain independent capture scope and provenance. Date continuations preserve numeric/month topic names, including through app refinements and answer shortening. Numbered topic pairs now rank local phrase support before broad token/app/recency boosts across Ask, Search and MCP; unverified relationships are closest matches, and incomplete candidate support is reported. Bare/entity lookup and mixed quoted qualifiers retain the cues. General event extraction and semantic ID resolution remain open. Dynamic stateful journey testing now mutates real encrypted memory and action histories; see [coverage boundaries](dynamic-memory-scenarios.md). Remaining: no vector index over Library pages (raw captures stay lexical, as in Goldfish, but Goldfish adds Wiki vectors); lowercase-name entity detection. Old published capture tokens now migrate through a bounded, restart-safe cursor and per-part proof removal/rebuild. Original payload ciphertext, publication/source identities and visit provenance remain intact; cited parts stay readable and deletable between every work quantum, and pending coverage is reported. |
 | Original evidence | Full snapshot retrieval after excerpt search | `get_snapshots` reads verified local sources in UTF-8-safe pages, with multipart provenance |
 | Time and activity | Timeline, time reports, chronicle at hour/day/week/month/year levels | Stored, source-linked day and ISO-week rollups are generated from hour recaps, months from days and years from months, by the local background provider only (dirty-tracked, regenerated on input change, cleared and fenced when a cited or input source is erased, never served without source IDs); native recap questions prefer them for whole days, weeks, months and years; `get_chronicle` accepts `level` and `period`; `get_recent_activity`, `get_working_memory`, `read_session` and `get_time_report` (tracked foreground time by app/domain, not rules) are exposed. Month/year recap questions prefer stored calendar parents and retain a disclosed bounded fallback (eight distributed windows, at most eight raw originals, scopes up to 400 days). All four levels use an encrypted historical queue with restart-safe bounded backfill and zone rebasing; compatible version-2 discovery revisits completed day/week history. Higher levels wait for discovery/clean children and receive reserved generation opportunities under hot day changes, within six total model calls. All overlapping calendar ancestors invalidate atomically, including fractional-offset New Year boundaries. Input receipts now bind source/child identity, coverage limits survive Ask/Search/MCP, erased rollup generations are epoch-fenced, and fractional-midnight hours are excluded. Exact tracked time supports up to 400 local dates through bounded metadata reads across native Ask, Time and MCP; unknown engine gaps and Blur are excluded, durations are accumulated before rounding, and queued results retain committed-read guards. New source reverse links use bounded source/year leaves with an adaptive fixed-ceiling directory; old arrays stay readable. Input erasure clears public recap fields immediately while encrypted reverse obligations drain in bounded batches. Persisted recap-erasure intent and a closing epoch fence publication across interruptions; model-free storage maintenance finishes pending erasure even without an AI worker. MCP and native Search preserve per-summary coverage limits, and native Ask labels calendar periods and supporting-source counts. Native recap cards now page current saved originals, with bounded previews, one full expansion, provenance-bound continuation and queued-publication fences against durable writes and deletion. Month/year native Search and MCP now use bounded complete scope queries, including optional meaning retrieval, with durable committed-write fences and preserved visit dates. Remaining: rule-based project time, a time-rules UI, live native acceptance. |
 | Entity memory | Wiki, aliases, facts, relations, memory map | `search_wiki`, `get_wiki_page` and `list_wiki` expose bounded Library entries with aliases, source-linked facts and open loops; automatic enrichment proposes entities in the background when a local model is configured. Remaining: graph relations/memory map, lowercase-name entity detection in the planner, dated-fact supersession is modelled but not written by any job. |
@@ -103,3 +109,80 @@ authority and source deletion have native encrypted-store regressions and
 runtime journey coverage. This is bounded request grammar; general Dutch and
 multilingual semantics, Dutch creation and generated-answer acceptance remain
 open.
+
+## Recall and Ask status (2026-12-22)
+
+Blur has to answer the way people type: lowercase names, plurals, "my
+doctor's appointment", Dutch, and questions about family and errands next to
+questions about work. The scenario corpus gained everyday content (chats with
+family, a school letter, an energy bill, a hotel booking, a recipe, a shopping
+list, a parcel, a doctor's appointment) and lookalikes (Jen and Jens, Mark and
+a mail "marked as read", a wedding and a calendar showing "Wed 4 Nov"). Every
+scenario runs twice: with no model, and with a stand-in generator that returns
+what it was given.
+
+| Harness | What it drives | Result |
+| --- | --- | --- |
+| `TestRecallScenario` | 64 questions through the real Ask pipeline, in both modes | 128 of 128 pass |
+| `TestEntryRoutingScenario` | 30 lines typed into the quick panel with no model: question, note, task or reminder | 30 of 30 pass |
+| `TestSearchScenario` | 9 queries on the native Search page and MCP `search_memory` | 9 of 9 pass |
+| `TestRecallScenarioMCPReadTools` | 4 MCP reads over the same corpus | 4 of 4 pass |
+
+What a question does now, all without a model:
+
+- **Finds the source by its words.** A word is also matched in its other
+  spellings ("invoices" finds "invoice", "picks" finds "pick up"). The words as
+  typed are searched first; another spelling is used only when no source holds
+  every typed word, and never when that spelling is a different word ("jen" does
+  not find Jens, "cans" does not find "can"). Generic words ("need", "thing",
+  "date") and Dutch function words do not count as topic words. A name in a chat
+  window's title decides whose conversation is meant, and a contact listed in
+  another chat's sidebar does not count as a match.
+- **Understands when.** Weekends, a clock time on a named day, "which apps did I
+  use today", recaps of several days shared between those days. A question that
+  asks when ("when is the retest", "what's the retest date") leads with the
+  source whose matching lines name a day or a time. A question about an app
+  that was not used today ("what did I work on in the terminal") shows the last
+  day it was used, within 14 days, and says which day.
+- **Shows the lines that answer.** A quoted passage is the matching lines with
+  the speaker or heading above them, at most 768 bytes, under a header that says
+  where and when: `Mail · Your energy bill for October · Thu 12 Nov, 07:45`. Notes
+  and voice notes are labelled as such. A question that only names a document
+  ("what does the school letter say", "what's on my shopping list") shows the
+  document from below its heading.
+- **Says what it did not find.** When memory holds nothing and no model is set
+  up, the answer says so in plain words and where a model can be turned on, and
+  cites nothing. The notice under an answer distinguishes "shows the matching
+  lines, not all of its text" from evidence that is missing.
+- **Answers while capture is writing.** See
+  [Answering while memory is being written](goldfish-local-architecture.md#answering-while-memory-is-being-written-2026-12-21).
+
+### Remaining gaps
+
+These were observed and are not fixed. None of them is hidden by a passing
+scenario.
+
+- **No comparison against Goldfish 0.1.79.** Its store is encrypted and the app
+  was closed. Blur's behaviour was matched to what was observed of 0.1.69 to
+  0.1.71 and to its tool descriptions. Six Goldfish MCP tools have no Blur
+  equivalent (`get_work_context`, `get_attention_context`, `get_memory_facts`,
+  `get_nudge_history`, `get_wiki_article`, `list_time_rules`).
+- **Different words than the source.** "what do I need to buy" does not find a
+  note titled "Shopping list", and a Dutch question does not find English
+  content ("hoeveel is mijn energiefactuur" against "energy bill"). Both need
+  search by meaning, which is optional and was not part of these runs.
+- **A typed word that exists hides its other spellings.** When "invoice" is in
+  memory, a source that only says "invoices" is not added to the answer.
+- **Recaps quote whole windows.** A recap of a day or of an app shows each
+  capture with its menus and sidebars. Only lookups are cut to the matching
+  lines. A passage found by meaning can start in the middle of a line, and a
+  chat passage can end with the input box's "Type a message".
+- **When-ranking reads English and Dutch only**, and only the lines that would
+  be quoted. A date that stands further from the matching line is not seen.
+- **The app fallback looks back 14 days.** An app last used before that gets
+  "Nothing saved from … today or in the 14 days before".
+- **Dense background writes.** A bulk re-index, a long correction or an erasure
+  can outlast the three reads an answer gets; the answer is then withheld.
+- **Not checked by eye.** The interface was not opened or looked at in this
+  pass: building the app does not include running it. Microphone capture,
+  notification delivery and browser capture remain unverified, as above.
