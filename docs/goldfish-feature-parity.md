@@ -180,9 +180,9 @@ scenario.
   search by meaning, which is optional and was not part of these runs.
 - **A typed word that exists hides its other spellings.** When "invoice" is in
   memory, a source that only says "invoices" is not added to the answer.
-- **Recaps quote whole windows.** A recap of a day or of an app shows each
-  capture with its menus and sidebars. Only lookups are cut to the matching
-  lines. A passage found by meaning can start in the middle of a line, and a
+- **Recaps quote whole windows.** A recap of a day or of an app that has no
+  stored hour or day summary to draw on shows each capture with its menus and
+  sidebars. Only lookups are cut to the matching lines. A passage found by meaning can start in the middle of a line, and a
   chat passage can end with the input box's "Type a message".
 - **When-ranking reads English and Dutch only**, and only the lines that would
   be quoted. A date that stands further from the matching line is not seen.
