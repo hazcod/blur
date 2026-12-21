@@ -80,3 +80,24 @@ func timeScenarios() []recallScenario {
 		{name: "apps-today", question: "which apps did I use today", answerHas: []string{"Orion", "Notion"}, answerLacks: []string{"Saved passages"}},
 	}
 }
+
+// precisionScenarios check that matching a word in another spelling does not
+// bring in a different person or a different word.
+func precisionScenarios() []recallScenario {
+	return []recallScenario{
+		{name: "mark-said", question: "what did mark say", lead: "wa-mark-bbq", mustNotCite: []string{"mail-digest", "wa-jen-gym", "wa-jens-car"}},
+		{name: "mark-barbecue", question: "when is the barbecue with mark", mustCite: []string{"wa-mark-bbq"}, mustNotCite: []string{"mail-digest"},
+			answerHas: []string{"Sunday 29 November"}},
+		{name: "jens-said", question: "what did jens say", lead: "wa-jens-car", mustNotCite: []string{"wa-jen-gym"}},
+		{name: "jen-said", question: "what did jen say", lead: "wa-jen-gym", mustNotCite: []string{"wa-jens-car"}},
+		{name: "wedding-when", question: "when is the wedding", mustCite: []string{"safari-wedding"}, mustNotCite: []string{"calendar-week"},
+			answerHas: []string{"Saturday 12 June 2027"}},
+		{name: "car-ready", question: "when is the car ready", lead: "wa-jens-car"},
+		// No saved source says "cans" or "news". "can" and "new" are other
+		// words, not other spellings.
+		{name: "cans-none", question: "what about the cans", insufficient: true, generalWithModel: true, mustNotCite: []string{"any"},
+			answerHas: []string{"find that in your saved memory", "Settings"}},
+		{name: "news-none", question: "any news?", insufficient: true, generalWithModel: true, mustNotCite: []string{"any"},
+			answerHas: []string{"find that in your saved memory"}},
+	}
+}

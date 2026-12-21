@@ -46,6 +46,7 @@ type scenarioOutcome struct {
 	// answer is the text Blur wrote without a model; empty in other modes.
 	answer       string
 	insufficient bool
+	general      bool // answered from the model's own knowledge, not from memory
 	diagnosis    string
 	err          error
 	notes        []string // extra failure reasons from custom checks
@@ -61,6 +62,10 @@ type recallScenario struct {
 	minCite      int
 	mustNotCite  []string // labels, "prefix*" globs, or "any"
 	insufficient bool
+	// generalWithModel marks a question that is not about the person: with a
+	// model it is answered from general knowledge, without one Blur says that
+	// memory holds nothing on it.
+	generalWithModel bool
 	// lead is a label or "prefix*" glob the first shown source must match.
 	lead string
 	// answerHas and answerLacks are checked against the answer Blur writes
@@ -187,8 +192,9 @@ func (s recallScenario) evaluate(c *scenarioCorpus, out scenarioOutcome) []strin
 	if out.err != nil {
 		return append(problems, "error: "+out.err.Error())
 	}
-	if out.insufficient != s.insufficient {
-		problems = append(problems, fmt.Sprintf("insufficient=%t, want %t", out.insufficient, s.insufficient))
+	// A question memory cannot answer is passed to the model when there is one.
+	if want := s.insufficient && !(s.generalWithModel && out.general); out.insufficient != want {
+		problems = append(problems, fmt.Sprintf("insufficient=%t, want %t", out.insufficient, want))
 	}
 	for _, pattern := range s.mustNotCite {
 		if pattern == "any" {
@@ -332,7 +338,7 @@ func taskCreateListScenario(ctx context.Context, c *scenarioCorpus) scenarioOutc
 func TestRecallScenario(t *testing.T) {
 	corpus := newScenarioCorpus(t)
 	ctx := context.Background()
-	scenarios := slices.Concat(recallScenarios(), findingScenarios(), readingScenarios(), timeScenarios())
+	scenarios := slices.Concat(recallScenarios(), findingScenarios(), readingScenarios(), timeScenarios(), precisionScenarios())
 	byName := map[string]recallScenario{}
 	for _, s := range scenarios {
 		byName[s.name] = s
@@ -368,6 +374,7 @@ func TestRecallScenario(t *testing.T) {
 							out.answer = result.Answer.Text
 						}
 						out.insufficient = result.Answer.InsufficientEvidence
+						out.general = result.General
 						out.diagnosis = corpus.diagnosis(ctx, result) + " answer=" + fmt.Sprintf("%q", firstBytes(result.Answer.Text, 160))
 					}
 				}

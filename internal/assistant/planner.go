@@ -113,6 +113,30 @@ var genericWords = map[string]struct{}{
 	"thing": {}, "things": {}, "last": {},
 }
 
+// otherWords are words in their own right that an inflection rule can reach
+// from a different word: "news" is not several of "new", and a wedding has
+// nothing to do with "Wed 4 Nov".
+var otherWords = map[string]struct{}{
+	"new": {}, "even": {}, "one": {}, "our": {}, "her": {}, "you": {},
+	"mon": {}, "tue": {}, "wed": {}, "thu": {}, "fri": {}, "sat": {}, "sun": {},
+	"jan": {}, "feb": {}, "mar": {}, "apr": {}, "jun": {}, "jul": {}, "aug": {}, "sep": {}, "oct": {}, "nov": {}, "dec": {},
+	"mrt": {}, "mei": {}, "okt": {},
+}
+
+// TopicWord reports whether a folded word can say what a question is about.
+// Question grammar, function words, generic verbs and calendar words cannot,
+// so none of them may stand in for another spelling of a word the person
+// typed: "cans" must not find every source that says "can".
+func TopicWord(word string) bool {
+	for _, words := range []map[string]struct{}{questionStopWords, planStopWords, genericWords, otherWords} {
+		if _, found := words[word]; found {
+			return false
+		}
+	}
+	_, day := weekdayWords[word]
+	return !day
+}
+
 // dropGenericTerms removes generic words when a topic word remains. A word
 // capitalised inside the question is a name ("Will"), not grammar.
 func dropGenericTerms(question string, terms []string) []string {

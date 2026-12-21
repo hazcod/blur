@@ -18,6 +18,10 @@ var (
 	ErrTokenBudget    = errors.New("assistant: model context budget exceeded")
 )
 
+// beyondMemoryCopy follows a nothing-found answer when no model is set up:
+// only a model can answer what saved memory does not hold.
+const beyondMemoryCopy = "For questions that go beyond your own memory, turn on a model in Settings → AI."
+
 type Retriever interface {
 	Retrieve(context.Context, string) ([]Evidence, error)
 }
@@ -322,6 +326,10 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 		}
 	}
 	var resolvedRetrieval *Retrieval
+	// missed is the memory search that found nothing for probed, the reading of
+	// the question as one about saved memory.
+	var probed Plan
+	var missed *Retrieval
 	// Names and factual questions can refer to saved memory without
 	// containing a pronoun such as "my". Resolve that ambiguity locally before
 	// treating the question as general. Explicit general mode bypasses this.
@@ -338,6 +346,8 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 				}
 				if len(found.Evidence) > 0 || found.Diagnosis.IndexingPending {
 					plan, resolvedRetrieval = candidate, &found
+				} else {
+					probed, missed = candidate, &found
 				}
 			}
 		}
@@ -359,6 +369,12 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 	personalFactCount = len(personal.Facts)
 	if plan.Kind == KindGeneral {
 		if s.generator == nil || s.counter == nil {
+			if missed != nil {
+				// Memory was searched and holds nothing on this. Saying so
+				// helps more than an error about a missing model.
+				return Result{Answer: Answer{Text: EmptyAnswerText(probed, missed.Diagnosis) + " " + beyondMemoryCopy, InsufficientEvidence: true}, Direct: true, Plan: probed,
+					CoverageLimited: missed.Diagnosis.SemanticIssue != "" || missed.Diagnosis.LibraryRecallLimited}, nil
+			}
 			return Result{}, ErrAskUnavailable
 		}
 		var conversation []Turn

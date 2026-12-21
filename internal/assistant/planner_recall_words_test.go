@@ -62,3 +62,16 @@ func TestPossessiveDetailGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestTopicWordRejectsWordsThatSayNothingAboutAQuestion(t *testing.T) {
+	for _, word := range []string{"can", "will", "new", "wed", "nov", "the", "what", "need", "friday", "wat", "een"} {
+		if TopicWord(word) {
+			t.Errorf("TopicWord(%q) = true, want false", word)
+		}
+	}
+	for _, word := range []string{"invoice", "pick", "pdf", "tandarts", "retest", "mark"} {
+		if !TopicWord(word) {
+			t.Errorf("TopicWord(%q) = false, want true", word)
+		}
+	}
+}

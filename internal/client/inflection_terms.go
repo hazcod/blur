@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/search"
@@ -78,7 +79,9 @@ func (c *Client) termSpellings(ctx context.Context, plan assistant.Plan, filters
 	}
 	for i, term := range terms {
 		for _, variant := range search.InflectionVariants(term) {
-			if slices.Contains(terms, variant) {
+			// A function word that happens to be an inflection away is found
+			// in every source and says nothing about this term.
+			if slices.Contains(terms, variant) || !assistant.TopicWord(variant) {
 				continue
 			}
 			hits, _, ok, err := r.probe(ctx, scope, []string{variant}, 1, compoundProbeRows)
@@ -144,6 +147,40 @@ func spellingQueries(spellings [][]string) []spellingQuery {
 		out = append(out, build(func(i int) string { return spellings[i][min(1, len(spellings[i])-1)] }))
 	}
 	return out
+}
+
+// typedFirstSpellings keeps, for every word a saved source holds as typed, that
+// spelling alone. A word no source holds as typed keeps all its spellings: none
+// of them is the person's own.
+func typedFirstSpellings(spellings [][]string, terms []string) [][]string {
+	out := make([][]string, len(spellings))
+	for i, words := range spellings {
+		if i < len(terms) && len(words) > 0 && words[0] == terms[i] {
+			out[i] = words[:1]
+		} else {
+			out[i] = words
+		}
+	}
+	return out
+}
+
+// typedFirstQueries lists the term sets to search in order. The first widened
+// queries use the words as typed; the rest respell them and are for the case
+// that no source holds every typed word.
+func typedFirstQueries(spellings [][]string, terms []string) (queries []spellingQuery, widened int) {
+	queries = spellingQueries(typedFirstSpellings(spellings, terms))
+	widened = len(queries)
+	seen := map[string]bool{}
+	for _, query := range queries {
+		seen[strings.Join(query.terms, "\x00")] = true
+	}
+	for _, query := range spellingQueries(spellings) {
+		if key := strings.Join(query.terms, "\x00"); !seen[key] && len(queries) < spellingMaxQueries {
+			seen[key] = true
+			queries = append(queries, query)
+		}
+	}
+	return queries, widened
 }
 
 // addSpellingHit records one query's hit under the question's own match bits.

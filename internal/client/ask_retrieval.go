@@ -1005,7 +1005,18 @@ func (c *Client) planSearchCandidatesWithExactRanking(ctx context.Context, plan 
 			presentTerms |= 1 << uint(i)
 		}
 	}
-	for queryIndex, query := range spellingQueries(spellings) {
+	// The words as typed come first. While a source holds them all, no other
+	// spelling of a typed word is consulted: "jen" must not find Jens, nor
+	// "mark" a mail "marked as read", while Jen and Mark are in memory.
+	queries, widened := typedFirstQueries(spellings, terms)
+	searched := typedFirstSpellings(spellings, terms)
+	for queryIndex, query := range queries {
+		if queryIndex == widened {
+			if len(best) > 0 {
+				break
+			}
+			searched = spellings
+		}
 		for _, f := range filters {
 			minMatches := 0
 			for pass := 0; pass < 2; pass++ {
@@ -1102,7 +1113,7 @@ func (c *Client) planSearchCandidatesWithExactRanking(ctx context.Context, plan 
 	single := !rankExactQuestions && plan.Kind == assistant.KindLookup && inflects(plan) && len(terms) == 1
 	if relaxed || single || len(plan.NumberedSubjects) > 0 {
 		var limited bool
-		merged.Hits, limited, err = c.rankLookupPool(ctx, plan, terms, spellings, merged.Hits, partial, pool)
+		merged.Hits, limited, err = c.rankLookupPool(ctx, plan, terms, searched, merged.Hits, partial, pool)
 		merged.CoverageLimited = merged.CoverageLimited || limited
 		if err != nil {
 			return search.ExactPage{}, err
@@ -1134,7 +1145,7 @@ func (c *Client) planSearchCandidatesWithExactRanking(ctx context.Context, plan 
 	for _, hit := range merged.Hits {
 		merged.Bytes += hit.Bytes
 	}
-	merged.MatchSpellings = append(respellings(spellings, terms), variant.words()...)
+	merged.MatchSpellings = append(respellings(searched, terms), variant.words()...)
 	return merged, nil
 }
 

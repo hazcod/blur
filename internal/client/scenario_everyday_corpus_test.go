@@ -1,6 +1,9 @@
 package client
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Everyday, non-technical memory: family chats, a bill, appointments, a
 // recipe, a booking, a shopping list. Blur serves people who never open a
@@ -55,8 +58,35 @@ func scenarioEverydayCaptures() []scenarioCapture {
 	}
 }
 
+// scenarioLookalikeCaptures holds names and words that resemble other words:
+// Mark and "marked", Jen and Jens, a wedding and "Wed 4 Nov". Matching a
+// question word in another spelling must not confuse them. They are dated two
+// weeks back, outside every period the other scenarios ask about.
+func scenarioLookalikeCaptures() []scenarioCapture {
+	chats := []string{"Mark", "Jen", "Jens", "Mama"}
+	return []scenarioCapture{
+		{label: "calendar-week", title: "Calendar - Week 45", app: "com.apple.iCal", at: "2026-11-02 08:05",
+			text: "Calendar\nFile Edit View Window Help\nDay  Week  Month  Year\nMon 2 Nov  Team sync 10:00\nTue 3 Nov  Dentist check-up 14:00\nWed 4 Nov  Car inspection 09:30\nThu 5 Nov  Padel 20:00\n"},
+		{label: "wa-mark-bbq", title: "Mark - WhatsApp", app: "net.whatsapp.WhatsApp", at: "2026-11-03 18:30",
+			text: whatsappScreen("Mark", chats,
+				"Mark  18:21", "Are you coming to the barbecue on Sunday 29 November?",
+				"You  18:25", "Yes, we will bring a salad.")},
+		{label: "mail-digest", title: "Weekly digest", app: "com.apple.mail", at: "2026-11-04 07:10",
+			text: "Mail\nFile Edit View Mailbox Message Format Window Help\nInbox\nFrom: Lumina Energy\nSubject: Weekly digest\nAll items marked as read.\nMarking a sender as VIP keeps their mail on top.\n3 new offers this week.\n"},
+		{label: "wa-jen-gym", title: "Jen - WhatsApp", app: "net.whatsapp.WhatsApp", at: "2026-11-04 20:00",
+			text: whatsappScreen("Jen", chats,
+				"Jen  19:55", "Gym at 7 tomorrow morning?",
+				"You  19:58", "Deal.")},
+		{label: "wa-jens-car", title: "Jens - WhatsApp", app: "net.whatsapp.WhatsApp", at: "2026-11-05 12:00",
+			text: whatsappScreen("Jens", chats,
+				"Jens  11:58", "The car is ready at the garage, you can collect it after 16:00.")},
+		{label: "safari-wedding", title: "Wedding invitation - Sara & Tom", app: "com.apple.Safari", domain: "saraentom.example", at: "2026-11-05 20:00",
+			text: "Sara & Tom\nOur story  Programme  Gift list  RSVP\nWedding invitation\nThe wedding takes place on Saturday 12 June 2027 at Kasteel Ter Leyen.\nPlease RSVP before 1 March.\n"},
+	}
+}
+
 // scenarioCaptures is the whole corpus: work content plus everyday content in
 // one store, as a real person's memory mixes them.
 func scenarioCaptures() []scenarioCapture {
-	return append(scenarioWorkCaptures(), scenarioEverydayCaptures()...)
+	return slices.Concat(scenarioWorkCaptures(), scenarioEverydayCaptures(), scenarioLookalikeCaptures())
 }

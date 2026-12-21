@@ -2,12 +2,10 @@ package client
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
@@ -60,8 +58,9 @@ func TestOrdinaryFactualQuestionsProbeSavedNotes(t *testing.T) {
 func TestAmbiguousScopedQuestionDoesNotUseUnrelatedRecentEvidence(t *testing.T) {
 	f := newAskFixture(t)
 	defer f.client.Close()
+	// Without a model Blur says memory holds nothing on this; it cites nothing.
 	result, err := f.client.AskMemory(context.Background(), "What is SQLite in Slack?")
-	if !errors.Is(err, assistant.ErrAskUnavailable) || len(result.Sources) != 0 {
+	if err != nil || !result.Answer.InsufficientEvidence || len(result.Sources) != 0 || len(result.Answer.SourceIDs) != 0 {
 		t.Fatal("unmatched general question picked unrelated recent Slack content", result, err)
 	}
 }
