@@ -1887,8 +1887,8 @@ func directTimeReport(report activity.ReportResult, sessionsCount int, label, su
 		return assistant.Answer{Text: subject + ": " + formatReportDuration(report.Eligible) + " " + label + ", " + strconv.Itoa(sessionsCount) + " " + sessions + "."}, true, nil
 	}
 	var apps []string
-	for _, bucket := range report.Apps {
-		if bucket.Key != "" && len(apps) < timeTopApps {
+	for _, bucket := range mostUsedApps(report) {
+		if len(apps) < timeTopApps {
 			apps = append(apps, displayAppName(bucket.Key)+" "+formatReportDuration(bucket.Duration))
 		}
 	}
@@ -1902,8 +1902,7 @@ func directTimeReport(report activity.ReportResult, sessionsCount int, label, su
 // directAppList answers "which apps did I use" from tracked foreground time,
 // most used first.
 func directAppList(report activity.ReportResult, label string) (assistant.Answer, bool, error) {
-	buckets := slices.DeleteFunc(slices.Clone(report.Apps), func(bucket activity.Bucket) bool { return bucket.Key == "" })
-	slices.SortStableFunc(buckets, func(a, b activity.Bucket) int { return cmp.Compare(b.Duration, a.Duration) })
+	buckets := mostUsedApps(report)
 	if len(buckets) == 0 {
 		return assistant.Answer{Text: "No tracked app activity is saved " + label + ".", InsufficientEvidence: true}, true, nil
 	}
@@ -1915,6 +1914,14 @@ func directAppList(report activity.ReportResult, label string) (assistant.Answer
 		apps = append(apps, strconv.Itoa(more)+" more")
 	}
 	return assistant.Answer{Text: periodOpening(label) + " you used " + strings.Join(apps, ", ") + "."}, true, nil
+}
+
+// mostUsedApps returns the named apps of a report by time spent. A report
+// lists its apps by identifier, which says nothing about where the time went.
+func mostUsedApps(report activity.ReportResult) []activity.Bucket {
+	buckets := slices.DeleteFunc(slices.Clone(report.Apps), func(bucket activity.Bucket) bool { return bucket.Key == "" })
+	slices.SortStableFunc(buckets, func(a, b activity.Bucket) int { return cmp.Compare(b.Duration, a.Duration) })
+	return buckets
 }
 
 // periodOpening turns a scope label into the words that start a sentence.
