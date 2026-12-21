@@ -40,7 +40,11 @@ func (scenarioGenerator) Generate(_ context.Context, packed assistant.PackedCont
 }
 
 type scenarioOutcome struct {
-	cited        []string
+	cited []string
+	// lead holds the labels of the first source shown to the person.
+	lead []string
+	// answer is the text Blur wrote without a model; empty in other modes.
+	answer       string
 	insufficient bool
 	diagnosis    string
 	err          error
@@ -57,6 +61,11 @@ type recallScenario struct {
 	minCite      int
 	mustNotCite  []string // labels, "prefix*" globs, or "any"
 	insufficient bool
+	// lead is a label or "prefix*" glob the first shown source must match.
+	lead string
+	// answerHas and answerLacks are checked against the answer Blur writes
+	// itself, without a model: what a person reads when no model is set up.
+	answerHas, answerLacks []string
 	// knownGap marks a confirmed, currently failing case. gapModes limits it to
 	// specific modes; empty means every mode.
 	knownGap string
@@ -210,6 +219,21 @@ func (s recallScenario) evaluate(c *scenarioCorpus, out scenarioOutcome) []strin
 			problems = append(problems, fmt.Sprintf("cited %d of required %d from %s", got, need, strings.Join(want, ",")))
 		}
 	}
+	if s.lead != "" && !slices.ContainsFunc(out.lead, func(label string) bool { return globMatch(s.lead, label) }) {
+		problems = append(problems, fmt.Sprintf("leads with %q, want %s", strings.Join(out.lead, "+"), s.lead))
+	}
+	if out.answer != "" {
+		for _, want := range s.answerHas {
+			if !strings.Contains(out.answer, want) {
+				problems = append(problems, fmt.Sprintf("answer lacks %q", want))
+			}
+		}
+		for _, banned := range s.answerLacks {
+			if strings.Contains(out.answer, banned) {
+				problems = append(problems, fmt.Sprintf("answer shows %q", banned))
+			}
+		}
+	}
 	return problems
 }
 
@@ -308,7 +332,7 @@ func taskCreateListScenario(ctx context.Context, c *scenarioCorpus) scenarioOutc
 func TestRecallScenario(t *testing.T) {
 	corpus := newScenarioCorpus(t)
 	ctx := context.Background()
-	scenarios := recallScenarios()
+	scenarios := slices.Concat(recallScenarios(), findingScenarios(), readingScenarios(), timeScenarios())
 	byName := map[string]recallScenario{}
 	for _, s := range scenarios {
 		byName[s.name] = s
@@ -336,6 +360,13 @@ func TestRecallScenario(t *testing.T) {
 					out.err = err
 					if err == nil {
 						out.cited = corpus.citedLabels(result)
+						if len(result.Sources) > 0 && !result.Answer.InsufficientEvidence {
+							first := result.Sources[0]
+							out.lead = corpus.evidenceLabels(first.SourceID, first.Text, first.Layer == assistant.LayerHour)
+						}
+						if mode == modeNoModel {
+							out.answer = result.Answer.Text
+						}
 						out.insufficient = result.Answer.InsufficientEvidence
 						out.diagnosis = corpus.diagnosis(ctx, result) + " answer=" + fmt.Sprintf("%q", firstBytes(result.Answer.Text, 160))
 					}
