@@ -40,3 +40,16 @@ func TestAnswerSaysWhichDayAnAppWasLastUsed(t *testing.T) {
 		t.Fatalf("answer with a model = %q, %v, want %q", written.Answer.Text, err, want)
 	}
 }
+
+// An app that was not used in the days looked at gets that said, not the
+// advice to name the app.
+func TestEmptyAnswerSaysHowFarAnAppQuestionLookedBack(t *testing.T) {
+	plan := Plan{Kind: KindRecap, AppIDs: []string{"com.apple.Terminal"}, AppNames: []string{"Terminal"}}
+	got := EmptyAnswerText(plan, Diagnosis{AppKnown: true, LookedBackDays: 14})
+	if want := "Nothing saved from Terminal today or in the 14 days before. Name a day to look further back."; got != want {
+		t.Fatalf("text = %q, want %q", got, want)
+	}
+	if got := EmptyAnswerText(plan, Diagnosis{}); !strings.Contains(got, "haven't captured anything from Terminal") {
+		t.Fatalf("unknown app text = %q", got)
+	}
+}
