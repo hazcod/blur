@@ -126,7 +126,7 @@ func scenarioTerminalVenice() string {
 	return b.String()
 }
 
-func scenarioCaptures() []scenarioCapture {
+func scenarioWorkCaptures() []scenarioCapture {
 	dmSidebar := []string{"Dima Vermeulen", "Samira Peeters", "Chloe Britton", "Youssef Bey"}
 	return []scenarioCapture{
 		{label: "slack-dima-1", title: "Dima Vermeulen (DM) - Cresco - Slack", app: "com.tinyspeck.slackmacgap", domain: "app.slack.com", at: "2026-11-14 10:12",
@@ -202,6 +202,13 @@ var scenarioRecaps = map[string]string{
 
 // newScenarioCorpus builds the corpus once per test.
 func newScenarioCorpus(t *testing.T) *scenarioCorpus {
+	t.Helper()
+	return newScenarioCorpusOver(t, nil)
+}
+
+// newScenarioCorpusOver builds the corpus with its client reading through
+// wrap(store), so a test can interleave writes with one question's reads.
+func newScenarioCorpusOver(t *testing.T, wrap func(*durable.Store) Data) *scenarioCorpus {
 	t.Helper()
 	ctx := context.Background()
 	loc := scenarioLocation(t)
@@ -312,7 +319,11 @@ func newScenarioCorpus(t *testing.T) *scenarioCorpus {
 	corpus.store = store
 	t.Cleanup(func() { _ = store.Close() })
 
-	c := NewClient(store)
+	var data Data = store
+	if wrap != nil {
+		data = wrap(store)
+	}
+	c := NewClient(data)
 	c.askNow = func() time.Time { return corpus.now }
 	t.Cleanup(c.Close)
 	corpus.client = c
