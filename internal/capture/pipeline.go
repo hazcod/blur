@@ -479,16 +479,22 @@ func (o SanitizedObservation) Validate() error {
 	if !appOK || !domainOK || app != o.appID || domain != o.domain {
 		return invalid()
 	}
-	for _, part := range []string{o.appID, o.domain, o.text} {
-		redacted, _ := privacy.Redact(part)
-		if redacted != part {
-			return invalid()
-		}
-	}
-	if !validFocusFields(o.focusedRole, o.focusedName, o.focusedPath) || !validTitle(o.title) {
+	// The ID is proven against the content first: that is what lets content
+	// with a known ID skip the redactor below.
+	if o.contentID != contentID(o) {
 		return invalid()
 	}
-	if o.contentID != contentID(o) {
+	if !redactionChecked.has(o.contentID) {
+		for _, part := range []string{o.appID, o.domain, o.text} {
+			redacted, _ := privacy.Redact(part)
+			if redacted != part {
+				return invalid()
+			}
+		}
+		redactionChecked.add(strings.Clone(o.contentID))
+	}
+	// The title and the focus breadcrumb are not part of the ID.
+	if !validFocusFields(o.focusedRole, o.focusedName, o.focusedPath) || !validTitle(o.title) {
 		return invalid()
 	}
 	return nil
