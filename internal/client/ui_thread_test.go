@@ -272,3 +272,32 @@ func TestMeetingChangesPublishOncePerBurstAndNeverWhenIdle(t *testing.T) {
 		t.Fatal("did not stop")
 	}
 }
+
+// A sync change runs in the background, so it can land after the app began to
+// shut down. The choice is still saved for the next launch, but it must not
+// start a pass over a store that is being closed.
+func TestSyncTurnedOnAfterShutdownDoesNotStartSyncing(t *testing.T) {
+	s, _, _, _, _ := syncRecoveryFixture(t)
+	if err := s.setEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if !s.runner.Running() {
+		t.Fatal("turning sync on did not start it")
+	}
+	if err := s.setEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if s.runner.Running() {
+		t.Fatal("turning sync off left it running")
+	}
+	s.Close()
+	if err := s.setEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if s.runner.Running() {
+		t.Fatal("sync was started after shutdown")
+	}
+	if !s.state.Get().Enabled {
+		t.Fatal("the choice was not saved for the next launch")
+	}
+}

@@ -62,6 +62,16 @@ func (r *Runner) Start(parent context.Context) {
 	}()
 }
 
+// Running reports whether the schedule is started.
+func (r *Runner) Running() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cancel != nil
+}
+
 // LastPassFailed reports whether the most recent pass did not finish.
 func (r *Runner) LastPassFailed() bool {
 	if r == nil {

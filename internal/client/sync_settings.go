@@ -32,9 +32,13 @@ const replicaKeySecret = "replica-sync-key"
 // the sync folder behind a security-scoped bookmark.
 type replicaService struct {
 	control sync.Mutex
-	state   *replica.StateFile
-	runner  *replica.Runner
-	secrets platform.SecretStore
+	// lifecycle orders a start against Close: a settings change runs in the
+	// background and can arrive after shutdown began.
+	lifecycle sync.Mutex
+	closed    bool
+	state     *replica.StateFile
+	runner    *replica.Runner
+	secrets   platform.SecretStore
 	// notify posts one UI update; set when the Privacy page first renders.
 	notify atomic.Pointer[func()]
 }
@@ -140,6 +144,16 @@ func (s *replicaService) openFolder(st replica.State) (string, func(), error) {
 
 func (s *replicaService) start() {
 	if s != nil && s.state.Get().Enabled && !snapshotMode() {
+		s.startUnlessClosed()
+	}
+}
+
+// startUnlessClosed starts the schedule, except after Close: the store is
+// going away then, and the saved choice takes effect at the next launch.
+func (s *replicaService) startUnlessClosed() {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	if !s.closed {
 		s.runner.Start(context.Background())
 	}
 }
@@ -150,6 +164,9 @@ func (s *replicaService) Close() {
 	if s == nil {
 		return
 	}
+	s.lifecycle.Lock()
+	s.closed = true
+	s.lifecycle.Unlock()
 	s.notify.Store(nil) // the UI is going away; no more refresh requests
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	_ = s.runner.FlushNow(ctx)
@@ -177,7 +194,7 @@ func (s *replicaService) setEnabled(enabled bool) error {
 		return err
 	}
 	if enabled && !snapshotMode() {
-		s.runner.Start(context.Background())
+		s.startUnlessClosed()
 		s.runner.Poke()
 	} else if !enabled && s.runner != nil {
 		s.runner.Close()
