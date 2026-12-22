@@ -11,6 +11,8 @@ import (
 	"testing"
 )
 
+const sandboxContainerEnv = "APP_SANDBOX_CONTAINER_ID"
+
 func TestUnsandboxedStartupReusesContainerMemoryAndSettings(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

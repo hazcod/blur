@@ -16,7 +16,6 @@ import (
 )
 
 const atspiFocusSignal = "org.a11y.atspi.Event.Focus.Focus"
-const atspiWindowActivateSignal = "org.a11y.atspi.Event.Window.Activate"
 const a11yAccessible = "org.a11y.atspi.Accessible"
 
 type atspiSubscription struct {

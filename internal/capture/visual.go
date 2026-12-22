@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync/atomic"
 
 	"github.com/hazcod/blur/internal/platform/darwin"
 )
@@ -18,8 +17,6 @@ type VisualTextReader interface {
 
 type visualAdmission func(context.Context, func(context.Context) error) error
 type visualRegionVerifier func(context.Context, darwin.ScreenTextWindow) (darwin.ScreenTextRect, error)
-
-var visualRequestSequence atomic.Uint64
 
 func visualCaptureError(err error) error {
 	if ce := contextError(err); ce != nil {

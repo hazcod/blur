@@ -27,6 +27,8 @@ const (
 	a11yMaxParentDepth = 32
 )
 
+const atspiWindowActivateSignal = "org.a11y.atspi.Event.Window.Activate"
+
 var _ platform.CaptureSource = (*Adapter)(nil)
 var _ platform.CaptureSuspender = (*Adapter)(nil)
 

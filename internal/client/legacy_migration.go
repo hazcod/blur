@@ -17,8 +17,6 @@ import (
 // records that the container holds a copy of the legacy store.
 const legacyMigrationMarker = "migrated-from-legacy"
 
-const sandboxContainerEnv = "APP_SANDBOX_CONTAINER_ID"
-
 // storeFileName is the encrypted store inside a data directory. Its presence
 // is what "the store exists" means; it is also the last file moved into place.
 const storeFileName = "memory.db"

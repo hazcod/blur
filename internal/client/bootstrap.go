@@ -320,19 +320,6 @@ func (a *LocalApp) notifyCapturedObservation(observation capture.SanitizedObserv
 	}
 }
 
-func (a *LocalApp) notifyChronicleEvidence(observation capture.SanitizedObservation, at time.Time) {
-	a.notifyCapturedObservation(observation, at)
-	if a != nil && a.chronicleFeed != nil {
-		a.chronicleFeed.Add(observation, at)
-	}
-}
-
-func (a *LocalApp) notifyAcquiredChronicleEvidence(observation capture.SanitizedObservation, at time.Time, receipt *chronicle.AcquisitionReceipt) {
-	if a != nil && a.chronicleFeed != nil {
-		a.chronicleFeed.AddAcquired(observation, at, receipt)
-	}
-}
-
 // publishAcquiredChronicleEvidence holds the source fence only across the
 // feed's bounded, storage-free enqueue, never across user callbacks.
 func (a *LocalApp) publishAcquiredChronicleEvidence(ctx context.Context, observation capture.SanitizedObservation, at time.Time, receipt *chronicle.AcquisitionReceipt) {
@@ -340,25 +327,6 @@ func (a *LocalApp) publishAcquiredChronicleEvidence(ctx context.Context, observa
 		return
 	}
 	a.store.PublishAcquiredNotification(ctx, func() { a.chronicleFeed.AddAcquired(observation, at, receipt) })
-}
-
-func (a *LocalApp) notifyCapturedDocument(summary capture.CaptureSummary, fresh bool) {
-	if a == nil {
-		return
-	}
-	if a.Client != nil {
-		a.Client.RememberCapturedDocument(summary)
-	}
-	a.exactIndex.Wake()
-	a.localAI.WakeLibraryCaptures()
-	a.memoryIndex.WakeCaptures()
-}
-
-func (a *LocalApp) notifyDocumentEvidence(summary capture.CaptureSummary, fresh bool) {
-	a.notifyCapturedDocument(summary, fresh)
-	if a != nil && a.chronicleFeed != nil {
-		a.chronicleFeed.AddCapture(summary, fresh, a.store)
-	}
 }
 
 // publishAcquiredChronicleDocument enqueues only metadata under the source

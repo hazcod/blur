@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync/atomic"
 
 	"github.com/hazcod/blur/internal/platform"
 	"github.com/hazcod/blur/internal/platform/darwin"
 )
+
+var visualRequestSequence atomic.Uint64
 
 // NewDarwinPipelineWithVisualText retains the ordinary AX path and adds a
 // foreground-only local fallback for complete, nonsensitive empty AX frames.

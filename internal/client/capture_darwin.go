@@ -402,3 +402,29 @@ func setSafariStatus(client *Client, status string) {
 		client.setSafariCaptureStatus(status)
 	}
 }
+
+func (a *LocalApp) notifyChronicleEvidence(observation capture.SanitizedObservation, at time.Time) {
+	a.notifyCapturedObservation(observation, at)
+	if a != nil && a.chronicleFeed != nil {
+		a.chronicleFeed.Add(observation, at)
+	}
+}
+
+func (a *LocalApp) notifyCapturedDocument(summary capture.CaptureSummary, fresh bool) {
+	if a == nil {
+		return
+	}
+	if a.Client != nil {
+		a.Client.RememberCapturedDocument(summary)
+	}
+	a.exactIndex.Wake()
+	a.localAI.WakeLibraryCaptures()
+	a.memoryIndex.WakeCaptures()
+}
+
+func (a *LocalApp) notifyDocumentEvidence(summary capture.CaptureSummary, fresh bool) {
+	a.notifyCapturedDocument(summary, fresh)
+	if a != nil && a.chronicleFeed != nil {
+		a.chronicleFeed.AddCapture(summary, fresh, a.store)
+	}
+}
