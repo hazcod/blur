@@ -41,11 +41,14 @@ func (d *desktop) libraryBrowserControls() ui.View {
 	if d.libraryLoading && !x.refreshing {
 		count = "Searching your local Library…"
 	} else if d.libraryLoaded && x.active {
-		noun := "entries"
-		if x.total == 1 {
-			noun = "entry"
+		count = ""
+		if x.total > 0 {
+			noun := "entries"
+			if x.total == 1 {
+				noun = "entry"
+			}
+			count = fmt.Sprintf("%d %s", x.total, noun)
 		}
-		count = fmt.Sprintf("%d %s · Page %d of %d", x.total, noun, x.page+1, max(1, (x.total+libraryPageSize-1)/libraryPageSize))
 	}
 	rows := []ui.View{
 		ui.HBox(search, primaryButton("Search").Enabled(len(x.query) <= MaxQueryBytes).OnClick(d.searchLibrary), flatButton("Refresh Library").Enabled(!d.libraryLoading).OnClick(func() { d.loadLibraryBrowserPage(x.page, false) }), flatButton("Clear").Enabled(x.query != "" || x.appliedQuery != "").OnClick(func() {
@@ -53,7 +56,9 @@ func (d *desktop) libraryBrowserControls() ui.View {
 			d.searchLibrary()
 		})).Spacing(8).CrossAlign(layout.CrossCenter),
 		ui.HBox(filters...).Spacing(8),
-		wrapLabel(count).Style(modern.MutedText),
+	}
+	if count != "" {
+		rows = append(rows, wrapLabel(count).Style(modern.MutedText))
 	}
 	if x.updatesAvailable {
 		rows = append(rows, wrapLabel("New memories are ready. Refresh Library to load them.").Style(modern.MutedText))

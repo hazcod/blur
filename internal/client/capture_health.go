@@ -216,11 +216,17 @@ func captureHealthTextStyle(health ingest.Health, running bool) string {
 	return modern.MutedText
 }
 
-func (d *desktop) captureHealthView() ui.View {
+// captureHealthView is the health line under a status sentence that is already
+// on screen. It leaves that sentence out, and is nil when nothing else remains.
+func (d *desktop) captureHealthView(shown string) ui.View {
 	if d.client == nil || d.capture == nil {
 		return nil
 	}
 	health := d.client.CaptureHealth()
 	running := d.capture.Running()
-	return wrapLabel(captureHealthCopy(health, running)).Style(captureHealthTextStyle(health, running))
+	text := strings.TrimSpace(strings.TrimPrefix(captureHealthCopy(health, running), shown))
+	if text == "" {
+		return nil
+	}
+	return wrapLabel(text).Style(captureHealthTextStyle(health, running))
 }

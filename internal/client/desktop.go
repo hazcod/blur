@@ -700,6 +700,9 @@ func (d *desktop) navigatePage(page string) {
 	if page == "Settings" && normalSettingsGroup(d.settingsGroup) == settingsGroupCapture {
 		d.refreshSetupChecks()
 	}
+	if page == "Time" && !d.reportReady && !d.loading && validActivityReportRange(d.reportStart, d.reportEnd) {
+		d.loadActivityReport()
+	}
 	if page == "Library" && !d.libraryLoaded && !d.libraryLoading {
 		d.loadLibrary()
 	} else if page == "Library" && d.libraryBrowser.updatesAvailable && !d.libraryLoading {
@@ -846,18 +849,18 @@ func askProcessingDisclosure(settings LocalAISettings) string {
 		return cloudProcessingDisclosure(settings)
 	}
 	if !settings.Enabled {
-		return "AI is off. Ask can find saved sources and show matching passages without a model. Enable an answer model in Settings for generated answers."
+		return "AI is off. Ask finds what you saved and shows the matching passages without a model. Turn on an answer model in Settings to get written answers."
 	}
 	if effectiveProvider(settings) == ProviderOpenAICompatible {
 		if settings.RemoteAskEnabled {
-			return "When you search or ask, the selected model can interpret your question and rank bounded saved passages at the configured OpenAI-compatible endpoint. Answers use up to eight matching sources. The provider may retain requests."
+			return "When you search or ask, your question and a limited number of saved passages go to the OpenAI-compatible server you set up, which interprets the question and ranks the passages. Answers use up to eight matching sources. The provider may keep what it receives."
 		}
-		return "Ask searches matching local sources. Your question and any matches stay on this device unless you separately allow sending them to the configured remote endpoint."
+		return "Ask searches what you saved on " + thisDevice + ". Your question and the matches stay on " + thisDevice + " unless you separately allow sending them to the server you set up."
 	}
 	if effectiveProvider(settings) == ProviderApple {
-		return "When you ask, Blur searches matching local sources and gives your question, relevant explicit preferences, applicable writing rules, and bounded matches to Apple’s on-device system model. General answers use your question and applicable writing rules. No model server or account login is used."
+		return "When you ask, Blur searches what you saved on " + thisDevice + ". It gives Apple’s on-device model your question, the saved preferences and writing rules that apply, and a limited number of matching passages. A general question is answered from your question and the writing rules that apply. No model server or account login is used."
 	}
-	return "When you ask, Blur searches matching local sources and sends your question, relevant explicit preferences, applicable writing rules, and bounded matches to Ollama on this device. General answers use your question and applicable writing rules. Captured text and preferences are not sent to remote providers."
+	return "When you ask, Blur searches what you saved on " + thisDevice + ". It sends Ollama on " + thisDevice + " your question, the saved preferences and writing rules that apply, and a limited number of matching passages. A general question is answered from your question and the writing rules that apply. Captured text and preferences are not sent to remote providers."
 }
 
 func generalAnswerDisclosure(rules int) string {
@@ -1465,7 +1468,8 @@ func (d *desktop) timeReportView() ui.View {
 		}
 		children = append(children, hairline(), section("By app", byApp...))
 	}
-	if !d.reportReady && !d.loading && d.status == "" && (!d.reportCustom || rangeValid) {
+	// A highlighted range needs no prompt to choose one.
+	if !d.reportReady && !d.loading && d.status == "" && !d.reportCustom && reportSelectedPreset(d.reportStart, d.reportEnd, time.Now()) == "" {
 		children = append(children, recapSectionTitle("Choose a range to see where your time went."))
 	}
 	if !d.loading && d.status != "" {
@@ -2641,7 +2645,10 @@ func (d *desktop) libraryView() ui.View {
 		rows = append(rows, recapSectionTitle("Just added"), d.knowledgeEntityCard(*d.justAdded))
 	}
 	if len(d.library.Entities) == 0 && !d.library.HasMore && !showAdded {
-		message := "Your library is empty. Enable automatic Library below, or add something you want to remember."
+		message := "Your library is empty. Turn on automatic Library below, or add something you want to remember."
+		if d.client.LocalAISettings().AutomaticLibrary {
+			message = "Your library is empty. Blur adds people, projects and topics here as it reads what you save. You can also add something yourself."
+		}
 		if d.libraryBrowser.appliedQuery != "" || d.libraryBrowser.kind != "" {
 			message = "No entries match this search and filter. Try another name or memory, or choose All."
 			if d.libraryBrowser.searchIncomplete && d.libraryBrowser.appliedQuery != "" {
@@ -2665,7 +2672,9 @@ func (d *desktop) libraryView() ui.View {
 		}
 	}
 	if d.libraryBrowser.active {
-		rows = append(rows, d.libraryBrowserPagination())
+		if d.library.HasMore || d.libraryBrowser.page > 0 {
+			rows = append(rows, d.libraryBrowserPagination())
+		}
 	} else if d.library.HasMore {
 		rows = append(rows, hug(flatButton("Load more").Enabled(!d.libraryLoading && !d.loading).OnClick(func() { d.loadLibraryAfter(d.library.Next) })))
 	}
@@ -3146,7 +3155,10 @@ func (d *desktop) deleteAllView() ui.View {
 // privacyOverviewView is the Privacy group: what Blur keeps, plus links to
 // the groups that hold the controls.
 func (d *desktop) privacyOverviewView() ui.View {
-	first, rest := splitFirstSentence(privacyOverviewCopy())
+	// The body is the two storage sentences; the rest sits behind the toggle.
+	stored, remainder := splitFirstSentence(privacyOverviewCopy())
+	windows, rest := splitFirstSentence(remainder)
+	first := stored + " " + windows
 	rows := []ui.View{wrapLabel("Your data and control").Style(styleSectionTitle)}
 	rows = append(rows, d.groupCopy("Your data and control", first, rest)...)
 	for _, link := range []struct{ label, group string }{
@@ -3161,7 +3173,7 @@ func (d *desktop) privacyOverviewView() ui.View {
 }
 
 func (d *desktop) claudeMCPSettingsView() ui.View {
-	state := "Off. Blur does not create the local Claude socket or Keychain grant."
+	state := "Off. Claude cannot search your memory, and Blur creates no local socket or Keychain entry for it."
 	label := "Allow Claude to search Blur memory"
 	if d.preferences.ClaudeMCPEnabled {
 		label = "Disable Claude access"
@@ -3218,7 +3230,7 @@ func (d *desktop) toggleClaudeMCP() {
 }
 
 func privacyOverviewCopy() string {
-	return "Notes, explicit preferences, writing rules, and captured evidence are encrypted locally before they enter the durable store; Blur never captures its own interface. Tasks and reminders need an explicit request or confirmation; scheduled notifications include the reminder text, with preview visibility controlled by macOS. Automatic Library uses a separate local-only setting; inferred memories include sources and can be corrected or dismissed."
+	return "Your notes, preferences, writing rules and captures are encrypted on " + thisDevice + " before they are saved. Blur never captures its own windows. Tasks and reminders need an explicit request or confirmation; scheduled notifications include the reminder text, with preview visibility controlled by macOS. Automatic Library uses a separate local-only setting; inferred memories include sources and can be corrected or dismissed."
 }
 
 func (d *desktop) captureSettingsView() ui.View {
@@ -3233,7 +3245,7 @@ func (d *desktop) captureSettingsView() ui.View {
 	captureFirst, captureRest := splitFirstSentence(captureDescription(d.capture.Running(), d.preferences.CaptureEnabled && !d.capturePauseUnsaved))
 	rows := []ui.View{wrapLabel("Capture").Style(styleSectionTitle)}
 	rows = append(rows, d.groupCopy("Capture", captureFirst, captureRest, browserCaptureDisclosure())...)
-	if health := d.captureHealthView(); health != nil {
+	if health := d.captureHealthView(captureFirst); health != nil {
 		rows = append(rows, health)
 	}
 	rows = append(rows, primaryButton(label).Enabled(!d.loading).OnClick(d.toggleCapture))

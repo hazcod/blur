@@ -8,35 +8,35 @@ import (
 func (d *desktop) setupChecksView() ui.View {
 	u := &d.setupChecks
 	rows := []ui.View{wrapLabel("Setup checks").Style(styleSectionTitle), wrapLabel("Voice notes and reminder notifications are optional. Ask, Search, and saved notes work independently.").Style(modern.MutedText)}
-	accessibility := "Accessibility · checked when capture starts"
+	accessibility := "Accessibility: checked when capture starts"
 	switch d.captureState {
 	case "permission_required":
-		accessibility = "Accessibility · permission needed"
+		accessibility = "Accessibility: permission needed"
 	case "available", "capturing":
-		accessibility = "Accessibility · available"
+		accessibility = "Accessibility: available"
 	case "paused":
-		accessibility = "Accessibility · capture paused"
+		accessibility = "Accessibility: capture paused"
 	case "unavailable":
-		accessibility = "Accessibility · unavailable"
+		accessibility = "Accessibility: unavailable"
 	}
 	rows = append(rows, wrapLabel(accessibility))
 	if supportsAccessibilitySettingsShortcut() && d.captureState == "permission_required" {
 		rows = append(rows, flatButton("Open Accessibility Settings").Enabled(!d.loading).OnClick(d.openAccessibilitySettings))
 	}
 	locale := d.savedVoiceNotesSettings().Locale
-	voice := "Speech language (" + locale + ") · not checked"
+	voice := "Speech language (" + locale + "): not checked"
 	if u.voiceLocale == locale {
 		switch u.voiceState {
 		case "checking":
-			voice = "Speech language (" + locale + ") · checking…"
+			voice = "Speech language (" + locale + "): checking…"
 		case "ready":
-			voice = "Speech language (" + locale + ") · downloaded and ready"
+			voice = "Speech language (" + locale + "): downloaded and ready"
 		case "download_needed":
-			voice = "Speech language (" + locale + ") · download needed"
+			voice = "Speech language (" + locale + "): download needed"
 		case "downloading":
-			voice = "Speech language (" + locale + ") · downloading…"
+			voice = "Speech language (" + locale + "): downloading…"
 		case "unavailable":
-			voice = "Speech language (" + locale + ") · unavailable"
+			voice = "Speech language (" + locale + "): unavailable"
 		}
 	}
 	rows = append(rows, wrapLabel(voice))
@@ -47,18 +47,18 @@ func (d *desktop) setupChecksView() ui.View {
 	if u.voiceIssue != "" {
 		rows = append(rows, wrapLabel(u.voiceIssue).Style(modern.MutedText))
 	}
-	notification := "Notifications · not checked"
+	notification := "Notifications: not checked"
 	switch u.notificationState {
 	case "checking":
-		notification = "Notifications · checking…"
+		notification = "Notifications: checking…"
 	case "allowed":
-		notification = "Notifications · allowed"
+		notification = "Notifications: allowed"
 	case "denied":
-		notification = "Notifications · denied"
+		notification = "Notifications: denied"
 	case "not_asked":
-		notification = "Notifications · not asked yet"
+		notification = "Notifications: not asked yet"
 	case "unavailable":
-		notification = "Notifications · unavailable"
+		notification = "Notifications: unavailable"
 	}
 	rows = append(rows, wrapLabel(notification))
 	if u.notificationState == "not_asked" {

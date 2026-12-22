@@ -117,7 +117,7 @@ func (d *desktop) reportPresetRow(now time.Time) ui.View {
 }
 
 // Settings disclosure: each group shows its title and one sentence; the rest
-// sits behind a flat Details toggle, collapsed by default.
+// sits behind a flat "Show details" toggle, collapsed by default.
 
 // splitFirstSentence splits copy after its first ". " boundary.
 func splitFirstSentence(text string) (first, rest string) {
@@ -146,7 +146,7 @@ func (d *desktop) groupCopy(group, body string, details ...string) []ui.View {
 		return rows
 	}
 	open := d.privacyDetails[group]
-	label := "Details"
+	label := "Show details"
 	if open {
 		label = "Hide details"
 	}

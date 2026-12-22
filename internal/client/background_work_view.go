@@ -58,7 +58,7 @@ func (d *desktop) backgroundWorkView() ui.View {
 		for _, row := range value.Rows {
 			appendRow(row)
 		}
-		rows = append(rows, wrapLabel("Counts may reset after changing AI settings or restarting Blur. Library pending counts include only discovered sources, including one currently being processed.").Style(styleMeta))
+		rows = append(rows, wrapLabel("Counts can start again after you change AI settings or restart Blur. The Library count covers only the sources Blur has found so far, including the one it is working on.").Style(styleMeta))
 		return surfaceBox(14, 10, rows...)
 	}).ID("background-work-status")
 }

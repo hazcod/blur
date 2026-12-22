@@ -90,26 +90,26 @@ func TestDesktopNavigationKeepsPrimaryDestinationsInStableOrder(t *testing.T) {
 
 func TestAskProcessingDisclosureIsLocalAndUserInitiated(t *testing.T) {
 	copy := askProcessingDisclosure(LocalAISettings{Enabled: true, Provider: ProviderOllama})
-	for _, phrase := range []string{"when you ask", "matching local sources", "your question", "applicable writing rules", "relevant explicit preferences", "this device", "not sent to remote providers"} {
+	for _, phrase := range []string{"when you ask", "what you saved", "your question", "writing rules that apply", "saved preferences", thisDevice, "not sent to remote providers"} {
 		if !strings.Contains(strings.ToLower(copy), strings.ToLower(phrase)) {
 			t.Fatalf("Ask disclosure %q omits %q", copy, phrase)
 		}
 	}
 	remote := askProcessingDisclosure(LocalAISettings{Enabled: true, Provider: ProviderOpenAICompatible, RemoteAskEnabled: true})
-	for _, phrase := range []string{"bounded saved passages", "your question", "search or ask", "configured OpenAI-compatible endpoint", "may retain requests"} {
+	for _, phrase := range []string{"limited number of saved passages", "your question", "search or ask", "OpenAI-compatible server you set up", "may keep what it receives"} {
 		if !strings.Contains(strings.ToLower(remote), strings.ToLower(phrase)) {
 			t.Fatalf("remote Ask disclosure %q omits %q", remote, phrase)
 		}
 	}
 	remoteOff := askProcessingDisclosure(LocalAISettings{Enabled: true, Provider: ProviderOpenAICompatible})
-	if !strings.Contains(strings.ToLower(remoteOff), "stay on this device") || !strings.Contains(strings.ToLower(remoteOff), "unless you separately allow") {
+	if !strings.Contains(strings.ToLower(remoteOff), "stay on "+strings.ToLower(thisDevice)) || !strings.Contains(strings.ToLower(remoteOff), "unless you separately allow") {
 		t.Fatalf("remote Ask off disclosure is unclear: %q", remoteOff)
 	}
 }
 
 func TestAskProcessingDisclosureWhenAIIsOff(t *testing.T) {
 	copy := askProcessingDisclosure(LocalAISettings{})
-	for _, phrase := range []string{"AI is off", "saved sources", "without a model", "Settings"} {
+	for _, phrase := range []string{"AI is off", "what you saved", "without a model", "Settings"} {
 		if !strings.Contains(copy, phrase) {
 			t.Fatal("offline source lookup is not explained", copy)
 		}
@@ -121,7 +121,7 @@ func TestAskProcessingDisclosureWhenAIIsOff(t *testing.T) {
 
 func TestPrivacyOverviewExplainsCaptureAndLibraryBoundaries(t *testing.T) {
 	copy := strings.ToLower(privacyOverviewCopy())
-	for _, phrase := range []string{"never captures its own interface", "separate local-only setting", "corrected or dismissed"} {
+	for _, phrase := range []string{"never captures its own windows", "separate local-only setting", "corrected or dismissed"} {
 		if !strings.Contains(copy, phrase) {
 			t.Fatalf("privacy overview %q omits %q", copy, phrase)
 		}
@@ -444,15 +444,15 @@ func TestSettingsGroupsOrderAndOverviewLength(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("settingsGroups() = %v, want %v", got, want)
 	}
-	if n := strings.Count(privacyOverviewCopy(), ". ") + 1; n > 3 {
-		t.Fatalf("privacy overview has %d sentences, want at most 3", n)
+	if n := strings.Count(privacyOverviewCopy(), ". ") + 1; n > 4 {
+		t.Fatalf("privacy overview has %d sentences, want at most 4", n)
 	}
 }
 
 func TestPrivacyOverviewKeepsStorageAndReviewBoundariesVisible(t *testing.T) {
 	copy := strings.ToLower(privacyOverviewCopy())
 	for _, phrase := range []string{
-		"encrypted locally before they enter the durable store",
+		"encrypted on " + strings.ToLower(thisDevice) + " before they are saved",
 		"tasks and reminders need an explicit request or confirmation",
 		"scheduled notifications include the reminder text",
 		"inferred memories include sources and can be corrected or dismissed",
