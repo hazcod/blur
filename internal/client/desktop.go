@@ -3155,10 +3155,7 @@ func (d *desktop) deleteAllView() ui.View {
 // privacyOverviewView is the Privacy group: what Blur keeps, plus links to
 // the groups that hold the controls.
 func (d *desktop) privacyOverviewView() ui.View {
-	// The body is the two storage sentences; the rest sits behind the toggle.
-	stored, remainder := splitFirstSentence(privacyOverviewCopy())
-	windows, rest := splitFirstSentence(remainder)
-	first := stored + " " + windows
+	first, rest := splitFirstSentence(privacyOverviewCopy())
 	rows := []ui.View{wrapLabel("Your data and control").Style(styleSectionTitle)}
 	rows = append(rows, d.groupCopy("Your data and control", first, rest)...)
 	for _, link := range []struct{ label, group string }{
@@ -3230,7 +3227,7 @@ func (d *desktop) toggleClaudeMCP() {
 }
 
 func privacyOverviewCopy() string {
-	return "Your notes, preferences, writing rules and captures are encrypted on " + thisDevice + " before they are saved. Blur never captures its own windows. Tasks and reminders need an explicit request or confirmation; scheduled notifications include the reminder text, with preview visibility controlled by macOS. Automatic Library uses a separate local-only setting; inferred memories include sources and can be corrected or dismissed."
+	return "Your notes, preferences, writing rules and captures are encrypted on " + thisDevice + " before they are saved, and Blur never captures its own windows. Tasks and reminders need an explicit request or confirmation; scheduled notifications include the reminder text, with preview visibility controlled by macOS. Automatic Library uses a separate local-only setting; inferred memories include sources and can be corrected or dismissed."
 }
 
 func (d *desktop) captureSettingsView() ui.View {

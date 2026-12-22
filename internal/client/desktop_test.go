@@ -444,8 +444,8 @@ func TestSettingsGroupsOrderAndOverviewLength(t *testing.T) {
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("settingsGroups() = %v, want %v", got, want)
 	}
-	if n := strings.Count(privacyOverviewCopy(), ". ") + 1; n > 4 {
-		t.Fatalf("privacy overview has %d sentences, want at most 4", n)
+	if n := strings.Count(privacyOverviewCopy(), ". ") + 1; n > 3 {
+		t.Fatalf("privacy overview has %d sentences, want at most 3", n)
 	}
 }
 
