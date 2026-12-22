@@ -109,6 +109,14 @@ func (s *Service) processSavedNote(ctx context.Context, sourceID string, savedOc
 		return result, deferred
 	}
 	if result.Processing != ProcessingModel && result.Processing != ProcessingModelIncomplete {
+		if generation.Err() != nil {
+			// The model was replaced while it worked and its request ended
+			// in time. That withdraws the work, exactly as the guarded
+			// write below does when the provider answers anyway; it is not
+			// a model that failed.
+			result.Processing = suggestionSaveState(context.Canceled)
+			return result, context.Canceled
+		}
 		if result.Processing == ProcessingDeterministic {
 			result.Processing = ProcessingUnavailable
 		}

@@ -154,6 +154,48 @@ func TestProcessSavedNoteRejectsIgnoredCancellationDeletionOrRetiredModel(t *tes
 	}
 }
 
+// cancelledSavedExtractor answers only once its request has been cancelled,
+// the way a provider does that notices the cancellation in time.
+type cancelledSavedExtractor struct{ started chan struct{} }
+
+func (e cancelledSavedExtractor) Extract(ctx context.Context, _ capture.SanitizedObservation) ([]Proposal, error) {
+	close(e.started)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// Replacing the model withdraws the work it was doing. The caller hears the
+// same thing whether the provider noticed the cancellation in time (here) or
+// ignored it and answered anyway (the test above).
+func TestProcessSavedNoteReportsWorkWithdrawnWhenItsModelIsReplacedInTime(t *testing.T) {
+	repo := &savedRepository{}
+	extractor := cancelledSavedExtractor{started: make(chan struct{})}
+	service := NewService(repo, extractor, nil)
+	receipt, err := service.AddReceipt(context.Background(), "After the meeting, send the revised draft.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.ProcessSavedNote(context.Background(), receipt.SourceID)
+		done <- err
+	}()
+	select {
+	case <-extractor.started:
+	case <-time.After(time.Second):
+		t.Fatal("synthetic processing did not enter extractor")
+	}
+	service.SetExtractor(testExtractor{})
+	select {
+	case err = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("replacing the model did not end its request")
+	}
+	if !errors.Is(err, context.Canceled) || repo.proposalWrites != 0 {
+		t.Fatalf("a replaced model's work was not reported as withdrawn: err=%v proposal writes=%d", err, repo.proposalWrites)
+	}
+}
+
 func TestSynchronousAddRejectsRetiredExtractorEvenIfProviderIgnoresCancellation(t *testing.T) {
 	repo := &savedRepository{}
 	extractor := ignoringSavedExtractor{started: make(chan struct{}), release: make(chan struct{})}
