@@ -123,7 +123,7 @@ what it was given.
 
 | Harness | What it drives | Result |
 | --- | --- | --- |
-| `TestRecallScenario` | 67 questions through the real Ask pipeline, in both modes | 134 of 134 pass |
+| `TestRecallScenario` | 73 questions through the real Ask pipeline, in both modes | 146 of 146 pass |
 | `TestEntryRoutingScenario` | 61 lines typed into the quick panel with no model: question, note, task or reminder, in English and Dutch | 61 of 61 pass |
 | `TestSearchScenario` | 14 queries on the native Search page and MCP `search_memory` | 14 of 14 pass |
 | `TestRecallScenarioMCPReadTools` | 4 MCP reads over the same corpus | 4 of 4 pass |
@@ -172,11 +172,27 @@ What a question does now, all without a model:
   Showing matches from any time instead". A model's answer gets the same
   opening. MCP `search_memory` carries it in `outside_time_scope`. A period
   that has a match is honoured. Before, Ask answered such a question with the
-  unrelated pages of that day.
+  unrelated pages of that day. A question that says I, we or you ("what did we
+  decide about the retest on Friday") is about what happened in that period
+  and stays in it: an older page is not an answer to it.
 - **Does not pass off unrelated pages as matches.** With no model, a question
   whose words match nothing in the app or period it named is still shown the
   latest pages from there, but under "I found no match for your words. These
   are the latest saved passages from the time or app you named".
+- **Searches memory for any question when no model is set up.** Before, a
+  question the planner took for general knowledge ("anything about the retest
+  in slack", "need the plumber appointment time please") was refused with
+  "This question needs an answer model". Now the words are looked up and the
+  matching passages are shown, or the answer says nothing was found and that a
+  model is needed for questions beyond memory. A request to write, explain or
+  translate something still asks for a model.
+- **Takes "anything about ..." and a named app as questions about memory.**
+  "is there anything about the orfit retest" and "is er iets over de retest"
+  are looked up in memory, with or without a model. A question that only names
+  one of the person's apps ("retest scope from dima in slack") is answered from
+  memory when a saved source matches every word; otherwise, with a model, it
+  stays a general question ("export every channel in slack as csv") and
+  nothing saved is sent.
 - **Answers while capture is writing.** See
   [Answering while memory is being written](goldfish-local-architecture.md#answering-while-memory-is-being-written-2026-12-21).
 
@@ -208,6 +224,14 @@ scenario.
 - **A recap that also names a topic ignores the topic.** "what happened with
   the invoice last week" recaps last week and does not narrow it to the
   invoice.
+- **A misremembered day in a question about yourself is not corrected.** "what
+  did I read about the audit yesterday" stays in yesterday even when the page
+  was read the day before. Only a question without I, we or you is widened to
+  any time.
+- **With a model, a long question with no cue is still general knowledge.**
+  "need the wifi password for the office" has no "my", no app, no day and no
+  question word, so a model answers it without memory being searched. Without
+  a model the same question does search memory.
 - **The app fallback looks back 14 days.** An app last used before that gets
   "Nothing saved from … today or in the 14 days before".
 - **Quick panel wording.** "Don't forget to put milk on the list" is saved as a

@@ -937,10 +937,45 @@ func memoryLookupCandidate(plan Plan, apps []KnownApp) (Plan, bool) {
 			subject, kind = plan.Question, KindLookup
 		}
 	}
+	if subject == "" && anythingAboutEnd(ws) > 0 {
+		// Asking whether there is "anything about" a subject is a question
+		// about what the person has.
+		subject, kind = plan.Question, KindLookup
+	}
+	return lookupCandidate(plan, apps, ws, subject, kind)
+}
+
+// PeriodIsOwnActivity reports a question that says "I", "we" or "you": the
+// period it names is when the person did, received or saved something ("what
+// did we decide about Mira today"), not part of the subject ("the dinner on
+// Saturday"). An answer from another time would answer a different question.
+func PeriodIsOwnActivity(question string) bool {
+	ws := splitWords(question)
+	return hasWord(ws, "i", "we", "me", "us", "ik", "wij", "mij") || hasSeq(ws, "did", "you") || hasSeq(ws, "have", "you")
+}
+
+// memorySearchCandidate reads any general question as a search of saved
+// memory. It is for when nothing else can answer the question (no model is
+// set up, and Ask promises matching passages without one) and for a guess
+// that a full match has to confirm. A request to write or explain something
+// is not a search.
+func memorySearchCandidate(plan Plan, apps []KnownApp) (Plan, bool) {
+	if IsCreationRequest(plan.Question) {
+		return Plan{}, false
+	}
+	return lookupCandidate(plan, apps, splitWords(plan.Question), plan.Question, KindLookup)
+}
+
+// lookupCandidate is the plan that looks subject up in saved memory. It only
+// ever returns matches: MatchOnly keeps unrelated recent sources out.
+func lookupCandidate(plan Plan, apps []KnownApp, ws []word, subject string, kind Kind) (Plan, bool) {
 	if !strings.ContainsFunc(subject, unicode.IsLetter) {
 		return Plan{}, false
 	}
 	_, _, _, consumed := matchApps(plan.Question, ws, apps)
+	for _, lead := range ws[:anythingAboutEnd(ws)] {
+		consumed = withWords(consumed, lead.s)
+	}
 	terms, err := planTerms(subject, consumed, !plan.Scope.IsZero())
 	if err != nil || len(terms) == 0 {
 		return Plan{}, false
@@ -959,6 +994,24 @@ func memoryLookupCandidate(plan Plan, apps []KnownApp) (Plan, bool) {
 		plan.Entity = truncateUTF8(strings.TrimSpace(subject), 128)
 	}
 	return plan, true
+}
+
+// anythingAboutEnd reports a question that asks whether there is "anything
+// about" a subject ("anything about the retest", "is there something on the
+// audit", "is er iets over de offerte"): the index after its opening words, or
+// zero. Those words ask what the person has; they are not part of the subject.
+func anythingAboutEnd(ws []word) int {
+	for i := 0; i < len(ws)-1 && i <= 3; i++ {
+		switch ws[i].s {
+		case "anything", "something", "iets":
+			switch ws[i+1].s {
+			case "new", "nieuws", "about", "on", "regarding", "concerning", "from", "in", "related", "over", "van", "rond", "omtrent":
+				return i + 2
+			}
+			return 0
+		}
+	}
+	return 0
 }
 
 // IsFollowUp reports whether a question reads as a short continuation of the

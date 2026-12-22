@@ -68,11 +68,13 @@ func (c *Client) widenedRecencyLookup(ctx context.Context, plan assistant.Plan, 
 }
 
 // namesPeriodAndTopic reports a lookup that named both a period and a topic,
-// so the period can also be read as part of what was said. "Just now" has its
-// own widening.
+// so the period can also be read as part of what was said. A question about
+// what the person did in that period is not one of them: it stays in the
+// period. "Just now" has its own widening.
 func namesPeriodAndTopic(plan assistant.Plan, bounded bool) bool {
 	return bounded && plan.Scope.Explicit && plan.Scope.Label != assistant.ScopeJustNow && len(plan.Terms) > 0 &&
-		!plan.MatchOnly && !plan.WholeDocument && !plan.Conversation && len(plan.TechnicalSubjects) == 0
+		!plan.MatchOnly && !plan.WholeDocument && !plan.Conversation && len(plan.TechnicalSubjects) == 0 &&
+		!assistant.PeriodIsOwnActivity(plan.Question)
 }
 
 // anyTimeLookup repeats a lookup that found no match in the period it named,

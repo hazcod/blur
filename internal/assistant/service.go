@@ -334,7 +334,23 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 	// containing a pronoun such as "my". Resolve that ambiguity locally before
 	// treating the question as general. Explicit general mode bypasses this.
 	if plan.Kind == KindGeneral && mode != "general" {
-		if candidate, ok := memoryLookupCandidate(plan, apps); ok {
+		candidate, ok := memoryLookupCandidate(plan, apps)
+		// guess marks a reading that only a full match confirms: a question
+		// that names one of the person's apps is as often a how-to for a model
+		// as a question about what they saw there.
+		guess := false
+		if !ok {
+			switch {
+			case s.generator == nil || s.counter == nil:
+				// No model can answer a general question, so saved memory is
+				// the only place left to look.
+				candidate, ok = memorySearchCandidate(plan, apps)
+			case len(plan.AppIDs)+len(plan.Domains) > 0:
+				candidate, ok = memorySearchCandidate(plan, apps)
+				guess = true
+			}
+		}
+		if ok {
 			if retriever, ok := s.retriever.(PlanRetriever); ok {
 				stage = "memory_probe"
 				found, err := retriever.RetrievePlan(ctx, candidate)
@@ -344,7 +360,11 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 				if err := ctx.Err(); err != nil {
 					return Result{}, err
 				}
-				if len(found.Evidence) > 0 || found.Diagnosis.IndexingPending {
+				confirmed := len(found.Evidence) > 0 || found.Diagnosis.IndexingPending
+				if guess {
+					confirmed = slices.ContainsFunc(found.Evidence, func(item Evidence) bool { return !item.TermsRelaxed })
+				}
+				if confirmed {
 					plan, resolvedRetrieval = candidate, &found
 				} else {
 					probed, missed = candidate, &found

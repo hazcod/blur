@@ -62,3 +62,22 @@ func TestAnswerSaysWhenItsPassagesAreNotMatches(t *testing.T) {
 		t.Fatalf("answer = %q, %v", answer.Answer.Text, err)
 	}
 }
+
+// "The dinner on Saturday" can be a dinner that is on Saturday. "What did we
+// decide today" can only be about today.
+func TestPeriodIsOwnActivity(t *testing.T) {
+	for question, want := range map[string]bool{
+		"What did we decide about Mira today?":       true,
+		"what did samira send me on friday":          true,
+		"what did you save about dinner yesterday":   true,
+		"wat heb ik gisteren over de offerte gezien": true,
+		"what about dinner on saturday":              false,
+		"anything about dinner yesterday?":           false,
+		"what did the plumber say on friday":         false,
+		"what about my dentist appointment friday":   false,
+	} {
+		if got := PeriodIsOwnActivity(question); got != want {
+			t.Errorf("%q = %t, want %t", question, got, want)
+		}
+	}
+}

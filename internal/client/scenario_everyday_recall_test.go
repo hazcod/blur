@@ -125,5 +125,17 @@ func precisionScenarios() []recallScenario {
 		// A day that does hold a match is honoured, and says nothing extra.
 		{name: "retest-yesterday", question: "what about the retest yesterday", lead: "slack-dima-retest",
 			answerLacks: []string{"from any time"}},
+		// "Anything about" asks what the person has, and so does naming one of
+		// their apps. Neither is a question for a model's general knowledge.
+		{name: "anything-retest-slack", question: "anything about the retest in slack", lead: "slack-dima-retest"},
+		{name: "anything-orfit-retest", question: "is there anything about the orfit retest", mustCite: []string{"slack-dima-retest"}},
+		{name: "retest-scope-slack", question: "retest scope from dima in slack", lead: "slack-dima-retest"},
+		{name: "iets-over-retest", question: "is er iets over de retest", mustCite: []string{"slack-dima-retest"}, mustNotCite: []string{"slack-dima-2"}},
+		{name: "anything-crown-slack", question: "anything about the crown in slack", insufficient: true, generalWithModel: true, mustNotCite: []string{"any"},
+			answerHas: []string{"find that in your saved memory"}},
+		// A question about what the person did on a day stays on that day: the
+		// retest came up on Sunday, and that is not an answer about Friday.
+		{name: "retest-we-friday", question: "what did we decide about the retest on friday",
+			mustNotCite: []string{"slack-dima-retest"}, answerLacks: []string{"from any time"}},
 	}
 }
