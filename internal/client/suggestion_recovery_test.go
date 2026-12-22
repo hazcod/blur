@@ -17,6 +17,10 @@ import (
 	"github.com/hazcod/blur/internal/today"
 )
 
+// waitForRecoveredSuggestion re-reads the day on either signal that makes the
+// desktop reload it. The recovery pass announces a suggestion it put back as a
+// task change; the note worker announces one it saved as a note-processing
+// change, and nothing else is sent for it.
 func waitForRecoveredSuggestion(t *testing.T, c *Client, store *durable.Store, date, sourceID, text string) today.Snapshot {
 	t.Helper()
 	deadline := time.NewTimer(8 * time.Second)
@@ -33,6 +37,7 @@ func waitForRecoveredSuggestion(t *testing.T, c *Client, store *durable.Store, d
 		}
 		select {
 		case <-c.TaskChanges():
+		case <-c.NoteProcessingChanges():
 		case <-deadline.C:
 			t.Fatalf("saved overflow suggestion did not recover: candidate_count=%d", len(snapshot.TodoCandidates))
 		}
