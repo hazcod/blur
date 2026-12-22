@@ -18,11 +18,23 @@ import (
 
 func appleTestClient(t *testing.T, scenario string) *Apple {
 	t.Helper()
+	skipWithoutUnixFileModes(t)
 	return &Apple{helper: os.Args[0], command: func(ctx context.Context, _ string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestAppleHelperProcess$")
 		cmd.Env = append(os.Environ(), "BLUR_APPLE_HELPER_TEST="+scenario, "GORACE=atexit_sleep_ms=0")
 		return cmd
 	}}
+}
+
+// skipWithoutUnixFileModes skips a test that launches the stand-in helper. The
+// client refuses a helper unless its permission bits say it is executable and
+// writable by its owner alone, and Windows files carry no such bits. The
+// system model itself exists only on macOS.
+func skipWithoutUnixFileModes(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the system model helper is checked by Unix permission bits, which Windows files do not have")
+	}
 }
 
 func TestAppleHelperProcess(t *testing.T) {
@@ -341,6 +353,8 @@ func TestAppleHelperResolutionAndConstructorDoNotExecute(t *testing.T) {
 			t.Fatalf("path = %q, want %q", got, test.want)
 		}
 	}
+	// The rest checks the permission bits of a helper file.
+	skipWithoutUnixFileModes(t)
 	directory := t.TempDir()
 	helper := filepath.Join(directory, appleHelperName)
 	marker := filepath.Join(directory, "executed")
@@ -640,7 +654,11 @@ func TestAppleBackgroundHelperRetiresBeforeInteractiveLaunch(t *testing.T) {
 		_, err := background.Generate(WithBackgroundInference(bgCtx), Request{System: "policy", User: "source", MaxOutputTokens: 64})
 		bgDone <- err
 	}()
-	<-created
+	select {
+	case <-created:
+	case err := <-bgDone:
+		t.Fatalf("background generation ended before its helper was launched: %v", err)
+	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		if _, err := os.Stat(path); err == nil {
