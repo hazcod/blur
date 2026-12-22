@@ -92,10 +92,6 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-func encodeRecords(records []Record) ([]byte, error) {
-	return encodeRecordsVersion(records, SegmentVersion)
-}
-
 func encodeRecordsVersion(records []Record, version byte) ([]byte, error) {
 	out := make([]byte, 1, 1024)
 	out[0] = version

@@ -11,7 +11,10 @@ var ErrSourceAcquisitionSuperseded = errors.New("capture: source acquisition sup
 
 // SourceAcquisitionDomain identifies one live store instance. Its identity is
 // process-local and contains no key material or source data.
-type SourceAcquisitionDomain struct{ identity byte }
+//
+// The blank byte gives the type a size. The identity is the pointer, and
+// allocations of an empty struct may all share one address.
+type SourceAcquisitionDomain struct{ _ byte }
 
 type SourceAcquisitionFence struct {
 	domain *SourceAcquisitionDomain

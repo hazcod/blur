@@ -361,12 +361,6 @@ func (a *LocalApp) notifyDocumentEvidence(summary capture.CaptureSummary, fresh 
 	}
 }
 
-func (a *LocalApp) notifyAcquiredChronicleDocument(summary capture.CaptureSummary, _ bool, sourceID string, origin *chronicle.AcquisitionReceipt) {
-	if a != nil && a.chronicleFeed != nil {
-		a.chronicleFeed.AddCaptureAcquired(summary, origin, sourceID, a.store)
-	}
-}
-
 // publishAcquiredChronicleDocument enqueues only metadata under the source
 // fence; AddCaptureAcquired does not access storage while holding feed.mu.
 func (a *LocalApp) publishAcquiredChronicleDocument(ctx context.Context, summary capture.CaptureSummary, _ bool, sourceID string, origin *chronicle.AcquisitionReceipt) {

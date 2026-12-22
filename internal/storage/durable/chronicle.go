@@ -593,20 +593,6 @@ func (tx *Tx) readChronicleDays() ([]string, bool, error) {
 	}
 	return days, true, nil
 }
-func (s *Store) readChronicleDaysContext(ctx context.Context) ([]string, error) {
-	var days []string
-	err := s.view(ctx, func(r bolt.Reader) error { var e error; days, e = s.readChronicleDays(r); return e })
-	return days, err
-}
-func (s *Store) readChronicleDayContext(ctx context.Context, day string) ([]string, error) {
-	var ids []string
-	err := s.view(ctx, func(r bolt.Reader) error {
-		var e error
-		ids, e = s.readChronicleDay(r, day)
-		return e
-	})
-	return ids, err
-}
 func (s *Store) readChronicleDays(r bolt.Reader) ([]string, error) {
 	b, found, err := s.readIndexValueReader(r, chronicleDaysNS, chronicleDaysID, 200<<10)
 	if err != nil || !found {

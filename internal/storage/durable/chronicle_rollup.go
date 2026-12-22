@@ -375,14 +375,6 @@ func (tx *Tx) markRollupAncestorsDirty(id, zone string) error {
 	return nil
 }
 
-func (tx *Tx) markRollupWeekDirty(date, zone string) error {
-	week, ok := chronicle.WeekKeyForDate(date)
-	if !ok {
-		return ErrCorrupt
-	}
-	return tx.markRollupDirty(chronicle.WeekRollupID(week), zone)
-}
-
 func (tx *Tx) markRollupDirty(id, zone string) error {
 	if _, pending, err := tx.store.chronicleErasureReader(tx.writer); err != nil {
 		return err
@@ -437,16 +429,6 @@ func (s *Store) MarkChronicleRollupDirty(ctx context.Context, id, zone string) e
 	})
 }
 
-// invalidateRollupsCoveringHour discards the generated text of every day and
-// week rollup that covers an hour whose recap was deleted. A deleted recap may
-// have been derived from a source that the rollup never cited (an input-only
-// source), so the rollup text cannot be trusted to be free of it. The rollup
-// stays dirty and regenerates from the hour recaps that remain.
-func (tx *Tx) invalidateRollupsCoveringHour(hourStart time.Time) error {
-	loc, _ := tx.store.rollupLocation()
-	return tx.invalidateRollupsCoveringHourAt(hourStart, loc)
-}
-
 func chronicleCoveringRollupIDs(hourStart time.Time, loc *time.Location) []string {
 	var candidates []string
 	add := func(date string) {
@@ -482,6 +464,11 @@ func (tx *Tx) invalidateOneRollupForHour(hourStart time.Time, id string) error {
 	return tx.stageRollupCleanup(&rollup, false)
 }
 
+// invalidateRollupsCoveringHourAt discards the generated text of every day and
+// week rollup that covers an hour whose recap was deleted. A deleted recap may
+// have been derived from a source that the rollup never cited (an input-only
+// source), so the rollup text cannot be trusted to be free of it. The rollup
+// stays dirty and regenerates from the hour recaps that remain.
 func (tx *Tx) invalidateRollupsCoveringHourAt(hourStart time.Time, loc *time.Location) error {
 	for _, id := range chronicleCoveringRollupIDs(hourStart, loc) {
 		if err := tx.invalidateOneRollupForHour(hourStart, id); err != nil {

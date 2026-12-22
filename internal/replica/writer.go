@@ -75,13 +75,6 @@ func segmentName(seq uint64) string {
 	return string(b[:]) + ".seg"
 }
 
-func watermarkTime(nanos int64) time.Time {
-	if nanos <= 0 {
-		return time.Time{}
-	}
-	return time.Unix(0, nanos).UTC()
-}
-
 // Flush processes one bounded observation-order page and at most one immutable
 // segment. Exact revision receipts and the physical cursor control export;
 // watermarks are compatibility diagnostics. It writes nothing while memory

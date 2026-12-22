@@ -186,7 +186,6 @@ type captureIndexSnapshot struct {
 	id, publication string
 	index           int64
 	format          int
-	part            capture.CapturePart
 	summary         capture.CaptureSummary
 	live            bool
 }

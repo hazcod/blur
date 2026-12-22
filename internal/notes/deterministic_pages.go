@@ -16,12 +16,6 @@ func suggestionSaveState(err error) ProcessingState {
 	return ProcessingSuggestionsUnavailable
 }
 
-// Explicit markers take precedence over model-derived suggestions when the
-// current projection fills. Both remain unconfirmed and source-linked.
-func (s *Service) savePreparedSuggestions(ctx context.Context, source capture.SanitizedObservation, at time.Time, result *Result, guards ...CommitGuard) error {
-	return s.savePreparedSuggestionsWithWriter(ctx, source, at, result, s.repository.SaveProposals, guards...)
-}
-
 type proposalWriter func(context.Context, string, []Proposal) error
 
 func (s *Service) savePreparedSuggestionsWithWriter(ctx context.Context, source capture.SanitizedObservation, at time.Time, result *Result, writer proposalWriter, guards ...CommitGuard) error {
