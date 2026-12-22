@@ -16,7 +16,7 @@ func TestReplicaMissingContinuationDoesNotCreateEmptyStage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	header, parts, summary := makeStoredCapture(t, strings.Repeat("multipart synthetic capture ", 5000), time.Date(2026, 11, 22, 11, 0, 0, 0, time.UTC))
 	if len(parts) < 2 {
 		t.Fatal("fixture is not multipart")

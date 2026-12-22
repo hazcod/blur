@@ -21,7 +21,7 @@ func TestAcquiredFeedKeepsPreReadFenceAcrossDeletionAndRevisit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Hour).Add(time.Minute)
 	o, _ := capture.SanitizeObservation("reader.app", "example.com", "An old queued synthetic page", 512)
 	receipt, err := s.BeginChronicleAcquisition(ctx, at)
@@ -73,7 +73,7 @@ func TestUnverifiedQueuedVisitCannotAdoptKnownDeletion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			at := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Hour).Add(time.Minute)
 			o, _ := capture.SanitizeObservation("reader.app", "example.com", "An unverified queued synthetic source", 512)
 			if err := s.PutObservationAt(ctx, o, at); err != nil {
@@ -266,7 +266,7 @@ func TestUnverifiedGenerationProductionWrapperForwardsDeletionPolicy(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	start := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Hour)
 	r := sourceVerifiedRepository{inner: s}
 	if _, err := r.BeginUnverifiedChronicleGeneration(ctx, start); err != nil {

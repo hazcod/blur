@@ -15,7 +15,7 @@ func TestReplicaPartSkipsCoveredFamilyAndRetention(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			header, parts, summary := makeStoredCapture(t, strings.Repeat("replica source ", 5000), time.Date(2026, 11, 22, 11, 0, 0, 0, time.UTC))
 			cutoff := header.CapturedAt().Add(time.Hour)
 			if mode == "family" {

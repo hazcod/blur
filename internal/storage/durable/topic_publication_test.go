@@ -19,7 +19,7 @@ func TestTopicPublicationAllowsIndependentAppendButFencesAuthorityChanges(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	chunk := enrichmentFixture(t, s, "work.example", "Atlas uses Go.", derive.Proposal{Kind: knowledge.Project, Name: "Atlas", Fact: "Atlas uses Go."})
 	if err := s.ApplyEnrichment(ctx, chunk); err != nil {
 		t.Fatal(err)

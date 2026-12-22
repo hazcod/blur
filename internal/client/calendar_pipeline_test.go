@@ -47,7 +47,7 @@ func TestCalendarPipelineNativeAskSearchMCPAndFollowup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	s.SetChronicleZone(func() string { return "UTC" })
 	var sources []string
 	for _, at := range []time.Time{time.Date(2024, 2, 29, 9, 0, 0, 0, time.UTC), time.Date(2024, 12, 31, 9, 0, 0, 0, time.UTC)} {

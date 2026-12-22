@@ -98,7 +98,7 @@ func TestReviewLegacyLocalTodayAllowsNewNote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Existing note saved by the prior build.", 1024)
 	if err != nil {
@@ -184,7 +184,7 @@ func TestNoteEditOnSameLocalDateAfterTimeZoneChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	firstAt := time.Date(2026, 11, 22, 21, 30, 0, 0, time.UTC)
 	first, err := s.CreateNoteDocument(ctx, "TODO: Old city task", firstAt)
 	if err != nil {
@@ -219,7 +219,7 @@ func TestSavedNoteRecoveryKeepsOriginalDayAfterTimeZoneChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 22, 0, 30, 0, 0, time.UTC)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "TODO: Send the report", notes.MaxNoteBytes)
 	if err != nil {
@@ -433,7 +433,7 @@ func TestRepeatedNoteSavesKeepSuggestionsOnEachSaveDay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	firstAt := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	secondAt := firstAt.Add(24 * time.Hour)
 	first, err := notes.NewService(s, nil, func() time.Time { return firstAt }).AddReceipt(ctx, "TODO: Repeated note task")

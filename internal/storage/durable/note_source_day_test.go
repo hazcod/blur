@@ -34,7 +34,7 @@ func TestSavedNoteWindowSurvivesReopenAndRevisionErasure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	start, end, err := s.SavedNoteWindow(ctx, first.SourceID)
 	if err != nil || start.Format("2006-01-02") != "2026-03-29" || start.Location().String() != "Europe/Brussels" || end.Sub(start) != 23*time.Hour || at.Before(start) || !at.Before(end) {
 		t.Fatalf("original DST day did not survive reopening: %v %v %v", start, end, err)
@@ -63,7 +63,7 @@ func TestLegacyNoteWithoutRecordedDayDoesNotGuess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "A legacy note.", notes.MaxNoteBytes)
 	if err != nil {
@@ -87,7 +87,7 @@ func TestLegacyNoteDayUsesUnambiguousOriginalChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 22, 0, 30, 0, 0, time.UTC)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "A note saved before day receipts.", notes.MaxNoteBytes)
 	if err != nil {

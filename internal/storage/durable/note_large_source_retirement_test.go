@@ -24,7 +24,7 @@ func TestFullSourceDirectoryRetiresOnlyUnprotectedObsoleteNote(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 			old, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
 			if err != nil {
@@ -172,7 +172,7 @@ func TestFullSourceRetirementReportsUnfinishedPacking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
 		for i := 0; i < 9; i++ {
@@ -200,7 +200,7 @@ func TestLargeSourceRetirementFitsTransactionAtPhysicalLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	old, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
 	if err != nil {
@@ -283,7 +283,7 @@ func TestSourcePackingKeepsRetirementProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
 		count := 0
@@ -385,7 +385,7 @@ func TestLargeSourcePhaseDoesNotMigrateLegacyFactsTwice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	makeFact := func(id string) knowledge.Fact {
 		return knowledge.Fact{ID: id, Text: id, State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
@@ -454,7 +454,7 @@ func TestLargeSourcePhaseDefersAfterLegacyMigrationExceedsFactLimit(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	makeFact := func(i int) knowledge.Fact {
 		return knowledge.Fact{ID: fmt.Sprintf("fact-%d", i), Text: fmt.Sprintf("fact %d", i), State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}

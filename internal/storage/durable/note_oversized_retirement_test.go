@@ -150,7 +150,7 @@ func TestOversizedNoteFactRetirementPreservesUserDecisionsAndSuppressedReceipts(
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	old, err := s.CreateNoteDocument(ctx, "Atlas old note.", at)
 	if err != nil {
@@ -295,7 +295,7 @@ func TestOversizedFactPackingAdvancesWithFullSourceDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	current := knowledge.Fact{ID: "current", Text: "current", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
 	if err := s.inferredUpdate(ctx, func(tx *Tx) error {

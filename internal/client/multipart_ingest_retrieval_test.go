@@ -260,7 +260,7 @@ func TestNativeMultipartAcquiredRevisitReachesLiveRecapAfterDeletion(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	prefs, err := preferences.NewStore(filepath.Join(dir, "preferences.json"))
 	if err != nil {
 		t.Fatal(err)

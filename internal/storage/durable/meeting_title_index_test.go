@@ -92,7 +92,7 @@ func TestMeetingTitleIndexSelectiveLookupAndPagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for i := 0; i < 160; i++ {
 		m := titleFixtureMeeting(fmt.Sprintf("meeting-%03d", i), fmt.Sprintf("Shared planning item %03d", i))
 		if i == 3 {
@@ -270,7 +270,7 @@ func TestMeetingTitleIndexLongRenameAndErasureFitTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	words := func(start rune) string {
 		var all []string
 		for i := 0; i < 120; i++ {
@@ -315,7 +315,7 @@ func TestMeetingTitleIndexContinuesPastEmptyCandidatePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for i := 0; i < 160; i++ {
 		if err := s.PutMeeting(ctx, titleFixtureMeeting(fmt.Sprintf("alpha-%03d", i), "Alpha listing"), 0); err != nil {
 			t.Fatal(err)
@@ -359,7 +359,7 @@ func TestMeetingTitleIndexRejectsStaleAuthenticatedPosting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	m := titleFixtureMeeting("stale-title", "Cobalt planning")
 	if err := s.PutMeeting(ctx, m, 0); err != nil {
 		t.Fatal(err)

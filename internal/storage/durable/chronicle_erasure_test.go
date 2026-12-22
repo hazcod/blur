@@ -100,7 +100,7 @@ func TestInterruptedRecapErasureSuppressesReadsAndResumesAcrossReopen(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			s.SetChronicleZone(func() string { return rollupTestZone })
 			if _, found, err := s.GetChronicleRollup(ctx, "day:2018-02-06"); err != nil || found {
 				t.Fatalf("pending derivative remained publicly readable: %v %v", found, err)
@@ -208,7 +208,7 @@ func TestRecapErasureMaintenanceResumesWithoutDiscoveryOrInference(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for pass := 0; pass < 12; pass++ {
 		worked, more, err := s.ResumeChronicleErasure(ctx)
 		if err != nil || !worked {

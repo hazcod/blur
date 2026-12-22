@@ -246,7 +246,7 @@ func TestDetailedNameLookupReportsOmittedCandidatesSeparately(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for _, domain := range []string{"alpha.example", "beta.example"} {
 		chunk := enrichmentFixture(t, s, domain, "Atlas uses Go.", derive.Proposal{Kind: knowledge.Project, Name: "Atlas", Fact: "Atlas uses Go."})
 		if err := s.ApplyEnrichment(ctx, chunk); err != nil {
@@ -294,7 +294,7 @@ func TestDetailedNameDiscoveryTreatsEmptyLibraryAsComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if got, candidates, facts, err := s.FindInferredKnowledgeByNamesDetailedInScope(ctx, []string{"Jose"}, 4, nil, nil); err != nil || candidates || facts || len(got) != 0 {
 		t.Fatalf("empty exact lookup reported missing subjects: %+v candidates=%t facts=%t err=%v", got, candidates, facts, err)
 	}
@@ -309,7 +309,7 @@ func TestUnindexedNameScanDisclosesTruncatedDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	// Use real authenticated subject headers, in bounded transactions, to
 	// exceed one unindexed-name scan without relying on timing or mocks.
 	const total = 513
@@ -349,7 +349,7 @@ func TestShortNameLookupBeyondDirectoryScanLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	const total = 514
 	for start := 0; start < total; start += 32 {
 		end := min(start+32, total)
@@ -475,7 +475,7 @@ func TestLongNameOverflowDisclosesIncompleteCandidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for start := 0; start < enrich.MaxNameEntries+1; start += 16 {
 		end := min(start+16, enrich.MaxNameEntries+1)
 		if err := s.inferredUpdate(ctx, func(tx *Tx) error {

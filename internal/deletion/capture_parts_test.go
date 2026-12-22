@@ -123,7 +123,7 @@ func TestCapturePartDeletionExportsParentTombstoneFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Now().UTC().Add(-time.Hour)
 	parent := publishDeletionCapture(t, store, strings.Repeat("captured passage for ordering ", 4000), at)
 	for range 64 {
@@ -168,7 +168,7 @@ func TestCapturePartDeletionFailsClosedWithoutAtomicTombstonePair(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	parent := publishDeletionCapture(t, store, strings.Repeat("captured passage for atomic refusal ", 4000), time.Now().UTC().Add(-time.Hour))
 	for range 64 {
 		more, err := store.IndexPendingCaptures(ctx, 16)

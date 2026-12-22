@@ -21,7 +21,7 @@ func TestInferredSourcePageReadsPreviouslyWrittenUnsortedIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "sh.blur.notes", "local")
 	a, b := fmt.Sprintf("%064x", 1), fmt.Sprintf("%064x", 2)
 	if err := s.Update(ctx, func(tx *Tx) error {

@@ -50,7 +50,7 @@ func TestPendingNoteWorkCommitsReopensAndErasesWithSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	page, err = s.PendingNoteWork(ctx, "", 1)
 	if err != nil || len(page.Items) != 1 || page.Items[0].SourceID != source.ContentID() {
 		t.Fatalf("work did not survive reopening: %+v %v", page, err)
@@ -298,7 +298,7 @@ func TestPendingNoteWorkCoalescesDaysAndAcknowledgesExactReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "A repeated note.", notes.MaxNoteBytes)
 	if err != nil {
@@ -398,7 +398,7 @@ func TestPendingNoteWorkFailureIsScopedToRunAndCapacityRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	store = any(s).(failureStore)
 	eligible, err = store.PendingNoteWorkEligible(ctx, "", 1, strings.Repeat("b", 32), 1)
 	if err != nil || len(eligible.Items) != 2 {
@@ -422,7 +422,7 @@ func TestRepeatedNoteSaveFencesOldFailureAndAcknowledgement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Retry identical saved text.", notes.MaxNoteBytes)
 	if err != nil {
@@ -472,7 +472,7 @@ func TestNoteRevisionRetiresOldWorkAndErasesNewWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	first, err := s.CreateNoteDocumentForProcessing(ctx, "First revision", at)
 	if err != nil {
@@ -508,7 +508,7 @@ func TestRetentionErasesPendingNoteWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Note that has expired.", notes.MaxNoteBytes)
 	if err != nil {

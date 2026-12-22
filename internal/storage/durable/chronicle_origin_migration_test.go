@@ -17,7 +17,7 @@ func originMigrationLegacyCiphertext(t *testing.T, path string) ([]byte, bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func(close func() error) { _ = close() }(db.Close)
 	var data []byte
 	var found bool
 	if err := db.View(context.Background(), func(r bolt.Reader) error {
@@ -112,7 +112,7 @@ func TestChronicleOriginSchema18UpgradePreservesIntentAndHistory(t *testing.T) {
 				t.Fatal(err)
 			}
 			old = &Store{state: state}
-			defer old.Close()
+			defer func(close func() error) { _ = close() }(old.Close)
 			if err := old.readIdentityWithSchemaLimit(ctx, 18); !errors.Is(err, ErrUnsupportedSchema) {
 				t.Fatalf("schema-18 reader accepted new format: %v", err)
 			}
@@ -160,7 +160,7 @@ func TestCaptureChronicleOriginSchema19UpgradePreservesHistoryAndRejectsOldReade
 		t.Fatal(err)
 	}
 	old := &Store{state: state}
-	defer old.Close()
+	defer func(close func() error) { _ = close() }(old.Close)
 	if err := old.readIdentityWithSchemaLimit(ctx, 19); !errors.Is(err, ErrUnsupportedSchema) {
 		t.Fatalf("schema-19 reader accepted store: %v", err)
 	}

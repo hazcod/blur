@@ -289,7 +289,7 @@ func TestNativeCaptureForwardsDirectStoreSnapshotClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	sink := &nativeCaptureCommitSink{store: store}
 	at, receipt, ok := sink.TryChronicleAcquisitionNow()
 	if !ok || at.IsZero() || receipt.NotBefore.After(at) {
@@ -312,7 +312,7 @@ func TestNativePendingActivityCommitRechecksCapturePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	sink := &nativeCaptureCommitSink{store: store, preferences: prefs}
 	if sink.AtomicPendingActivityOwner() != sink {
 		t.Fatal("durable sink did not advertise atomic outbox commit")

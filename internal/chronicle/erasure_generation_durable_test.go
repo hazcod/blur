@@ -36,7 +36,7 @@ func TestHourlyGenerationStartedBeforeRecapErasureCannotPublish(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			at := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 			observation, err := capture.SanitizeObservation("editor.app", "", "A synthetic source.", 1024)
 			if err != nil {
@@ -73,7 +73,7 @@ func TestHourlyGenerationSurvivesUnrelatedErasure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 			o, err := capture.SanitizeObservation("editor.app", "", "Synthetic input for retained summary.", 1024)
 			if err != nil {
@@ -107,7 +107,7 @@ func TestSourceErasureFencesOtherEvidenceForSameHour(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 	a, _ := capture.SanitizeObservation("editor.app", "", "Recap to erase.", 1024)
 	b, _ := capture.SanitizeObservation("editor.app", "", "Different live evidence.", 1024)
@@ -160,7 +160,7 @@ func TestQueuedHourlyGenerationRetainsErasureReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 	a, _ := capture.SanitizeObservation("editor.app", "", "First hour.", 1024)
 	b, _ := capture.SanitizeObservation("editor.app", "", "Second hour.", 1024)
@@ -241,7 +241,7 @@ func TestPreemptedHourlyGenerationDoesNotAdoptNewErasureEpoch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 	o, _ := capture.SanitizeObservation("editor.app", "", "Synthetic preempted hour.", 1024)
 	if err := s.PutObservationAt(ctx, o, start.Add(time.Minute)); err != nil {
@@ -291,7 +291,7 @@ func TestRecoveredHourCannotAdoptDeletionAfterEvidenceRead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 			source, err := capture.SanitizeObservation("editor.app", "", "Synthetic recovered evidence.", 1024)
 			if err != nil {
@@ -361,7 +361,7 @@ func TestQueuedRecoveredHourIsRejectedBeforeInference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 	source, err := capture.SanitizeObservation("editor.app", "", "Synthetic queued recovery.", 1024)
 	if err != nil {
@@ -409,7 +409,7 @@ func TestRecoveredHourRequiresItsOwnFenceAndCompatibleRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 	source, _ := capture.SanitizeObservation("editor.app", "", "Synthetic bound evidence.", 1024)
 	if err = s.PutObservationAt(ctx, source, start.Add(time.Minute)); err != nil {
@@ -449,12 +449,12 @@ func TestRecoveredHourCannotUseAnotherEncryptedStoreFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer a.Close()
+	defer func(close func() error) { _ = close() }(a.Close)
 	b, err := durable.OpenDurable(filepath.Join(t.TempDir(), "b.db"), key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer b.Close()
+	defer func(close func() error) { _ = close() }(b.Close)
 	start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 	source, err := capture.SanitizeObservation("editor.app", "", "Synthetic shared evidence.", 1024)
 	if err != nil {
@@ -507,7 +507,7 @@ func TestRecoveredHourFenceSurvivesReopeningSameStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	g := &acquiredEvidenceGenerator{}
 	w := chronicle.NewWorker(s, durablePolicy{}, g, chronicle.WorkerConfig{Enabled: true, Provider: power.LocalProvider})
 	defer w.Close()

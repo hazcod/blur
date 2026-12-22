@@ -179,7 +179,7 @@ func TestNoteRetirementKeepsSharedAndSupersededSupport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 			old, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
 			if err != nil {
@@ -339,7 +339,7 @@ func TestNoteRetirementKeepsAttributionForOverflowSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	old, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
 	if err != nil {
@@ -393,7 +393,7 @@ func TestNoteRetirementPreservesLegacyDuplicateSourceLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	old, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
 	if err != nil {
@@ -500,7 +500,7 @@ func TestNoteRetirementAdvancesAfterSuccessfulBatchPastCurrentPrefix(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	var doc notes.Document
 	var chunk enrich.Chunk
@@ -575,7 +575,7 @@ func TestNoteRetirementBatchKeepsConfirmedSourceAndOtherReceiptState(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	text := "Atlas owns the parser. Beacon owns the release."
 	old, err := s.CreateNoteDocument(ctx, text, at)
@@ -652,7 +652,7 @@ func TestNoteRetirementBatchRollsBackOnInconsistentFactCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	old, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
 	if err != nil {
@@ -724,7 +724,7 @@ func TestNoteRetirementBatchFitsPhysicalLimitsWithLargeFactsAndReceipts(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	var doc notes.Document
 	var sourceIDs []string

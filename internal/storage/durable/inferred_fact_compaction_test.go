@@ -101,7 +101,7 @@ func TestInferredFactCompactionRespectsByteLimitAndPreservesProvenance(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	var sources []knowledge.Source
 	for i := 1; i <= 64; i++ {

@@ -44,7 +44,7 @@ func TestCompactionAdmitsPerformanceRequestsWithinProviderOutputCeiling(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	o, _ := capture.SanitizeObservation("terminal.app", "", "Agent parser completed validation.", capture.MaxObservationTextBytes)
 	if err := s.PutObservation(ctx, o); err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func TestCompactionShrinksRequestsInsteadOfDroppingDenseSourceTails(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	text := strings.Repeat("<agent_α> build passed; ", 40) + "FINAL_END"
 	o, err := capture.SanitizeObservation("terminal.app", "", text, capture.MaxObservationTextBytes)
 	if err != nil {
@@ -200,7 +200,7 @@ func TestCompactionFailureDoesNotAdvanceCommittedSourcePrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	o, _ := capture.SanitizeObservation("terminal.app", "", strings.Repeat("Agent build decisions. ", 1000), capture.MaxObservationTextBytes)
 	if err := s.PutObservation(ctx, o); err != nil {
 		t.Fatal(err)

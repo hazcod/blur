@@ -20,7 +20,7 @@ func TestAppointmentRecallUsesEventDateWithoutChangingCaptureProvenance(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	c := NewClient(s)
 	defer c.Close()
 	observed := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
@@ -98,7 +98,7 @@ func TestEventDateFollowupsKeepNumericTopicAndOriginalProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	c := NewClient(s)
 	defer c.Close()
 	observed := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)

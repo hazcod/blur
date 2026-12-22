@@ -89,7 +89,7 @@ func TestMeetingManualIndexPaginationAndErasure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if _, err := s.MeetingManualNotes(ctx, m.ID, page.Next, 1); !errors.Is(err, meetings.ErrInvalid) && !errors.Is(err, meetings.ErrManualNoteCursorChanged) {
 		t.Fatal("cursor survived reopen", err)
 	}
@@ -172,7 +172,7 @@ func TestMeetingManualSchemaElevenBackfillsAndResumes(t *testing.T) {
 	}
 	opened, err := openDurableWithHook(path, key, OpenExisting, func() error { return context.Canceled })
 	if opened != nil {
-		opened.Close()
+		_ = opened.Close()
 		t.Fatal("interrupted upgrade opened store")
 	}
 	if !errors.Is(err, ErrMigration) {
@@ -214,7 +214,7 @@ func TestMeetingManualSchemaElevenBackfillsAndResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for {
 		more, err := s.IndexPendingMeetingManualNotes(ctx, 1)
 		if err != nil {
@@ -259,7 +259,7 @@ func TestMeetingManualSchemaElevenBackfillsAndResumes(t *testing.T) {
 func TestMeetingManualBackfillBoundsEmptyMeetingCatalog(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := meetingStore(t)
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for i := 0; i < meetingManualBackfillRows+12; i++ {
 		if err := s.PutMeeting(ctx, titleFixtureMeeting(fmt.Sprintf("empty-%d", i), "Planning"), 0); err != nil {
 			t.Fatal(err)
@@ -283,7 +283,7 @@ func TestMeetingManualBackfillBoundsEmptyMeetingCatalog(t *testing.T) {
 func TestMeetingManualBackfillPagesDenseAnnotations(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := meetingStore(t)
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	m := titleFixtureMeeting("dense-manual", "Planning")
 	if err := s.PutMeeting(ctx, m, 0); err != nil {
 		t.Fatal(err)
@@ -321,7 +321,7 @@ func TestMeetingManualBackfillPagesDenseAnnotations(t *testing.T) {
 func TestMeetingManualIndexRejectsForeignSource(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := meetingStore(t)
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for _, id := range []string{"manual-a", "manual-b"} {
 		if err := s.PutMeeting(ctx, titleFixtureMeeting(id, "Planning"), 0); err != nil {
 			t.Fatal(err)

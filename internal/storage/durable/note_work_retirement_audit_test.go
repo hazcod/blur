@@ -319,7 +319,7 @@ func TestNoteRetirementSchema22UpgradePreservesPendingWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	page, err := s.PendingNoteWork(ctx, "", 8)
 	if err != nil || len(page.Items) != 1 || page.Items[0].SourceID != source.ContentID() {
 		t.Fatalf("migration lost pending work: %+v %v", page, err)

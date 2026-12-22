@@ -118,7 +118,7 @@ func TestHardRecapDeletionKeepsCleanupCataloguedAcrossRestartAndSourceErasure(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if err := s.DeleteObservationRecord(ctx, pendingSources[20]); err != nil {
 		t.Fatalf("original erasure failed while derivative erasure was pending: %v", err)
 	}

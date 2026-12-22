@@ -56,7 +56,7 @@ func TestMeetingDeletionPreparesEveryAcceptedRowBeyondLegacySessionBudget(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer base.Close()
+	defer func(close func() error) { _ = close() }(base.Close)
 	limits := meetings.DefaultLimits()
 	store := &pagedMeetingErasureStore{Store: base, count: uint64(limits.MaxSegments + limits.MaxNotes + 1)}
 	service, err := NewService(store, nil)

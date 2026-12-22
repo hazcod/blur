@@ -99,7 +99,7 @@ func TestRollupStalePutAfterDeleteAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	// A recreated Revision0 period still belongs to a different generation.
 	if err := store.MarkChronicleRollupDirty(ctx, prior.ID, prior.Zone); err != nil {
 		t.Fatal(err)

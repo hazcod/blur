@@ -106,7 +106,7 @@ func TestTechnicalSubjectCandidatesPreserveScopeAndBoundedCoverage(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(1, 0, 0)
 	var want []string
@@ -183,7 +183,7 @@ func TestTechnicalSubjectCandidatesValidateEachScopePageBeforeMergedPrefix(t *te
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer store.Close()
+			defer func(close func() error) { _ = close() }(store.Close)
 			var target capture.SanitizedObservation
 			for nonce := 0; ; nonce++ {
 				target, err = capture.SanitizeObservation("com.apple.terminal", "wanted.example", fmt.Sprintf("agent_build_01 completed zephyr calibration successfully. Target fixture %d.", nonce), 1024)

@@ -18,7 +18,7 @@ func TestReplicaObservationTransportOmitsPublishedMultipartCapture(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 
 	at := time.Date(2026, 11, 22, 10, 0, 0, 0, time.UTC)
 	header, parts, summary := makeStoredCapture(t, "terminal status: agent deploy complete", at)
@@ -45,12 +45,12 @@ func TestReplicaCapturePartsPreservePublicationIdentityAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer source.Close()
+	defer func(close func() error) { _ = close() }(source.Close)
 	target, err := OpenDurable(durableTestPath(t), durableTestKey(t, 0x73), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer target.Close()
+	defer func(close func() error) { _ = close() }(target.Close)
 
 	at := time.Date(2026, 11, 22, 11, 0, 0, 0, time.UTC)
 	header, parts, summary := makeStoredCapture(t, strings.Repeat("agent deploy completed. ", 5000), at)

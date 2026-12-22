@@ -48,7 +48,7 @@ func TestMeetingTitleSchemaTenUpgradePreservesHistoryAndRollsBack(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	assertProcessingSchemaHistory(t, s, fixture)
 }
 
@@ -152,7 +152,7 @@ func TestMeetingTitleSchemaTenKeepsVoiceHistoryThroughBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if more, err := s.IndexPendingMeetingTitles(ctx, 32); err != nil || more {
 		t.Fatal("voice title backfill", more, err)
 	}

@@ -105,7 +105,7 @@ func TestChronicleAcquisitionSurvivesReopenAndIgnoresRollupErasure(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	after, err := s.BeginChronicleAcquisition(ctx, at)
 	if err != nil || before != after {
 		t.Fatalf("receipt changed after reopen or rollup erasure: before=%+v after=%+v err=%v", before, after, err)

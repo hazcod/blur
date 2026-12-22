@@ -106,7 +106,7 @@ func TestChronicleInputAuthorityRejectsSchema20Reader(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := &Store{state: state}
-	defer old.Close()
+	defer func(close func() error) { _ = close() }(old.Close)
 	if err := old.readIdentityWithSchemaLimit(ctx, 20); !errors.Is(err, ErrUnsupportedSchema) {
 		t.Fatalf("schema 20 accepted: %v", err)
 	}

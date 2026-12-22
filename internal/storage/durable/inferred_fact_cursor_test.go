@@ -49,7 +49,7 @@ func TestInferredFactInitialCursorTracksSparsePhysicalPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	seedSparseInferredFacts(t, s, id, 140, 6)
 	entity, found, err := s.GetInferredKnowledge(ctx, id)
@@ -68,7 +68,7 @@ func TestInferredFactInitialCursorTracksFilteredSourcePositions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	doc, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
 	if err != nil {
@@ -169,7 +169,7 @@ func TestInferredFactCursorRejectsSourceErasureCompaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	var sources []string
 	for i := 0; i < 4; i++ {
 		text := fmt.Sprintf("Atlas captured fact %d.", i)
@@ -198,7 +198,7 @@ func TestLegacyPagedFactCursorSurvivesNoncompactingWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	seedSparseInferredFacts(t, s, id, 4, 4)
 	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
@@ -240,7 +240,7 @@ func TestLegacyInlineAndOverflowFactsSurviveNewEnrichment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 			facts := make([]knowledge.Fact, knowledge.MaxFacts)
 			for i := range facts {
@@ -297,7 +297,7 @@ func TestLegacyOverflowRemainsVisibleAfterLastInlineDismissal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	inline := knowledge.Fact{ID: "inline", Text: "Atlas inline detail.", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
 	overflow := knowledge.Fact{ID: "overflow", Text: "Atlas overflow detail.", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
@@ -332,7 +332,7 @@ func TestLegacyNearCapacityCorrectionPreservesOverflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	facts := make([]knowledge.Fact, 128)
 	for i := range facts {
@@ -389,7 +389,7 @@ func TestLargeLegacyLayoutRetainsOverflowAndStableAppendCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	inline := knowledge.Fact{ID: "inline", Text: "Atlas inline detail.", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
 	const pages = maxAtomicLegacyOverflowPages + 1
@@ -444,7 +444,7 @@ func TestLegacySparseOverflowInitialReadAndContinuationAreBounded(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	inline := knowledge.Fact{ID: "inline", Text: "Atlas inline.", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
 	late := knowledge.Fact{ID: "late", Text: "Atlas late.", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
@@ -506,7 +506,7 @@ func TestInferredFactContinuationBoundsSourceChecksWithoutSkippingFacts(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	seedSparseInferredFacts(t, s, id, 6, 6)
 	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
@@ -559,7 +559,7 @@ func TestInferredFactContinuationLargeSourceDirectoryPreservesPrefix(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	seedSparseInferredFacts(t, s, id, 4, 4)
 	inlineID := fmt.Sprintf("%064x", 1)
@@ -612,7 +612,7 @@ func TestNameLookupsReportIncompleteFactWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	seedSparseInferredFacts(t, s, id, 140, 8)
 	entities, limited, err := s.FindInferredKnowledgeByNames(ctx, []string{"Atlas"}, 8)
@@ -631,7 +631,7 @@ func TestNameLookupsRetainContinuationWithoutExposingObsoleteFacts(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	doc, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
 	if err != nil {
@@ -749,7 +749,7 @@ func TestInferredKnowledgeListPagesBeforeAggregateFactReadBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	doc, err := s.CreateNoteDocument(ctx, "Old project evidence.", at)
 	if err != nil {
@@ -818,7 +818,7 @@ func TestInferredExactNameLookupReportsAggregateReadLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	var sources []string
 	for i := 0; i < 128; i++ {
@@ -862,7 +862,7 @@ func TestInferredKnowledgeListPagesBeforeResponseByteLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	const subjects = 8
 	for n := 0; n < subjects; n++ {
 		name := fmt.Sprintf("Atlas %d", n)
@@ -922,7 +922,7 @@ func TestInferredExactNameLookupReturnsPrefixAtResponseByteLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	const subjects = 8
 	for n := 0; n < subjects; n++ {
 		id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", fmt.Sprintf("work%d.example", n))
@@ -964,7 +964,7 @@ func TestInferredNamePartLookupReportsAggregateReadByteLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	doc, err := s.CreateNoteDocument(ctx, "Old project evidence.", at)
 	if err != nil {
@@ -1010,7 +1010,7 @@ func TestInferredNamePartsPreservesPrefixWhenCandidateMetadataIsLarge(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	var queries []string
 	for group := 0; group < 16; group++ {
 		prefix := fmt.Sprintf("Atlas%02d", group)
@@ -1052,7 +1052,7 @@ func TestNamePartsDoNotGuessFromTruncatedCandidateSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for n := 0; n < 129; n++ {
 		name := fmt.Sprintf("Mira Person%03d", n)
 		id := enrich.EntityID(knowledge.Person, name, "chat.app", "work.example")
@@ -1092,7 +1092,7 @@ func TestAppendInferredFactStartsNewPageWhenLastPageIsByteFull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "editor.app", "work.example")
 	var sources []knowledge.Source
 	for i := 1; i <= 64; i++ {

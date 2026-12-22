@@ -98,7 +98,7 @@ func TestNoteWorkKeepsOriginalSaveAfterEventEviction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Synthetic original saved note", notes.MaxNoteBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestNoteWorkDoesNotRebindToAnEvictedBackdatedSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Synthetic backdated repeated note", notes.MaxNoteBytes)
 	if err != nil {
 		t.Fatal(err)

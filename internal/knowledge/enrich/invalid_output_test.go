@@ -91,7 +91,7 @@ func TestOutputDecoderUpgradeRepairsOnlyInvalidSourcesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	a := source(t, store, "Project Atlas has a local parser.")
 	b := source(t, store, "Project Borealis has a local compiler.")
 	g := &invalidLibraryGenerator{digest: "same-model-decoder-upgrade", refuseID: a.ContentID(), failure: model.ErrOllamaResponse, calls: map[string]int{}}

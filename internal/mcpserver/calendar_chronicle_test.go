@@ -18,7 +18,7 @@ func TestMCPCalendarChroniclesReachLocalAPIAndKeepChildHierarchy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for _, tc := range []struct{ level, period, start, end, child, wrong string }{
 		{"month", "2024-02", "2024-02-01T00:00:00Z", "2024-03-01T00:00:00Z", "day:2024-02-29", "week:2024-W09"},
 		{"year", "2024", "2024-01-01T00:00:00Z", "2025-01-01T00:00:00Z", "month:2024-02", "day:2024-02-29"},
@@ -54,7 +54,7 @@ func TestMCPSearchSummaryCoverageSurvivesTransport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer func(close func() error) { _ = close() }(c.Close)
 	for _, tc := range []struct{ level, period, start, end string }{
 		{"hour", "hour:20240229T09Z", "2024-02-29T09:00:00Z", "2024-02-29T10:00:00Z"},
 		{"day", "2024-02-29", "2024-02-29T00:00:00Z", "2024-03-01T00:00:00Z"},

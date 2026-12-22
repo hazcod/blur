@@ -45,7 +45,7 @@ func TestChronicleProjectionReadsTrackMutationsAndManifestAcrossReopen(t *testin
 	if err != nil {
 		t.Fatalf("projection mutations damaged encrypted manifest: %v", err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if err := s.Update(ctx, func(tx *Tx) error {
 		got, found, err := tx.readIndexValue("projection-test", "record", 64)
 		defer clear(got)

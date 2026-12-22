@@ -20,7 +20,7 @@ func TestDeleteInferredEntrySuppressesEveryOverflowReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	var sources []string
 	for i := 0; i < 145; i++ {
 		text := fmt.Sprintf("Atlas and Beacon record fact %d.", i)
@@ -129,7 +129,7 @@ func TestInferredEntryErasureBatchesPhysicalPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	const pages = 1100 // More than one transaction's total operation budget.
 	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
@@ -280,7 +280,7 @@ func TestInferredEntryErasureHandlesLegacyDuplicateOverflowSource(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	var sources []string
 	for i := 0; i < 129; i++ {
 		text := fmt.Sprintf("Atlas evidence %d.", i)
@@ -331,7 +331,7 @@ func TestStaleErasureRecoveryCannotDeleteRecreatedEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	first := enrichmentFixture(t, s, "work.example", "Atlas old evidence.", derive.Proposal{Kind: knowledge.Project, Name: "Atlas", Fact: "Atlas old evidence."})
 	if err := s.ApplyEnrichment(ctx, first); err != nil {
 		t.Fatal(err)

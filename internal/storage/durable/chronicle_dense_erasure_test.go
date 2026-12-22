@@ -168,7 +168,7 @@ func TestChronicleErasureResumesAfterUnlink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if _, found, err := s.GetChronicle(ctx, row.HourID); err != nil || found {
 		t.Fatal("recap not removed", found, err)
 	}
@@ -270,7 +270,7 @@ func TestChronicleErasureKeepsZoneAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	rollup, found, err := s.GetChronicleRollup(ctx, "day:2026-11-05")
 	if err != nil || !found || !rollup.Dirty || rollup.Zone != "Pacific/Honolulu" {
 		t.Fatalf("original zone was not used after recovery: %+v found=%v err=%v", rollup, found, err)

@@ -134,7 +134,7 @@ func readBoundedFile(path string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func(close func() error) { _ = close() }(file.Close)
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
@@ -155,7 +155,7 @@ func syncDirectory(path string) error {
 	if err != nil {
 		return err
 	}
-	defer directory.Close()
+	defer func(close func() error) { _ = close() }(directory.Close)
 	return directory.Sync()
 }
 

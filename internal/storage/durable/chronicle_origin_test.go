@@ -178,7 +178,7 @@ func TestChronicleOriginFirstCaptureKeepsTopicEpochAndErasesAfterReopen(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if got, found, err := originStore(t, s).ChronicleObservationOrigin(ctx, o.ContentID(), at); err != nil || !found || !got.Equal(at) {
 		t.Fatalf("reopened proof %v %v %v", got, found, err)
 	}
@@ -317,7 +317,7 @@ func TestChronicleOriginInterruptedStagedErasureAcrossVisitHours(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if _, found, err := s.GetObservation(ctx, o.ContentID()); err != nil || found {
 		t.Fatalf("interrupted erasure did not finish: %v %v", found, err)
 	}

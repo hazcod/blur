@@ -114,7 +114,7 @@ func TestInterruptedConditionalChronicleIntentRecoversAcrossReopen(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if _, found, err := s.GetObservation(ctx, source); err != nil || !found {
 		t.Fatalf("reopen stranded source gate or lost source: %v %v", found, err)
 	}

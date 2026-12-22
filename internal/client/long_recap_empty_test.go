@@ -18,7 +18,7 @@ func TestReviewLongRecapEmptySampleRemainsLimited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	c := NewClient(store)
 	defer c.Close()
 	c.askNow = func() time.Time { return time.Date(2026, 11, 21, 15, 0, 0, 0, time.UTC) }
@@ -45,7 +45,7 @@ func TestReviewNativeCalendarScopePreservesSharedTopicNumber(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	c := NewClient(store)
 	defer c.Close()
 	c.askNow = func() time.Time { return time.Date(2026, 11, 21, 15, 0, 0, 0, time.UTC) }

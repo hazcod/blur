@@ -53,7 +53,7 @@ func TestRollupSourceErasureDrainsMixedLegacyAndYearReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if err := s.DeleteObservationRecord(ctx, source); err != nil {
 		t.Fatal(err)
 	}

@@ -121,7 +121,7 @@ func TestMeetingManualDateIndexBoundsPagesAndErases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if err := s.DeleteMeeting(ctx, m.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestMeetingManualDateIndexBoundsPagesAndErases(t *testing.T) {
 func TestMeetingManualDateIndexContinuesAcrossEmptyBuckets(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := meetingStore(t)
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	m := titleFixtureMeeting("long-date-range", "Planning")
 	if err := s.PutMeeting(ctx, m, 0); err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestMeetingManualDateIndexContinuesAcrossEmptyBuckets(t *testing.T) {
 func TestMeetingManualDateIndexRejectsForeignSource(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := meetingStore(t)
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for _, id := range []string{"dated-a", "dated-b"} {
 		if err := s.PutMeeting(ctx, titleFixtureMeeting(id, "Planning"), 0); err != nil {
 			t.Fatal(err)
@@ -249,7 +249,7 @@ func TestMeetingManualDateSchemaTwelveUpgradeAndBackfill(t *testing.T) {
 	}
 	opened, err := openDurableWithHook(path, key, OpenExisting, func() error { return context.Canceled })
 	if opened != nil {
-		opened.Close()
+		_ = opened.Close()
 		t.Fatal("interrupted upgrade opened memory")
 	}
 	if !errors.Is(err, ErrMigration) {

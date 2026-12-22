@@ -46,7 +46,7 @@ func TestTextDataSchemaEightUpgradePreservesHistoryAndRollsBackAtomically(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	assertProcessingSchemaHistory(t, s, fixture)
 }
 
@@ -85,7 +85,7 @@ func TestSchemaNineUpgradePreservesHistoryAndRollsBackAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	assertProcessingSchemaHistory(t, s, fixture)
 }
 
@@ -111,7 +111,7 @@ func TestTextDataSchemaRejectsAuthenticatedEightReaderBeforeMutations(t *testing
 		t.Fatal(err)
 	}
 	old := &Store{state: state}
-	defer old.Close()
+	defer func(close func() error) { _ = close() }(old.Close)
 	if err := old.readIdentityWithSchemaLimit(context.Background(), 8); !errors.Is(err, ErrUnsupportedSchema) {
 		t.Fatal("schema8 reader admitted new source-linked text metadata", err)
 	}
@@ -149,7 +149,7 @@ func TestPagedLibrarySchemaRejectsAuthenticatedNineReaderBeforeMutations(t *test
 		t.Fatal(err)
 	}
 	old := &Store{state: state}
-	defer old.Close()
+	defer func(close func() error) { _ = close() }(old.Close)
 	if err := old.readIdentityWithSchemaLimit(context.Background(), 9); !errors.Is(err, ErrUnsupportedSchema) {
 		t.Fatal("schema-9 reader admitted paged Library records", err)
 	}

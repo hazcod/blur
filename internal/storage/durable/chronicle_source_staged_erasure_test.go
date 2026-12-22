@@ -101,7 +101,7 @@ func TestSourceRecapContinuationResumesAcrossStages(t *testing.T) {
 			if err != nil {
 				t.Fatal("resume", err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			if _, found, err = s.GetChronicle(ctx, row.HourID); err != nil || found {
 				t.Fatal("recap survived", found, err)
 			}
@@ -184,7 +184,7 @@ func TestCaptureRecapContinuationResumesNestedOwner(t *testing.T) {
 			if err != nil {
 				t.Fatal("resume", err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			if _, found, err := s.GetChronicle(ctx, row.HourID); err != nil || found {
 				t.Fatal("recap survived", found, err)
 			}
@@ -242,7 +242,7 @@ func TestSourceRecapContinuationUpgradesPendingSchema16(t *testing.T) {
 		t.Fatal(err)
 	}
 	old = &Store{state: state}
-	defer old.Close()
+	defer func(close func() error) { _ = close() }(old.Close)
 	if err = old.readIdentityWithSchemaLimit(ctx, 16); !errors.Is(err, ErrUnsupportedSchema) {
 		t.Fatal("older reader accepted schema 17", err)
 	}
@@ -313,7 +313,7 @@ func TestAuthoredSourceRecapContinuationResumes(t *testing.T) {
 			if err != nil {
 				t.Fatal("resume", err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			if _, found, err := s.GetChronicle(ctx, row.HourID); err != nil || found {
 				t.Fatal("recap survived", found, err)
 			}

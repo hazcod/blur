@@ -232,7 +232,7 @@ func TestSourcePageReclaimRollsBackOnCorruptTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	text := "Atlas uses Go."
 	doc, err := s.CreateNoteDocument(ctx, text, time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -380,7 +380,7 @@ func TestSparseNonemptySourcePagesCanBeReclaimed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "sh.blur.notes", "local")
 	var ids []string
@@ -454,7 +454,7 @@ func TestSourcePageReclaimDoesNotCombineLegacyDuplicateLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	text := "Atlas uses Go."
 	doc, err := s.CreateNoteDocument(ctx, text, time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -615,7 +615,7 @@ func TestPartialSourcePageMovePreservesDuplicateMultiplicity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "sh.blur.notes", "local")
 	var ids []string
@@ -696,7 +696,7 @@ func TestSparseLargeSourceDirectoryKeepsInitialCurrentFact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	doc, err := s.CreateNoteDocument(ctx, "Old note", at)
 	if err != nil {

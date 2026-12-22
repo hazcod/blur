@@ -25,7 +25,7 @@ func TestSafariDocumentReceiverNotifiesPublishedSourcesAfterPolicyAdmission(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	prefs, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
 	if err != nil {
 		t.Fatal(err)

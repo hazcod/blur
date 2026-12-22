@@ -187,7 +187,7 @@ func TestLibrarySnapshotSearchFindsRealEncryptedOverflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	for batch := 0; batch < 44; batch++ {
 		var parts []string
 		var proposals []derive.Proposal
@@ -272,7 +272,7 @@ func TestLibrarySnapshotSearchChecksCompleteEncryptedSubjectAuthority(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	text := "Atlas uses Go. Atlas runs on Linux. Vega uses nebula."
 	source, err := capture.SanitizeObservation("chat.app", "work.example", text, 4096)
 	if err != nil {

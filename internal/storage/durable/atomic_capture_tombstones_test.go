@@ -14,7 +14,7 @@ func TestCaptureTombstonePairRollsBackAndPreservesOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 22, 11, 0, 0, 0, time.UTC)
 	// Place the pair across an encrypted change-log page boundary.
 	for i := 0; i < 63; i++ {

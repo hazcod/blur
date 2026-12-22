@@ -40,7 +40,7 @@ func TestExactMeetingSearchUsesAuthenticatedSegmentStartOrFinalization(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	day := start.Truncate(24 * time.Hour)
 	q := search.ExactQuery{Terms: []string{"cobalt"}, AppID: meetingAppID, CapturedStart: day, CapturedEnd: day.Add(24 * time.Hour), TopK: 1, MaxRows: 100, MaxBytes: search.MaxIndexBytes, MeetingInterval: true}
 	page, err := s.SearchExact(ctx, q)

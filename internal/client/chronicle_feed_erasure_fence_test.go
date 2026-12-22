@@ -22,7 +22,7 @@ func TestLiveFeedDoesNotScheduleHourCollectedBeforeRecapErasure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			start := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Hour)
 			o, err := capture.SanitizeObservation("editor.app", "", "Synthetic live-feed evidence.", 1024)
 			if err != nil {

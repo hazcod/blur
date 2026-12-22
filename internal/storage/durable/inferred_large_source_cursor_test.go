@@ -78,7 +78,7 @@ func TestLargeSourceFactCursorRejectsTamperingAndRechecksMutations(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			id, original := seedLargeSourceFactCursor(t, s)
 			first, err := s.ListInferredFactsPage(ctx, id, knowledge.FactPageRequest{Limit: 1})
 			if err != nil || first.Next == "" || len(first.Facts) != 0 {
@@ -194,7 +194,7 @@ func TestLargeSourceFactCursorHandlesSixtyFourHints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	fact := knowledge.Fact{ID: "many-sources", Text: "A richly supported fact", State: knowledge.Confirmed}
 	for i := 0; i < 63; i++ {
@@ -233,7 +233,7 @@ func TestFullLargeSourceDirectoryRemainsDiscoverable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 			fact := knowledge.Fact{ID: "late-source", Text: "A current supported fact", State: knowledge.Proposed, Sources: []knowledge.Source{{ID: fmt.Sprintf("%064x", pageCount*inferredSourcePageSize)}}}
 			if err := s.inferredUpdate(ctx, func(tx *Tx) error {
@@ -289,7 +289,7 @@ func TestFilteredInitialFactWindowKeepsContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	doc, err := s.CreateNoteDocument(ctx, "Atlas old evidence.", at)
 	if err != nil {

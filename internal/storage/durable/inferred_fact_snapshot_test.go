@@ -83,7 +83,7 @@ func TestInferredFactSnapshotFencesOverflowConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	chunk := enrichmentFixture(t, s, "work.example", "Atlas ships Friday.", derive.Proposal{Kind: knowledge.Project, Name: "Atlas", Fact: "Atlas ships Friday."})
 	if err = s.ApplyEnrichment(ctx, chunk); err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestInferredFactSnapshotRejectsUnboundContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	seedSparseInferredFacts(t, s, id, 3, 1)
 	first, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{Limit: 1})
@@ -171,7 +171,7 @@ func TestInferredFactSnapshotHonorsPhysicalReadBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	seedSparseInferredFacts(t, s, id, 3, 1)
 	for _, request := range []enrich.FactSnapshotRequest{
@@ -200,7 +200,7 @@ func TestOverflowConfirmationPreservesLegacyFactCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	chunk := enrichmentFixture(t, s, "work.example", "Atlas ships Friday.", derive.Proposal{Kind: knowledge.Project, Name: "Atlas", Fact: "Atlas ships Friday."})
 	if err = s.ApplyEnrichment(ctx, chunk); err != nil {
 		t.Fatal(err)
@@ -302,7 +302,7 @@ func TestInferredFactSnapshotBudgetNeverPublishesPartiallyCheckedFact(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	seedSparseInferredFacts(t, s, id, 2, 1)
 	source := strings.Repeat("a", 64)
@@ -358,7 +358,7 @@ func TestInferredFactSnapshotResumesBudgetedSourceDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id, original := seedLargeSourceFactCursor(t, s)
 	var revision, after string
 	for step := 0; ; step++ {
@@ -393,7 +393,7 @@ func TestBudgetedSourceCursorRejectsTamperingAndMutation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id, _ := seedLargeSourceFactCursor(t, s)
 	first, err := s.ListInferredFactSnapshot(ctx, id, enrich.FactSnapshotRequest{Limit: 1, MaxReadOps: 8, MaxReadBytes: 6 << 20})
 	if err != nil || !first.HasMore || first.Next == "" || len(first.Facts) != 0 {
@@ -431,7 +431,7 @@ func TestInferredFactSnapshotResumesBudgetedMediumSourceDirectory(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id, original := seedLargeSourceFactCursor(t, s)
 	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
 		record, _, err := s.readInferredRecord(tx.writer, id)

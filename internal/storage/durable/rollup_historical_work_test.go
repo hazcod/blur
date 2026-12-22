@@ -98,7 +98,7 @@ func TestRollupWorkCursorRotatesAndSurvivesDeletedCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for n := 0; n < 26; n++ {
 		row, found, err := s.NextChronicleRollupWork(ctx, "day", rollupTestZone)
 		if err != nil || !found || seen[row.ID] {
@@ -172,7 +172,7 @@ func TestRollupWorkRecoversOldEpochAfterInterruptedErasureAndReopen(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	store.SetChronicleZone(func() string { return rollupTestZone })
 	worker := historicalRollupWorker(store)
 	defer worker.Close()
@@ -224,7 +224,7 @@ func TestHistoricalBackfillResumesAcrossWorkerAndStoreRestart(t *testing.T) {
 		}
 		store.SetChronicleZone(func() string { return rollupTestZone })
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	for n := 0; n < 11; n++ {
 		at := time.Date(2015, 1, 2+n*33, 9, 0, 0, 0, time.UTC)
 		id := "day:" + at.Format("2006-01-02")

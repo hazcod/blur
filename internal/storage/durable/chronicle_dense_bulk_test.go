@@ -170,7 +170,7 @@ func TestBulkErasureRecoversBothJournalsOnReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	date, _ := localDate(row.Start.Add(10 * time.Minute))
 	snapshot, found, err := s.GetTodaySnapshot(ctx, date)
 	if err != nil || !found || len(snapshot.Questions) != 0 {

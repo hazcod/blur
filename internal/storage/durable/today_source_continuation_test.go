@@ -95,7 +95,7 @@ func TestLegacyNoteDayResolvesOverflowMembership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Synthetic old note history", notes.MaxNoteBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestTodayOverflowRejectsMismatchedForwardMembership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	a, err := capture.SanitizeObservation("sh.blur.notes", "local", "Synthetic source one", notes.MaxNoteBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +245,7 @@ func TestTodaySourceOverflowSchemaUpgradePreservesHistoryAndRejectsOldReaders(t 
 		t.Fatal(err)
 	}
 	old := &Store{state: state}
-	defer old.Close()
+	defer func(close func() error) { _ = close() }(old.Close)
 	if err := old.readIdentityWithSchemaLimit(ctx, 21); !errors.Is(err, ErrUnsupportedSchema) {
 		t.Fatalf("schema-21 reader admitted new erasure responsibilities: %v", err)
 	}
@@ -258,7 +258,7 @@ func TestChronicleOverflowReplacementRollsBackAndPublicDeleteCleansAllDates(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	row, _, _, _ := followupDependencyFixture(t, s, false)
 	at := row.Start.Add(10 * time.Minute)
 	date, _ := localDate(at)

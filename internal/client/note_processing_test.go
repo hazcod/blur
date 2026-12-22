@@ -557,7 +557,7 @@ func TestBackgroundNoteWorkResumesAfterReopenOnlyWithConsent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func(close func() error) { _ = close() }(reopened.Close)
 	againExtractor := &noteProcessingExtractor{started: make(chan context.Context, maxNoteProcessingJobs), release: make(chan struct{}), proposals: []notes.Proposal{{Kind: notes.FollowUp, Text: "Send the revised draft"}}}
 	againService := notes.NewService(reopened, againExtractor, nil)
 	controller := &localAIController{service: againService, settings: LocalAISettings{Enabled: false, Provider: ProviderApple, Model: AppleSystemModel}}
@@ -706,7 +706,7 @@ func TestBackgroundNoteWorkResumesWithoutPostSaveWake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func(close func() error) { _ = close() }(reopened.Close)
 	againExtractor := &noteProcessingExtractor{started: make(chan context.Context, maxNoteProcessingJobs), release: make(chan struct{}), proposals: []notes.Proposal{{Kind: notes.Task, Text: "Send the revised draft"}}}
 	service := notes.NewService(reopened, againExtractor, nil)
 	controller := &localAIController{service: service, settings: LocalAISettings{Enabled: true, Provider: ProviderApple, Model: AppleSystemModel}}

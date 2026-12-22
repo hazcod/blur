@@ -32,7 +32,7 @@ func TestNumberedSubjectRanksItsPhraseAheadOfDateTokenCollisions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			c := NewClient(s)
 			defer c.Close()
 			now := time.Date(2026, 11, 21, 15, 0, 0, 0, time.UTC)

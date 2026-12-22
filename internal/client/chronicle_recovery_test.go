@@ -104,7 +104,7 @@ func TestClosedHourRecoveryCannotRepublishEvidenceReadBeforeDeletion(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 			source, err := capture.SanitizeObservation("editor.app", "", "Synthetic recovery evidence.", 1024)
 			if err != nil {
@@ -205,7 +205,7 @@ func TestLateCaptureBusyRetryCannotAdoptDeletionEpoch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			start := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
 			a, _ := capture.SanitizeObservation("editor.app", "", "Synthetic first evidence.", 1024)
 			b, _ := capture.SanitizeObservation("editor.app", "", "Synthetic later evidence.", 1024)
@@ -322,7 +322,7 @@ func TestLateCaptureRecoveryCannotRepublishEvidenceReadBeforeDeletion(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 			source, err := capture.SanitizeObservation("editor.app", "", "Synthetic late capture.", 1024)
 			if err != nil {

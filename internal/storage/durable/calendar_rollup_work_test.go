@@ -127,7 +127,7 @@ func TestCalendarWorkerBackfillsCompletedLegacyHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	s.SetChronicleZone(func() string { return rollupTestZone })
 	settleCalendarWork(t, s)
 	for n, month := range []string{"02", "03", "12"} {

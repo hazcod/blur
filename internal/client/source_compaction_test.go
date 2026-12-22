@@ -20,7 +20,7 @@ func TestRecapUsesOnlyCompleteSourceCompactions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	o, _ := capture.SanitizeObservation("terminal.app", "", strings.Repeat("Work output. ", 140)+"Middle decision: Atlas waits for review.", capture.MaxObservationTextBytes)
 	if err := s.PutObservationAt(ctx, o, time.Now()); err != nil {
 		t.Fatal(err)

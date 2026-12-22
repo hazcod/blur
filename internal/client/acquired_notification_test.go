@@ -18,7 +18,7 @@ func TestNativeChronicleNotificationDoesNotEnqueueErasedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	o, err := capture.SanitizeObservation("reader.app", "", "synthetic observation", 512)
 	if err != nil {
 		t.Fatal(err)

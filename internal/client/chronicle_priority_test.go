@@ -61,7 +61,7 @@ func TestProductionChronicleRepositoryFencesInFlightErasure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	client := NewClient(store)
 	defer client.Close()
 	at := time.Date(2026, 11, 13, 10, 1, 0, 0, time.UTC)

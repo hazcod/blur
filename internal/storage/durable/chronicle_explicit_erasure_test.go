@@ -245,7 +245,7 @@ func TestExplicitChronicleStagedIntentSurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if got := explicitErasureEpoch(t, s, row.HourID); got != 1 {
 		t.Fatalf("staged deletion epoch after reopen = %d, want 1", got)
 	}
@@ -281,7 +281,7 @@ func TestExplicitChronicleExistingJournalCountsOnlyExplicitRequests(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if got := explicitErasureEpoch(t, s, row.HourID); got != 2 {
 		t.Fatalf("explicit requests and recovery recorded epoch %d, want 2", got)
 	}
@@ -319,7 +319,7 @@ func TestExplicitChronicleExistingStagedJournalRejectsOverflowAndResumes(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if _, found, err := s.GetChronicle(ctx, row.HourID); err != nil || found {
 		t.Fatal("failed request lost the existing staged journal", found, err)
 	}
@@ -421,7 +421,7 @@ func TestExplicitChronicleMigrationMarksLegacyHistoryUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := &Store{state: state}
-	defer old.Close()
+	defer func(close func() error) { _ = close() }(old.Close)
 	if err := old.readIdentityWithSchemaLimit(ctx, 17); !errors.Is(err, ErrUnsupportedSchema) {
 		t.Fatal("schema-17 reader accepted a store with new deletion authority", err)
 	}
@@ -460,7 +460,7 @@ func TestExplicitChronicleLegacyPendingJournalRemainsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if got := explicitErasureEpoch(t, s, row.HourID); got != 0 {
 		t.Fatalf("legacy recovery invented explicit intent epoch %d", got)
 	}
@@ -516,7 +516,7 @@ func TestExplicitChronicleLegacyBulkRecoveryAndNewRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if _, err := s.BeginChronicleGeneration(ctx, row.HourID); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
 		t.Fatal("legacy bulk journal admitted generation", err)
 	}

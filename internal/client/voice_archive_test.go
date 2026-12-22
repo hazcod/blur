@@ -175,7 +175,7 @@ func TestVoiceArchiveEmptyTopicalIndexPreservesCoverageWarning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 	appendArchiveVoice(t, store, "saved", "Weekly planning", at, []string{"The team discussed launch preparations."})
 	c := NewClient(store)
@@ -201,7 +201,7 @@ func TestVoiceArchiveFindsOlderMeetingByTitleWithoutTranscriptKeywords(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	_, ids := appendArchiveVoice(t, store, "old-planning", "Quasar migration planning", at, []string{"The launch was postponed until Friday."})
 	for i := 0; i < 55; i++ {
@@ -221,7 +221,7 @@ func TestVoiceArchiveTitleMatchSurvivesIncidentalIndexedHit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	_, wanted := appendArchiveVoice(t, store, "planning", "Quasar migration", at, []string{"The launch was postponed until Friday."})
 	appendArchiveVoice(t, store, "other", "Other meeting", at.Add(time.Hour), []string{"The Quasar migration meeting is tomorrow."})
@@ -247,7 +247,7 @@ func TestVoiceArchiveRejectsPartialTitleFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	appendArchiveVoice(t, store, "other", "Database migration", at, []string{"We reviewed the travel plans."})
 	c := NewClient(store)
@@ -268,7 +268,7 @@ func TestVoiceArchiveMeaningHitWithUnprovenTopicIsMarkedUnverified(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	_, ids := appendArchiveVoice(t, store, "other", "Database migration", at, []string{"We discussed the migration timeline."})
 	c := NewClient(store)
@@ -302,7 +302,7 @@ func TestVoiceArchiveFindsMoreThanOneMeetingWithMatchingTitle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	_, first := appendArchiveVoice(t, store, "first", "Quasar migration", at, []string{"The first review scheduled the launch."})
 	_, second := appendArchiveVoice(t, store, "second", "Quasar migration", at.Add(time.Hour), []string{"The second review postponed the launch."})
@@ -329,7 +329,7 @@ func TestVoiceArchiveFindsManualNoteByRecordingTitle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	meeting, _ := appendArchiveVoice(t, store, "manual-planning", "Quasar migration planning", at, nil)
 	row := meetings.Record{Key: meeting.ID + "/note/typed", Kind: meetings.UserNote, SessionID: meeting.ID, Note: meetings.ManualNoteInput{ID: "typed", At: time.Minute, Text: "The rollout owner is Mira and the deadline is Friday."}}
@@ -369,7 +369,7 @@ func TestVoiceTitleRecallKeepsManualAnnotationBehindTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	var transcript []string
 	for i := 0; i < 25; i++ {
@@ -402,7 +402,7 @@ func TestVoiceTitleRecallIncludesMoreThanOneMatchingRecording(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	_, older := appendArchiveVoice(t, store, "older-planning", "Quasar migration planning", at, []string{"The previous deadline was Wednesday."})
 	var transcript []string
@@ -429,7 +429,7 @@ func TestVoiceTitleRecallFindsAnnotationDeepInTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	var transcript []string
 	for i := 0; i < 100; i++ {
@@ -460,7 +460,7 @@ func TestVoiceTitleRecallFindsDatedAnnotationAmongOtherDays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
 	transcript := make([]string, 65)
 	for i := range transcript {
@@ -530,7 +530,7 @@ func TestVoiceDatedAnnotationFallsBackWhileDateIndexBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
 	transcript := make([]string, 65)
 	for i := range transcript {
@@ -566,7 +566,7 @@ func TestVoiceRecallLongUnicodeTitleKeepsValidSourceLabel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer store.Close()
+			defer func(close func() error) { _ = close() }(store.Close)
 			at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 			title := "Quasar " + strings.Repeat("界", 100)
 			_, ids := appendArchiveVoice(t, store, "long-title", title, at, []string{text})
@@ -595,7 +595,7 @@ func TestVoiceTitleRecallUsesManualAnnotationTime(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer store.Close()
+			defer func(close func() error) { _ = close() }(store.Close)
 			at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 			meeting, _ := appendArchiveVoice(t, store, "dated-note", "Quasar planning", at, []string{"Earlier recorded discussion."})
 			meeting.State, meeting.EndedAt, meeting.Revision = meetings.Stopped, at.Add(time.Hour), 2
@@ -625,7 +625,7 @@ func TestVoiceTitleRecallDoesNotCrowdOutIndexedExactEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	_, indexed := appendArchiveVoice(t, store, "other-meeting", "Other meeting", at, []string{"Quasar migration is blocked on the security review."})
 	var transcript []string
@@ -656,7 +656,7 @@ func TestVoiceTitleRecallKeepsAnnotationsFromBothRecordings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	older, _ := appendArchiveVoice(t, store, "older-typed", "Quasar planning", at, nil)
 	oldNote := meetings.Record{Key: older.ID + "/note/typed", Kind: meetings.UserNote, SessionID: older.ID, Note: meetings.ManualNoteInput{ID: "typed", At: time.Second, Text: "The earlier owner was Jules."}}
@@ -695,7 +695,7 @@ func TestVoiceTitleRecallFindsRecordingBeyondCatalogScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	_, wanted := appendArchiveVoice(t, store, "older-title", "Quasar migration", at, []string{"The launch was postponed until Friday."})
 	for i := 0; i < 405; i++ {
@@ -736,7 +736,7 @@ func TestVoiceTitleIndexRejectsRenameOrDeletionDuringAsk(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer store.Close()
+			defer func(close func() error) { _ = close() }(store.Close)
 			at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 			meeting, _ := appendArchiveVoice(t, store, "changed-title", "Quasar planning", at, []string{"The deadline is Friday."})
 			c := NewClient(store)

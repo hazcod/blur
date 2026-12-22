@@ -81,7 +81,7 @@ func TestReminderCleanupPreservesUnrelatedTasksDuringInterruptedErasureAndReopen
 					if err != nil {
 						t.Fatal(err)
 					}
-					defer s.Close()
+					defer func(close func() error) { _ = close() }(s.Close)
 				}
 				got, err := s.CleanupReminderIDs(ctx, m.ID, ids)
 				if err != nil || !slices.Equal(got, []string{reminders.NotificationID(linked)}) {

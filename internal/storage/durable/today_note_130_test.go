@@ -21,7 +21,7 @@ func TestRepeatedNoteSavesSurvive130Dates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Synthetic repeated saved note", notes.MaxNoteBytes)
 			if err != nil {
 				t.Fatal(err)
@@ -48,7 +48,7 @@ func TestOverflowReceiptFailureRollsBackTodayAndSighting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Synthetic rollback", notes.MaxNoteBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestAnswerSourceErasureAcross130Dates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	source, err := capture.SanitizeObservation("sh.blur.notes", "local", "Synthetic original question source", notes.MaxNoteBytes)
 	if err != nil {

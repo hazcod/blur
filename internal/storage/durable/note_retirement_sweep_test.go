@@ -173,7 +173,7 @@ func TestNoteRetirementSweepContinuesAfterCursorSubjectIsDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	at := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
 	for _, name := range []string{"Atlas", "Beacon"} {
 		text := name + " uses Go."
@@ -277,7 +277,7 @@ func TestNoteRetirementSweepMovesPastCorruptSubject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	for _, name := range []string{"Atlas", "Beacon"} {
 		text := name + " uses Go."
 		doc, err := s.CreateNoteDocument(ctx, text, time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC))
@@ -321,7 +321,7 @@ func TestCorruptRetirementCursorDoesNotBlockSubjectErasure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	text := "Atlas uses Go."
 	doc, err := s.CreateNoteDocument(ctx, text, time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -354,7 +354,7 @@ func TestRetirementSweepRepairsCorruptCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if err := s.inferredUpdate(ctx, func(tx *Tx) error {
 		return tx.putIndexValueLocked(inferredMetaNS, noteRetirementCursorID, []byte("invalid"))
 	}); err != nil {

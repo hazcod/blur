@@ -14,7 +14,7 @@ func TestReplicaPartCannotStageAfterEditionDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	header, parts, summary := makeStoredCapture(t, strings.Repeat("replica preflight race ", 5000), time.Date(2026, 11, 22, 11, 0, 0, 0, time.UTC))
 	err = s.applyReplicaCapturePart(ctx, summary, strings.Repeat("a", 64), parts[0], func() error {
 		cutoff := header.CapturedAt().Add(time.Hour)
@@ -38,7 +38,7 @@ func TestReplicaStageRejectsAppendAfterEditionDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	header, parts, summary := makeStoredCapture(t, strings.Repeat("replica append race ", 5000), time.Date(2026, 11, 22, 11, 0, 0, 0, time.UTC))
 	stageCtx := context.WithValue(ctx, replicaCaptureEditionKey{}, summary.ContentID())
 	if err := s.BeginCapture(stageCtx, header); err != nil {

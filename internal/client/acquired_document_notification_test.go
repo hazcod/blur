@@ -19,7 +19,7 @@ func TestNativeDocumentNotificationDoesNotEnqueueStaleSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func(close func() error) { _ = close() }(store.Close)
 	now := time.Now().UTC()
 	origin, ok := store.TryChronicleAcquisition(now)
 	if !ok {

@@ -138,7 +138,7 @@ func TestSparseFactReclaimKeepsAppendOrderAndFencesCursors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	fact := func(i int) knowledge.Fact {
 		return knowledge.Fact{ID: fmt.Sprintf("fact-%d", i), Text: fmt.Sprintf("fact %d", i), State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}, Supersedes: []string{fmt.Sprintf("%064x", i+1)}}
@@ -231,7 +231,7 @@ func TestSparseFactReclaimSkipsByteFullDestinationWithoutLosingOrder(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	var supersedes []string
 	for i := 0; i < 26; i++ {
@@ -316,7 +316,7 @@ func TestSparseFactReclaimRollsBackOnCorruptSourcePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	page := inferredFactPage{EntityID: id, Index: 0, Facts: []knowledge.Fact{{ID: "fact-0", Text: "original", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}}}
 	original := inferredRecord{Entity: knowledge.Entity{ID: id, Kind: knowledge.Project, Name: "Atlas", State: knowledge.Proposed}, FactPagesVersion: 1, FactCount: 2, FactPageCount: 2}
@@ -379,7 +379,7 @@ func TestSparseFactReclaimRestartsScanAfterLayoutChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	id := enrich.EntityID(knowledge.Project, "Atlas", "chat.app", "work.example")
 	fact := func(i int) knowledge.Fact {
 		return knowledge.Fact{ID: fmt.Sprintf("fact-%d", i), Text: fmt.Sprintf("fact %d", i), State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}

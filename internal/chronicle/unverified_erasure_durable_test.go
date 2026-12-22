@@ -22,7 +22,7 @@ func TestUnverifiedHourCannotAcquireFreshFenceAfterErasure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer func(close func() error) { _ = close() }(s.Close)
 			start := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
 			o, err := capture.SanitizeObservation("editor.app", "", "Retained pre-deletion content.", 1024)
 			if err != nil {

@@ -68,7 +68,7 @@ func TestChronicleDirectWriteAfterErasureAndReopenIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func(close func() error) { _ = close() }(s.Close)
 	if err := s.PutChronicle(ctx, row); !errors.Is(err, chronicle.ErrGenerationSuperseded) {
 		t.Fatal("reopening allowed the direct write", err)
 	}
