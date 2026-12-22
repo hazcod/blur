@@ -162,6 +162,12 @@ func excerptView(excerpt string, terms []string) ui.View {
 	return ui.HWrap(views...).CrossAlign(layout.CrossStart)
 }
 
+// searchEmptyLimitedCopy is the empty state of a search that could not rule
+// out a match: the words were looked for as typed (search by meaning needs a
+// selected model), or part of memory could not be read. It says what Ask says
+// in the same situation.
+const searchEmptyLimitedCopy = "No saved memory contains these words, though something may still be there. Try a word you remember seeing, the app, or the day."
+
 // searchOutsideScopeNote says that the rows are not from the period the search
 // named, so a row from another day is never read as an answer about that day.
 func searchOutsideScopeNote(period string) string {

@@ -190,3 +190,36 @@ func TestSearchSaysWhenItsRowsAreNotFromTheNamedDay(t *testing.T) {
 		t.Errorf("note shown with no rows:\n%s", text)
 	}
 }
+
+// An empty search that could not look by meaning (no model is selected) says
+// so in one plain sentence, the way Ask does, instead of a second line about
+// memory that could not be searched.
+func TestEmptySearchSaysSomethingMayStillBeThere(t *testing.T) {
+	corpus := newScenarioCorpus(t)
+	for _, query := range []string{"xylophone", "zebra crossing", "xylophone yesterday"} {
+		page, err := corpus.client.SearchMemoryPageContext(t.Context(), query)
+		if err != nil || len(page.Hits) != 0 || !page.CoverageLimited {
+			t.Fatalf("%q: hits %d, limited %v, err %v", query, len(page.Hits), page.CoverageLimited, err)
+		}
+		d := &desktop{app: &quickDashboardApp{}, client: corpus.client, page: "Ask", askQuestion: query, query: query,
+			searchComplete: true, searchCoverageLimited: page.CoverageLimited, searchIndexingPending: page.IndexingPending}
+		text := mountedLibraryText(t, ui.VBox(d.memoryResultViews()...))
+		if text != searchEmptyLimitedCopy {
+			t.Errorf("%q: empty search page says:\n%s", query, text)
+		}
+	}
+	// A search that looked everywhere keeps the short sentence, and rows that
+	// may be incomplete keep their own line.
+	d := &desktop{app: &quickDashboardApp{}, client: corpus.client, page: "Ask", askQuestion: "x", query: "x", searchComplete: true}
+	if text := mountedLibraryText(t, ui.VBox(d.memoryResultViews()...)); text != "No matching saved memory found. Try another topic or a question." {
+		t.Errorf("complete empty search says:\n%s", text)
+	}
+	page, err := corpus.client.SearchMemoryPageContext(t.Context(), "dinner")
+	if err != nil || len(page.Hits) == 0 {
+		t.Fatal(len(page.Hits), err)
+	}
+	d = &desktop{app: &quickDashboardApp{}, client: corpus.client, page: "Ask", askQuestion: "dinner", query: "dinner", searchHits: page.Hits, searchComplete: true, searchCoverageLimited: true}
+	if text := mountedLibraryText(t, ui.VBox(d.memoryResultViews()...)); !strings.Contains(text, "Some matches may be missing from the memory that could be searched.") || strings.Contains(text, searchEmptyLimitedCopy) {
+		t.Errorf("rows with limited coverage say:\n%s", text)
+	}
+}

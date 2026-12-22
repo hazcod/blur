@@ -153,7 +153,10 @@ What a question does now, all without a model:
 - **Says what it did not find.** When memory holds nothing and no model is set
   up, the answer says so in plain words and where a model can be turned on, and
   cites nothing. The notice under an answer distinguishes "shows the matching
-  lines, not all of its text" from evidence that is missing.
+  lines, not all of its text" from evidence that is missing. An empty search
+  that could only look for the typed words says "No saved memory contains these
+  words, though something may still be there. Try a word you remember seeing,
+  the app, or the day."
 - **Routes a typed line.** The quick panel tells a question from a note, a task
   and a reminder in English and Dutch. A reminder reads a trailing day ("turn
   the heating on tomorrow" keeps its "on"), a delay said as a phrase ("in half
@@ -206,10 +209,6 @@ scenario.
   routed without a model.
 - **Dense background writes.** A bulk re-index, a long correction or an erasure
   can outlast the three reads an answer gets; the answer is then withheld.
-- **An empty search with no model adds a vague line.** Under "No matching saved
-  memory found" the page also says "Some matches may be missing from the memory
-  that could be searched". What it means is that only the typed words were
-  looked for, because search by meaning needs a model.
 - **Not checked by eye.** The interface was not opened or looked at in this
   pass: building the app does not include running it. Microphone capture,
   notification delivery and browser capture remain unverified, as above.

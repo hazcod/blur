@@ -123,13 +123,17 @@ func (d *desktop) memoryResultViews() []ui.View {
 			}
 			rows = rows[:len(rows)-1]
 		}
-		if d.searchComplete && !d.searchFailed && len(d.searchHits) == 0 && len(d.searchSummaries) == 0 {
+		empty := d.searchComplete && !d.searchFailed && len(d.searchHits) == 0 && len(d.searchSummaries) == 0
+		switch {
+		case empty && d.searchCoverageLimited:
+			rows = append(rows, wrapLabel(searchEmptyLimitedCopy).Style(modern.MutedText))
+		case empty:
 			rows = append(rows, wrapLabel("No matching saved memory found. Try another topic or a question.").Style(modern.MutedText))
 		}
 		if d.searchIndexingPending && d.searchComplete {
 			rows = append(rows, wrapLabel(pendingExactIndexCopy).Style(styleMeta))
 		}
-		if d.searchCoverageLimited && d.searchComplete {
+		if d.searchCoverageLimited && d.searchComplete && !empty {
 			rows = append(rows, wrapLabel("Some matches may be missing from the memory that could be searched.").Style(styleMeta))
 		}
 		return rows
