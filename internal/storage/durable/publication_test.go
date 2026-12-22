@@ -32,8 +32,7 @@ func TestReadPublicationRejectsCommittedWritesWithoutWaitingForActiveWriter(t *t
 		}
 	case <-time.After(time.Second):
 		close(release)
-		<-done
-		t.Fatal("publication blocked on writer")
+		t.Fatalf("publication blocked on writer (it ended with %v)", <-done)
 	}
 	close(release)
 	if err := <-done; err != nil {

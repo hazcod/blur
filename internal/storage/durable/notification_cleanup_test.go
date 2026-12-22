@@ -218,7 +218,6 @@ func TestReminderCleanupDoesNotWaitForActiveErasureWriter(t *testing.T) {
 		}
 	case <-time.After(100 * time.Millisecond):
 		s.state.mu.Unlock()
-		<-done
-		t.Fatal("cleanup ignored the active erasure gate and waited for its writer")
+		t.Fatalf("cleanup ignored the active erasure gate and waited for its writer (it ended with %v)", <-done)
 	}
 }

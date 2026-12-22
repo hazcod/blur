@@ -77,7 +77,9 @@ func TestRunDrainsDurableActivityBacklogWithoutNewCaptureEvents(t *testing.T) {
 	defer func() {
 		cancel()
 		if !doneConsumed {
-			<-done
+			if err := <-done; err != nil {
+				t.Logf("capture run ended with: %v", err)
+			}
 		}
 	}()
 	deadline := time.NewTimer(10 * time.Second)

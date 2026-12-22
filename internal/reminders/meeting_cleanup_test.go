@@ -160,8 +160,8 @@ func TestMeetingDeletionHoldsSchedulingUntilErasureFinishes(t *testing.T) {
 	select {
 	case result := <-queued:
 		close(resume)
-		<-erased
-		t.Fatal("scheduling escaped the held deletion guard", result, <-queueErr)
+		eraseErr := <-erased
+		t.Fatal("scheduling escaped the held deletion guard", result, <-queueErr, eraseErr)
 	case <-time.After(25 * time.Millisecond):
 	}
 	close(resume)

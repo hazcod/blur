@@ -296,8 +296,7 @@ func TestAcquiredActivityWaitsForOrdinaryStoreContention(t *testing.T) {
 	select {
 	case err := <-applied:
 		close(release)
-		<-updateDone
-		t.Fatalf("ordinary contention rejected capture: %v", err)
+		t.Fatalf("ordinary contention rejected capture: %v (the holding update ended with %v)", err, <-updateDone)
 	case <-time.After(100 * time.Millisecond):
 	}
 	close(release)

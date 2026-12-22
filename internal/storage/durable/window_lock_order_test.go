@@ -71,8 +71,7 @@ func TestWindowScanCancellationWhilePublicationBusy(t *testing.T) {
 					}
 				case <-time.After(time.Second):
 					s.state.publicationMu.Unlock()
-					<-done
-					t.Fatal("cancelled scan waited for publication lock")
+					t.Fatalf("cancelled scan waited for publication lock (it ended with %v)", <-done)
 				}
 			})
 		}
@@ -123,8 +122,7 @@ func TestWindowAdmissionDoesNotHoldLifetimeWhileWaitingForPublication(t *testing
 				}
 			case <-time.After(time.Second):
 				s.state.publicationMu.Unlock()
-				<-closed
-				t.Fatal("waiting window prevented close")
+				t.Fatalf("waiting window prevented close (it ended with %v)", <-closed)
 			}
 			select {
 			case err := <-done:
@@ -135,8 +133,7 @@ func TestWindowAdmissionDoesNotHoldLifetimeWhileWaitingForPublication(t *testing
 				}
 			case <-time.After(time.Second):
 				s.state.publicationMu.Unlock()
-				<-done
-				t.Fatal("window did not observe close")
+				t.Fatalf("window did not observe close (it ended with %v)", <-done)
 			}
 			s.state.publicationMu.Unlock()
 		})

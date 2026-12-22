@@ -201,8 +201,7 @@ func TestDeletionPreparationRetainsExclusiveGateBetweenSnapshots(t *testing.T) {
 	if acquired := s.state.mu.TryRLock(); acquired {
 		s.state.mu.RUnlock()
 		close(resume)
-		<-done
-		t.Fatal("preparation released exclusive authority between bounded reads")
+		t.Fatalf("preparation released exclusive authority between bounded reads (it ended with %v)", <-done)
 	}
 	_, _, readErr := s.GetCapture(ctx, summary.ContentID())
 	o, _ := capture.SanitizeObservation("editor.app", "other.example", "Concurrent source", 4096)
