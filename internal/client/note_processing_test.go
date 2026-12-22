@@ -825,7 +825,10 @@ func TestBackgroundNoteWorkFailureDoesNotStarveOtherSources(t *testing.T) {
 		t.Fatal(bad, err)
 	}
 	good, err := c.AddNote("independent later note")
-	if err != nil || good.Processing != notes.ProcessingQueued {
+	// The worker takes saved work from the store on its own. On a machine with
+	// few cores it can finish the later note before the call that saved it
+	// returns, and the receipt then has nothing left to queue.
+	if err != nil || good.Processing != notes.ProcessingQueued && good.Processing != notes.ProcessingDeterministic {
 		t.Fatal(good, err)
 	}
 	date := good.CreatedAt.In(time.Local).Format("2006-01-02")
