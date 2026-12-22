@@ -4,9 +4,28 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/golang-gui/goui/ui"
+
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/notes"
 )
+
+// With no model a question is a search of saved memory. Both Ask surfaces say
+// so while it runs, and neither names a model or says it is asking one.
+func TestPendingAskWithoutAModelSaysItIsSearching(t *testing.T) {
+	c, _, _ := todayTaskClient(t)
+	app := &quickDashboardApp{}
+	const question = "what did mama say about dinner"
+	page := &desktop{app: app, client: c, page: "Ask", askLoading: true, askQuestion: question}
+	text := mountedLibraryText(t, page.askView())
+	if !strings.Contains(text, "Searching your saved memory…") || strings.Contains(text, "Ollama") || strings.Contains(text, "Asking") {
+		t.Fatalf("Ask page while a question runs with no model:\n%s", text)
+	}
+	quick := &desktop{app: app, client: c, quickPanelMounted: true, quickAskPending: true, askLoading: true, askQuestion: question}
+	if got, want := mountedLibraryText(t, ui.VBox(quick.quickTranscriptRows()...)), "Searching memories… Esc to stop"; got != want {
+		t.Fatalf("quick panel while a question runs with no model = %q, want %q", got, want)
+	}
+}
 
 func TestAskDoesNotRepeatUnverifiedAnswerNoticeBelowTheAnswer(t *testing.T) {
 	c, _, _ := todayTaskClient(t)

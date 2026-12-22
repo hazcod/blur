@@ -239,3 +239,34 @@ func TestExactIndexActivityReportsUnfinishedDeletion(t *testing.T) {
 	s.release <- nil
 	awaitIndexActivity(t, c, false, false, false)
 }
+
+// The whole path from the index loop to the rail: while saved pages wait to be
+// indexed the rail says search is being prepared, and it stops saying so once
+// they are.
+func TestRailSaysWhenSearchIsBeingPrepared(t *testing.T) {
+	s := &gatedIndexStore{entered: make(chan struct{}), release: make(chan error), batches: 2}
+	controller := newExactIndexController(s, nil, nil)
+	defer controller.Close()
+	client := &Client{data: statusNoReadData{}, exactIndex: controller}
+	app := &backgroundWorkApp{}
+	d := &desktop{client: client, app: app, dashboardOpen: true, page: "Today", tokens: themePalette(false)}
+	poll := func() { app.timers[len(app.timers)-1]() }
+	awaitIndexBatch(t, s)
+	s.release <- nil
+	awaitIndexBatch(t, s) // one batch is recorded and another remains
+	if text := mountedLibraryText(t, d.sidebar()); strings.Contains(text, "Preparing search") {
+		t.Fatalf("the line appeared on the first look:\n%s", text)
+	}
+	poll()
+	if text := mountedLibraryText(t, d.sidebar()); !strings.Contains(text, "Preparing search…") || strings.Contains(text, "Review") {
+		t.Fatalf("rail while pages wait to be indexed:\n%s", text)
+	}
+	s.release <- nil
+	awaitIndexActivity(t, client, false, false, false)
+	for range 6 {
+		poll()
+	}
+	if text := mountedLibraryText(t, d.sidebar()); strings.Contains(text, "Preparing search") {
+		t.Fatalf("the line stayed after indexing finished:\n%s", text)
+	}
+}
