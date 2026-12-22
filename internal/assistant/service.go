@@ -604,6 +604,9 @@ func (s *Service) askWithHistoryMode(ctx context.Context, question string, histo
 		// A model reads the evidence, not the calendar: it would describe an
 		// earlier day as if it were today.
 		answer.Text = note + ".\n\n" + answer.Text
+	} else if note := outsidePeriodNote(retrieval.Diagnosis); note != "" && !answer.InsufficientEvidence {
+		// The same holds for a day the question named and the evidence is not from.
+		answer.Text = note + ".\n\n" + answer.Text
 	}
 	byID := make(map[string]Evidence, len(evidence))
 	for _, item := range evidence {

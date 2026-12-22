@@ -112,5 +112,18 @@ func precisionScenarios() []recallScenario {
 			answerHas: []string{"find that in your saved memory", "Settings"}},
 		{name: "news-none", question: "any news?", insufficient: true, generalWithModel: true, mustNotCite: []string{"any"},
 			answerHas: []string{"find that in your saved memory"}},
+		// A day in a question is as often part of what was said as when it was
+		// seen. Nothing about dinner was on screen last Saturday or yesterday:
+		// the answer is the message about the dinner, and it says that it is
+		// not from that day. It is never the unrelated pages of that day.
+		{name: "dinner-on-saturday", question: "what about dinner on saturday", lead: "wa-mama-dinner",
+			mustNotCite: []string{"safari-recipe", "notes-shopping", "slack-*"},
+			answerHas:   []string{"Nothing saved on Saturday 14 November matches", "from any time"}},
+		{name: "dinner-yesterday", question: "anything about dinner yesterday?", lead: "wa-mama-dinner",
+			mustNotCite: []string{"slack-*", "teams-idelux", "finder-downloads"},
+			answerHas:   []string{"Nothing saved yesterday matches", "from any time"}},
+		// A day that does hold a match is honoured, and says nothing extra.
+		{name: "retest-yesterday", question: "what about the retest yesterday", lead: "slack-dima-retest",
+			answerLacks: []string{"from any time"}},
 	}
 }

@@ -1582,24 +1582,11 @@ func (c *Client) memorySearchPage(ctx context.Context, query string, limit int) 
 			return page, nil
 		}
 		if len(wider.Hits) > 0 {
-			wider.OutsideScope = searchScopePhrase(plan.Scope)
+			wider.OutsideScope = plan.Scope.Phrase()
 			return wider, nil
 		}
 	}
 	return page, nil
-}
-
-// searchScopePhrase names a period the way a sentence can carry it: "on
-// Saturday 14 November", "yesterday", "last week". A bare weekday gets its
-// date, because "on Saturday" does not say which one was meant.
-func searchScopePhrase(scope assistant.Scope) string {
-	if strings.HasPrefix(scope.Label, "on ") && !scope.Start.IsZero() {
-		return "on " + scope.Start.Format("Monday 2 January")
-	}
-	if scope.Label == "" {
-		return "in that period"
-	}
-	return scope.Label
 }
 
 // memorySearchPass is one complete search: plan, ranked rows, tasks and

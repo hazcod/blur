@@ -46,6 +46,11 @@ func quotedEvidenceAnswer(question string, plan Plan, evidence []Evidence, diagn
 		// the closest matches, never as if they matched everything asked.
 		if note := lastUsedNote(plan, diagnosis); note != "" {
 			text.WriteString(note + ":\n\n")
+		} else if note := outsidePeriodNote(diagnosis); note != "" {
+			text.WriteString(note + ":\n\n")
+		} else if diagnosis.TopicUnmatched {
+			// These passages are what the named time or app holds, not matches.
+			text.WriteString("I found no match for your words. These are the latest saved passages from the time or app you named:\n\n")
 		} else if packedTermsRelaxed(evidence, packed.SourceIDs) {
 			text.WriteString("Saved passages (the closest matches; not every word of your question appears in each):\n\n")
 		} else {
@@ -204,6 +209,16 @@ func lastUsedNote(plan Plan, diagnosis Diagnosis) string {
 		return ""
 	}
 	return "Nothing saved from " + askedSource(plan) + " today. The last time was " + diagnosis.LastUsedDay.Format("Monday 2 January")
+}
+
+// outsidePeriodNote opens an answer whose evidence is not from the period the
+// question named, because nothing in that period matched. It has no closing
+// punctuation.
+func outsidePeriodNote(diagnosis Diagnosis) string {
+	if diagnosis.OutsidePeriod == "" {
+		return ""
+	}
+	return "Nothing saved " + diagnosis.OutsidePeriod + " matches. Showing matches from any time instead"
 }
 
 // askedSource names the app or website a question is about.

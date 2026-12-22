@@ -613,6 +613,19 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 			}
 		case assistant.KindLookup:
 			retrieval.Evidence, searchPending, err = c.lookupEvidenceWithExpansion(ctx, plan, bounded, windowSegs, scoped, &retrieval.Diagnosis, &retrieval.AlternateQueries, expansionQueries)
+			if err == nil && (len(retrieval.Evidence) == 0 || retrieval.Diagnosis.TopicUnmatched) && namesPeriodAndTopic(plan, bounded) {
+				// Nothing in the named period matches. A day in a question is as
+				// often part of what was said ("the dinner on Saturday") as when
+				// it was seen, so the words are looked for at any time before
+				// the question is answered with nothing, or with that period's
+				// unrelated pages.
+				found, widenedPending, widenErr := c.anyTimeLookup(ctx, plan, &retrieval.AlternateQueries, expansionQueries)
+				err = widenErr
+				if err == nil && len(found) > 0 {
+					retrieval.Evidence, searchPending = found, searchPending || widenedPending
+					retrieval.Diagnosis.TopicUnmatched, retrieval.Diagnosis.OutsidePeriod = false, plan.Scope.Phrase()
+				}
+			}
 			if err == nil && len(retrieval.Evidence) == 0 && plan.Scope.Label == assistant.ScopeJustNow {
 				var widenedPending bool
 				retrieval.Evidence, widenedPending, retrieval.Diagnosis.ScopeWidened, err = c.widenedRecencyLookup(ctx, plan, &retrieval.Diagnosis, &retrieval.AlternateQueries, expansionQueries)
@@ -854,6 +867,11 @@ func (c *Client) lookupEvidenceWithExpansion(ctx context.Context, plan assistant
 		evidence, err := c.recentPlanEvidence(ctx, plan, start, end, scoped, planFallbackRaw)
 		if plan.WholeDocument {
 			evidence = withoutAuthenticationPages(evidence)
+		}
+		if diagnosis != nil && len(plan.Terms) > 0 && len(evidence) > 0 {
+			// The question had a topic and nothing matched it: what follows is
+			// what the named time or app holds, and the answer has to say so.
+			diagnosis.TopicUnmatched = true
 		}
 		return evidence, pending, err
 	}

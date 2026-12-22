@@ -123,7 +123,7 @@ what it was given.
 
 | Harness | What it drives | Result |
 | --- | --- | --- |
-| `TestRecallScenario` | 64 questions through the real Ask pipeline, in both modes | 128 of 128 pass |
+| `TestRecallScenario` | 67 questions through the real Ask pipeline, in both modes | 134 of 134 pass |
 | `TestEntryRoutingScenario` | 61 lines typed into the quick panel with no model: question, note, task or reminder, in English and Dutch | 61 of 61 pass |
 | `TestSearchScenario` | 14 queries on the native Search page and MCP `search_memory` | 14 of 14 pass |
 | `TestRecallScenarioMCPReadTools` | 4 MCP reads over the same corpus | 4 of 4 pass |
@@ -164,13 +164,19 @@ What a question does now, all without a model:
   mama in half an hour", "vergeet niet om 18:00 ..."). "Add a task to book the
   dentist", "zet melk op mijn takenlijst" and an untimed "vergeet niet ..." make
   a task.
-- **Reads a day in a search both ways.** "dinner saturday" on the Search page
-  first means pages about dinner that were on screen last Saturday. When
-  nothing from that day matches, the words are looked for in all of memory
-  (every word as text, then the topic alone), and the page says "Nothing saved
-  on Saturday 14 November matches. Showing matches from any time instead." MCP
-  `search_memory` carries the same in `outside_time_scope`. A period that has a
-  match is honoured.
+- **Reads a named day both ways.** "what about dinner on saturday", or "dinner
+  saturday" on the Search page, first means what was on screen last Saturday
+  about dinner. When nothing from that day matches, the words are looked for
+  in all of memory (every word as text, then the topic alone), and the answer
+  or the page opens with "Nothing saved on Saturday 14 November matches.
+  Showing matches from any time instead". A model's answer gets the same
+  opening. MCP `search_memory` carries it in `outside_time_scope`. A period
+  that has a match is honoured. Before, Ask answered such a question with the
+  unrelated pages of that day.
+- **Does not pass off unrelated pages as matches.** With no model, a question
+  whose words match nothing in the app or period it named is still shown the
+  latest pages from there, but under "I found no match for your words. These
+  are the latest saved passages from the time or app you named".
 - **Answers while capture is writing.** See
   [Answering while memory is being written](goldfish-local-architecture.md#answering-while-memory-is-being-written-2026-12-21).
 
@@ -199,6 +205,9 @@ scenario.
   chat passage can end with the input box's "Type a message".
 - **When-ranking reads English and Dutch only**, and only the lines that would
   be quoted. A date that stands further from the matching line is not seen.
+- **A recap that also names a topic ignores the topic.** "what happened with
+  the invoice last week" recaps last week and does not narrow it to the
+  invoice.
 - **The app fallback looks back 14 days.** An app last used before that gets
   "Nothing saved from … today or in the 14 days before".
 - **Quick panel wording.** "Don't forget to put milk on the list" is saved as a
@@ -356,6 +365,3 @@ most every two seconds instead of twice per redraw. Held by
   takes about 22 seconds; the rail says "Preparing search…" meanwhile.
 - **Goldfish's own indicators were not observed.** It was closed, so what it
   shows while it works could not be compared.
-- **The MCP search tool and the Search page widen a named day the same way, but
-  Ask does not use this path.** A typed question goes through the Ask planner,
-  which has its own reading of event dates.

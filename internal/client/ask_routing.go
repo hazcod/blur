@@ -67,6 +67,54 @@ func (c *Client) widenedRecencyLookup(ctx context.Context, plan assistant.Plan, 
 	return withoutAuthenticationPages(items), pending, assistant.ScopeJustNowWiden, nil
 }
 
+// namesPeriodAndTopic reports a lookup that named both a period and a topic,
+// so the period can also be read as part of what was said. "Just now" has its
+// own widening.
+func namesPeriodAndTopic(plan assistant.Plan, bounded bool) bool {
+	return bounded && plan.Scope.Explicit && plan.Scope.Label != assistant.ScopeJustNow && len(plan.Terms) > 0 &&
+		!plan.MatchOnly && !plan.WholeDocument && !plan.Conversation && len(plan.TechnicalSubjects) == 0
+}
+
+// anyTimeLookup repeats a lookup that found no match in the period it named,
+// over all of memory: first every word of the question as text, the period's
+// words included, then the topic alone. Either pass returns matches or
+// nothing, never the latest unrelated sources.
+func (c *Client) anyTimeLookup(ctx context.Context, plan assistant.Plan, alternates *[]string, queries []string) ([]assistant.Evidence, bool, error) {
+	wide := plan
+	wide.Scope, wide.MatchOnly = assistant.Scope{}, true
+	passes := []assistant.Plan{wide}
+	if topic, err := assistant.QuestionSearchQuery(plan.Question); err == nil {
+		if words, err := search.NormalizeTokens(topic, search.MaxTerms); err == nil && len(words) > len(plan.Terms) {
+			literal := wide
+			literal.Terms, literal.Literal = words, true
+			passes = []assistant.Plan{literal, wide}
+		}
+	}
+	pending := false
+	for _, pass := range passes {
+		start, end, bounded, _ := c.planWindow(pass)
+		var segments, scoped []activity.Segment
+		if _, ok := c.planActivity(); ok {
+			var err error
+			if segments, err = c.windowSegments(ctx, start, end, MaxActivityReportSegments); err != nil {
+				return nil, false, err
+			}
+			scoped = filterSegments(segments, pass)
+		}
+		// The first lookup's diagnosis stands; this one only adds evidence.
+		var scratch assistant.Diagnosis
+		items, passPending, err := c.lookupEvidenceWithExpansion(ctx, pass, bounded, segments, scoped, &scratch, alternates, queries)
+		if err != nil {
+			return nil, false, err
+		}
+		pending = pending || passPending
+		if items = withoutAuthenticationPages(items); len(items) > 0 {
+			return items, pending, nil
+		}
+	}
+	return nil, pending, nil
+}
+
 // conversationEvidence gathers the saved conversation with one person: up to
 // assistant.MaxEvidenceSources captures that are about the named person,
 // messaging and mail apps first, listed oldest first so the recap reads as a

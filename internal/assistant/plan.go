@@ -40,6 +40,19 @@ type Scope struct {
 // IsZero reports whether no window was found.
 func (s Scope) IsZero() bool { return s.Start.IsZero() && s.End.IsZero() }
 
+// Phrase names the window the way a sentence can carry it: "on Saturday 14
+// November", "yesterday", "last week". A bare weekday gets its date, because
+// "on Saturday" does not say which one was meant.
+func (s Scope) Phrase() string {
+	if strings.HasPrefix(s.Label, "on ") && !s.Start.IsZero() {
+		return "on " + s.Start.Format("Monday 2 January")
+	}
+	if s.Label == "" {
+		return "in that period"
+	}
+	return s.Label
+}
+
 // KnownApp is an application or site the retriever has seen, with the names
 // a person would use for it. The planner matches question words against it.
 type KnownApp struct {
@@ -125,6 +138,8 @@ type Diagnosis struct {
 	ScopeWidened               time.Duration // a recency question found nothing in its window and looked this far back instead
 	LastUsedDay                time.Time     // a question about an app found nothing today; the evidence is from this earlier day, its last day of use
 	LookedBackDays             int           // such a question also found nothing in this many days before today
+	OutsidePeriod              string        // the period a lookup named held no match for its topic; the evidence is from any time, and this phrase names the period ("on Saturday 14 November")
+	TopicUnmatched             bool          // no saved source matched the topic; the evidence is only the latest of what the named period or app holds
 	askedAt                    time.Time     // the planning clock and the person's zone, for dating quoted passages
 }
 
