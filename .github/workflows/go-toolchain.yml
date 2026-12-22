@@ -23,6 +23,10 @@ jobs:
         id: go
         run: |
           latest=$(curl -fsSL 'https://go.dev/dl/?mode=json' | jq -r '[.[] | select(.stable)][0].version' | sed 's/^go//')
+          # The value names a toolchain, a branch and a pull request below.
+          case "$latest" in
+            ''|*[!0-9.]*) echo "unexpected Go version from go.dev: '$latest'" >&2; exit 1 ;;
+          esac
           current=$(awk '$1 == "go" {print $2}' go.mod)
           echo "latest=$latest current=$current"
           newest=$(printf '%s\n%s\n' "$latest" "$current" | sort -V | tail -n1)
@@ -32,7 +36,9 @@ jobs:
       - name: Bump go directive
         if: steps.go.outputs.version != ''
         env:
-          GOTOOLCHAIN: local
+          # Run the bump with the new toolchain: an older go command refuses
+          # to write a go.mod that needs a newer Go than itself.
+          GOTOOLCHAIN: go${{ steps.go.outputs.version }}
           VERSION: ${{ steps.go.outputs.version }}
         run: |
           go get "go@$VERSION" toolchain@none
