@@ -12,11 +12,12 @@ import (
 
 	"github.com/hazcod/blur/internal/meetings"
 	"github.com/hazcod/blur/internal/preferences"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func voicePreferencesDesktop(t *testing.T) (*desktop, *preferences.Store, string, *meetingOperationTestApp) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "preferences.json")
+	path := filepath.Join(testdir.Private(t), "preferences.json")
 	store, err := preferences.NewStore(path)
 	if err != nil {
 		t.Fatal(err)

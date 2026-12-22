@@ -17,6 +17,7 @@ import (
 	"github.com/hazcod/blur/internal/deletion"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestRecapIncludesMorningBeforeBusyLateDayWithoutSummaries(t *testing.T) {
@@ -201,7 +202,7 @@ func hasRecapSource(items []assistant.Evidence, id string) bool {
 }
 
 func TestRecapRetainsDistributedLargeEncryptedOriginalsAcrossReopenAndDeletion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

@@ -17,6 +17,7 @@ import (
 	"github.com/hazcod/blur/internal/model"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type invalidLibraryGenerator struct {
@@ -40,7 +41,7 @@ func (g *invalidLibraryGenerator) Generate(_ context.Context, input []derive.Evi
 }
 
 func TestInvalidOutputRepairRetainsFourChunkQuantum(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestInvalidOutputRepairRetainsFourChunkQuantum(t *testing.T) {
 
 func TestOutputDecoderUpgradeRepairsOnlyInvalidSourcesOnce(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestOutputDecoderUpgradeRepairsOnlyInvalidSourcesOnce(t *testing.T) {
 
 func TestDecoderUpgradeRetrySurvivesWakePendingAndReopenWithoutRepeating(t *testing.T) {
 	ctx := context.Background()
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +227,7 @@ func TestDecoderUpgradeRetrySurvivesWakePendingAndReopenWithoutRepeating(t *test
 
 func TestInvalidLibraryOutputDoesNotBlockLaterSourcesOrRepeatAfterReopen(t *testing.T) {
 	ctx := context.Background()
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +280,7 @@ func TestInvalidLibraryOutputDoesNotBlockLaterSourcesOrRepeatAfterReopen(t *test
 }
 
 func TestUnsupportedLanguageDoesNotBlockOtherLibrarySources(t *testing.T) {
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -317,7 +318,7 @@ func TestUnsupportedLanguageDoesNotBlockOtherLibrarySources(t *testing.T) {
 
 func TestManualInvalidOutputRepairPreservesPrefixAndClearsCurrentIssue(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

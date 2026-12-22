@@ -20,6 +20,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type documentStore struct {
@@ -74,7 +75,7 @@ func (s *documentStore) DiscardCaptureStage(ctx context.Context, id string) erro
 
 func documentReceiver(t *testing.T) (*Receiver, localapi.IssuedGrant, *documentStore, time.Time) {
 	t.Helper()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "safari.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "safari.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

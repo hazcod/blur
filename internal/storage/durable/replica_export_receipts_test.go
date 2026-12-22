@@ -9,6 +9,7 @@ import (
 
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/securestore"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 const receiptTestGeneration = "00000000-0000-4000-8000-000000000001"
@@ -50,7 +51,7 @@ func TestReplicaReceiptDeletionAllowsAbsentAndPrunesPresentReceipt(t *testing.T)
 
 func TestReplicaReceiptCASPreservesSameIDSameTimeRewriteAcrossReopen(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	s, err := OpenDurable(path, securestore.OfflineFixtureKey(), CreateNew)
 	if err != nil {
 		t.Fatal(err)

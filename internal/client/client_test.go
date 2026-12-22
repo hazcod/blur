@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/hazcod/blur/internal/model/modeltest"
+	"github.com/hazcod/blur/internal/testdir"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -151,7 +152,7 @@ func (d *testKnowledgeData) PutKnowledgeEntityFromSource(_ context.Context, enti
 
 func TestHandleMCPReadPagesLibrarySubjectDetails(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "mcp-wiki.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "mcp-wiki.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1135,7 +1136,7 @@ func TestHandleMCPReadBoundsWikiSearchRequest(t *testing.T) {
 
 func TestHandleMCPReadListsOpenTasksWithSourceLinks(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "mcp-tasks.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "mcp-tasks.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1334,7 +1335,7 @@ func TestAskMemoryUsesConfiguredLoopbackOllamaAndCitesLocalSource(t *testing.T) 
 		_ = json.NewEncoder(w).Encode(map[string]any{"message": map[string]string{"content": string(content)}, "done": true, "prompt_eval_count": 40, "eval_count": 15})
 	})))
 	defer server.Close()
-	settingsPath := filepath.Join(t.TempDir(), "local-ai.json")
+	settingsPath := filepath.Join(testdir.Private(t), "local-ai.json")
 	controller := newLocalAIController(settingsPath, notes.NewService(nil, nil, nil))
 	defer func() { controller.Close() }()
 	settings := LocalAISettings{Enabled: true, Provider: ProviderOllama, Endpoint: server.URL, Model: "fixture-model"}
@@ -1392,7 +1393,7 @@ func TestRemoteAskRequiresExplicitConsentAndUsesBoundedLocalEvidence(t *testing.
 	}))
 	defer server.Close()
 
-	settingsPath := filepath.Join(t.TempDir(), "local-ai.json")
+	settingsPath := filepath.Join(testdir.Private(t), "local-ai.json")
 	secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 	controller := newLocalAIController(settingsPath, notes.NewService(nil, nil, nil), secrets)
 	defer func() { controller.Close() }()
@@ -1540,7 +1541,7 @@ func TestAskMemoryIsCancelledAndSignalsWhenMemoryIsChanging(t *testing.T) {
 		}
 	})))
 	defer server.Close()
-	controller := newLocalAIController(filepath.Join(t.TempDir(), "local-ai.json"), notes.NewService(nil, nil, nil))
+	controller := newLocalAIController(filepath.Join(testdir.Private(t), "local-ai.json"), notes.NewService(nil, nil, nil))
 	defer controller.Close()
 	if err := controller.Configure(context.Background(), LocalAISettings{Enabled: true, Provider: ProviderOllama, Endpoint: server.URL, Model: "fixture-model"}); err != nil {
 		t.Fatal(err)
@@ -1826,9 +1827,9 @@ func TestResolveZoneName(t *testing.T) {
 	if got := resolveZoneName("Europe/Brussels", "/nonexistent", now); got != "Europe/Brussels" {
 		t.Fatalf("TZ env: %q", got)
 	}
-	link := filepath.Join(t.TempDir(), "localtime")
+	link := filepath.Join(testdir.Private(t), "localtime")
 	// Use a platform-native target spelling: Windows Readlink returns backslashes.
-	target := filepath.Join(t.TempDir(), "zoneinfo", "Asia", "Tokyo")
+	target := filepath.Join(testdir.Private(t), "zoneinfo", "Asia", "Tokyo")
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1857,7 +1858,7 @@ func TestResolveZoneName(t *testing.T) {
 }
 
 func TestResolveZoneNameFromWindowsZoneinfoSymlink(t *testing.T) {
-	link := filepath.Join(t.TempDir(), "localtime")
+	link := filepath.Join(testdir.Private(t), "localtime")
 	if err := os.Symlink(`C:\zoneinfo\Asia\Tokyo`, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}

@@ -5,6 +5,7 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,7 +15,7 @@ import (
 func TestReviewLongRecapEmptySampleRemainsLimited(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "calendar.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "calendar.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +42,7 @@ func TestReviewLongRecapEmptySampleRemainsLimited(t *testing.T) {
 func TestReviewNativeCalendarScopePreservesSharedTopicNumber(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "topic.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "topic.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

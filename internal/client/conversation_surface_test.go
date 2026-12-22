@@ -15,6 +15,7 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // Omitting either surface's history or routing the popup continuation through
@@ -54,7 +55,7 @@ func TestGroundedContinuationAcrossAskSurfaces(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"done": true, "message": map[string]string{"content": response}})
 			})))
 			defer server.Close()
-			dir := t.TempDir()
+			dir := testdir.Private(t)
 			store, err := durable.OpenDurable(filepath.Join(dir, "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)

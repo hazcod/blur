@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/meetings"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type meetingDeletionGuard struct {
@@ -68,7 +69,7 @@ func (s *observedMeetingDeleteStore) DeleteMeeting(ctx context.Context, id strin
 
 func TestMeetingDeletionPagesTombstonesAndScrubsVolatileActivityBeforeJournal(t *testing.T) {
 	ctx := context.Background()
-	base, err := durable.OpenDurable(filepath.Join(t.TempDir(), "meeting.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	base, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "meeting.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +137,7 @@ func TestMeetingDeletionPagesTombstonesAndScrubsVolatileActivityBeforeJournal(t 
 }
 
 func TestMeetingDeletionFailsBeforePreparationWhenNativeGuardFails(t *testing.T) {
-	base, err := durable.OpenDurable(filepath.Join(t.TempDir(), "meeting.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	base, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "meeting.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

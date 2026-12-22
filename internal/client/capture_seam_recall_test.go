@@ -13,6 +13,7 @@ import (
 	"github.com/hazcod/blur/internal/localapi"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestCaptureIdentifierSeamRemainsUsefulAcrossAskSearchMCPAndReopen(t *testing.T) {
@@ -26,7 +27,7 @@ func captureIdentifierSeamJourney(t *testing.T, label string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	path, key := filepath.Join(t.TempDir(), "seam.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "seam.db"), securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

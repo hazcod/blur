@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/browsercapture"
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/preferences"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestSafariCapturePreferencePolicyMatchesNativeAppDomainRules(t *testing.T) {
@@ -47,7 +48,7 @@ func TestSafariCapturePreferencePolicyMatchesNativeAppDomainRules(t *testing.T) 
 		}, "example.test", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			store, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+			store, err := preferences.NewStore(filepath.Join(testdir.Private(t), "preferences.json"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,7 +71,7 @@ func TestSafariCapturePreferencePolicyMatchesNativeAppDomainRules(t *testing.T) 
 }
 
 func TestSafariCapturePreferenceChangeSerializesWithFinalCommit(t *testing.T) {
-	store, _ := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+	store, _ := preferences.NewStore(filepath.Join(testdir.Private(t), "preferences.json"))
 	config := preferences.Config{CaptureEnabled: true, SafariPageCaptureEnabled: true}
 	if err := store.Save(context.Background(), config); err != nil {
 		t.Fatal(err)
@@ -116,7 +117,7 @@ func TestSafariCapturePreferenceChangeSerializesWithFinalCommit(t *testing.T) {
 }
 
 func TestSafariCapturePolicyRejectsCanceledOrUnreadablePreferences(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "preferences.json")
+	path := filepath.Join(testdir.Private(t), "preferences.json")
 	store, _ := preferences.NewStore(path)
 	if err := os.WriteFile(path, []byte("invalid synthetic settings"), 0o600); err != nil {
 		t.Fatal(err)

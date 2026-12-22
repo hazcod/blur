@@ -10,12 +10,13 @@ import (
 
 	"github.com/hazcod/blur/internal/intent"
 	"github.com/hazcod/blur/internal/notes"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func selectedEntryClient(t *testing.T, provider string, consent bool, model *singleSearchModel) *Client {
 	t.Helper()
 	c := NewClient(nil)
-	c.localAI = &localAIController{path: filepath.Join(t.TempDir(), "ai.json"), settings: LocalAISettings{Enabled: true, Provider: provider, RemoteAskEnabled: consent}, askModel: model, service: notes.NewService(nil, nil, nil)}
+	c.localAI = &localAIController{path: filepath.Join(testdir.Private(t), "ai.json"), settings: LocalAISettings{Enabled: true, Provider: provider, RemoteAskEnabled: consent}, askModel: model, service: notes.NewService(nil, nil, nil)}
 	t.Cleanup(c.Close)
 	return c
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestPendingActivityPreservesEveryAcceptedSegmentBeyondOldQueueLimit(t *testing.T) {
@@ -108,7 +109,7 @@ func TestRunDrainsDurableActivityBacklogWithoutNewCaptureEvents(t *testing.T) {
 
 func TestPendingActivityBacklogReplaysAfterRestartWithoutLosingDurationsOrLinks(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

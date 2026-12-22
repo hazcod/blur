@@ -19,6 +19,7 @@ import (
 	"github.com/hazcod/blur/internal/reminders"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // scenarioCorpus is a realistic, labelled personal-memory fixture. Every
@@ -222,7 +223,7 @@ func newScenarioCorpusOver(t *testing.T, wrap func(*durable.Store) Data) *scenar
 		ids: map[string]string{}, labels: map[string]string{}, times: map[string]time.Time{},
 		hourText: map[string]string{}, hourLabels: map[string][]string{},
 	}
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

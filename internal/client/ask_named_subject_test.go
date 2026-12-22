@@ -10,6 +10,7 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type namedSubjectAnswerGenerator struct {
@@ -39,7 +40,7 @@ func TestRetrievalCommandRespectsExplicitGeneralMode(t *testing.T) {
 }
 
 func TestUnknownNamedSubjectAttributeAbstainsWithOnlyMatchingEncryptedNote(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

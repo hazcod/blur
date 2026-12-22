@@ -14,6 +14,7 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func exactLargeFixture(t *testing.T, words int) capture.SanitizedObservation {
@@ -32,7 +33,7 @@ func exactLargeFixture(t *testing.T, words int) capture.SanitizedObservation {
 
 func TestExactIndexingRunsWithoutAIAndResumesOnOpen(t *testing.T) {
 	ctx := context.Background()
-	directory := filepath.Join(t.TempDir(), "Blur")
+	directory := filepath.Join(testdir.Private(t), "Blur")
 	secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 	app, err := openLocalAppAt(ctx, directory, secrets, rand.Reader)
 	if err != nil {
@@ -91,7 +92,7 @@ func TestMemorySearchAndAskDisclosePendingExactCoverage(t *testing.T) {
 	ctx := context.Background()
 	// Stop the fixture's worker so it cannot race coverage assertions.
 	// No real keychain, settings or app store is touched.
-	directory := filepath.Join(t.TempDir(), "Blur")
+	directory := filepath.Join(testdir.Private(t), "Blur")
 	app, err := openLocalAppAt(ctx, directory, &bootstrapSecrets{values: make(map[string][]byte)}, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +209,7 @@ func TestSeveralLargeMatchesReturnBoundedResultsInsteadOfFailingSearch(t *testin
 
 func TestMCPReturnsRelevantPassageFromLargePage(t *testing.T) {
 	ctx := context.Background()
-	app, err := openLocalAppAt(ctx, filepath.Join(t.TempDir(), "Blur"), &bootstrapSecrets{values: make(map[string][]byte)}, rand.Reader)
+	app, err := openLocalAppAt(ctx, filepath.Join(testdir.Private(t), "Blur"), &bootstrapSecrets{values: make(map[string][]byte)}, rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

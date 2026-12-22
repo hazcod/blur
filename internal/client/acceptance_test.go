@@ -9,10 +9,11 @@ import (
 
 	"github.com/hazcod/blur/internal/acceptance"
 	"github.com/hazcod/blur/internal/preferences"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestAcceptancePreferencesStartPausedAndPreserveFixtureChanges(t *testing.T) {
-	config := acceptance.Config{Root: t.TempDir(), Domain: "blur-fixture.localhost", AppID: "com.hazcod.blur.acceptance.fixture"}
+	config := acceptance.Config{Root: testdir.Private(t), Domain: "blur-fixture.localhost", AppID: "com.hazcod.blur.acceptance.fixture"}
 	ctx := context.Background()
 	if err := prepareAcceptancePreferences(ctx, config); err != nil {
 		t.Fatal(err)

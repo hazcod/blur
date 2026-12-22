@@ -16,6 +16,7 @@ import (
 	"github.com/hazcod/blur/internal/knowledge/enrich"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // libraryNameFixture stores one inferred Library entity per name through the
@@ -37,7 +38,7 @@ type libraryEntry struct {
 // libraryEntryFixture is libraryNameFixture with a chosen kind per entry.
 func libraryEntryFixture(t *testing.T, entries ...libraryEntry) *Client {
 	t.Helper()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

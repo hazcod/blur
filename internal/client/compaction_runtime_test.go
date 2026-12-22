@@ -8,13 +8,14 @@ import (
 	"testing"
 
 	"github.com/hazcod/blur/internal/knowledge/enrich"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestSourceCompactionRuntimeWorksWithLibraryExtractionPaused(t *testing.T) {
 	_, store, _ := todayTaskClient(t)
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
-	controller := &localAIController{path: filepath.Join(t.TempDir(), "local-ai.json"), settings: LocalAISettings{Enabled: true, Provider: ProviderOllama, Endpoint: server.URL, Model: "synthetic-model", BackgroundSummaries: true}}
+	controller := &localAIController{path: filepath.Join(testdir.Private(t), "local-ai.json"), settings: LocalAISettings{Enabled: true, Provider: ProviderOllama, Endpoint: server.URL, Model: "synthetic-model", BackgroundSummaries: true}}
 	defer controller.Close()
 	controller.SetLibraryRuntime(store, store, enrich.Options{})
 	if controller.libraryService() == nil {

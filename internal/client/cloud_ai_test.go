@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hazcod/blur/internal/notes"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestCloudSettingsRequireBoundAccountAndIndependentConsent(t *testing.T) {
@@ -46,7 +47,7 @@ func TestCloudSettingsRequireBoundAccountAndIndependentConsent(t *testing.T) {
 func TestCloudSelectionKeepsSavedEvidenceAndNotesLocalUntilPermission(t *testing.T) {
 	c, _, _ := todayTaskClient(t)
 	service := c.notes.(*notes.Service)
-	controller := newLocalAIController(filepath.Join(t.TempDir(), "ai.json"), service, &bootstrapSecrets{values: map[string][]byte{}})
+	controller := newLocalAIController(filepath.Join(testdir.Private(t), "ai.json"), service, &bootstrapSecrets{values: map[string][]byte{}})
 	c.WithLocalAI(controller)
 	defer controller.Close()
 	settings := LocalAISettings{Enabled: true, Provider: ProviderChatGPT, AccountID: strings.Repeat("a", 64), Model: "entitled-model"}
@@ -92,7 +93,7 @@ func TestCloudSelectionKeepsSavedEvidenceAndNotesLocalUntilPermission(t *testing
 
 func TestCloudCredentialReplacementClearsBothRemotePermissions(t *testing.T) {
 	service := notes.NewService(nil, nil, nil)
-	controller := newLocalAIController(filepath.Join(t.TempDir(), "ai.json"), service, &bootstrapSecrets{values: map[string][]byte{}})
+	controller := newLocalAIController(filepath.Join(testdir.Private(t), "ai.json"), service, &bootstrapSecrets{values: map[string][]byte{}})
 	defer controller.Close()
 	ctx := context.Background()
 	settings := LocalAISettings{Enabled: true, Provider: ProviderClaude, Model: "available-claude"}

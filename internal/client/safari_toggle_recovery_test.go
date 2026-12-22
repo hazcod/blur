@@ -13,10 +13,11 @@ import (
 	"github.com/hazcod/blur/internal/ingest"
 	"github.com/hazcod/blur/internal/platform"
 	"github.com/hazcod/blur/internal/preferences"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestSafariToggleFailedRestoreStaysPausedAndShowsFailure(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "preferences.json")
+	path := filepath.Join(testdir.Private(t), "preferences.json")
 	store, err := preferences.NewStore(path)
 	if err != nil {
 		t.Fatal(err)

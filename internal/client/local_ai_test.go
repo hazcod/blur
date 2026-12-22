@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/platform"
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func writePrivateSettingsFixture(path string, data []byte) error {
@@ -31,7 +32,7 @@ func writePrivateSettingsFixture(path string, data []byte) error {
 }
 
 func TestLocalAISettingsRoundTripIsPrivateAndLoopbackOnly(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "local-ai.json")
+	path := filepath.Join(testdir.Private(t), "local-ai.json")
 	want := LocalAISettings{Enabled: true, BackgroundSummaries: true, Endpoint: "http://127.0.0.1:11434", Model: "qwen3:4b"}
 	if err := writeLocalAISettings(path, want); err != nil {
 		t.Fatalf("write local AI settings: %v", err)
@@ -51,7 +52,7 @@ func TestLocalAISettingsRoundTripIsPrivateAndLoopbackOnly(t *testing.T) {
 }
 
 func TestLocalAISettingsRejectRemoteEndpointAndBadFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "local-ai.json")
+	path := filepath.Join(testdir.Private(t), "local-ai.json")
 	if err := writeLocalAISettings(path, LocalAISettings{Enabled: true, Endpoint: "http://example.test:11434", Model: "qwen3:4b"}); err == nil {
 		t.Fatal("settings accepted a remote provider endpoint")
 	}
@@ -86,7 +87,7 @@ func TestAutomaticLibraryRequiresSeparateLocalConsent(t *testing.T) {
 			t.Fatal("automatic capture processing allowed without local model", settings)
 		}
 	}
-	path := filepath.Join(t.TempDir(), "local-ai.json")
+	path := filepath.Join(testdir.Private(t), "local-ai.json")
 	settings := LocalAISettings{Enabled: true, Endpoint: "http://127.0.0.1:11434", Model: "qwen3:14b"}
 	if err := writeLocalAISettings(path, settings); err != nil {
 		t.Fatal(err)
@@ -120,7 +121,7 @@ func TestRemoteAskConsentRequiresEnabledCompatibleProvider(t *testing.T) {
 }
 
 func TestLocalAISettingsDoNotFollowSymlink(t *testing.T) {
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	path := filepath.Join(dir, "local-ai.json")
 	target := filepath.Join(dir, "target.json")
 	if err := os.WriteFile(target, []byte("private sentinel"), 0o600); err != nil {
@@ -142,7 +143,7 @@ func TestLocalAISettingsDoNotFollowSymlink(t *testing.T) {
 }
 
 func TestLocalAIControllerPersistsExplicitEnableAndDisable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "local-ai.json")
+	path := filepath.Join(testdir.Private(t), "local-ai.json")
 	service := notes.NewService(nil, nil, nil)
 	controller := newLocalAIController(path, service)
 	settings := LocalAISettings{Enabled: true, Endpoint: "http://127.0.0.1:11434/", Model: "qwen3:4b"}
@@ -167,7 +168,7 @@ func TestLocalAIControllerPersistsExplicitEnableAndDisable(t *testing.T) {
 }
 
 func TestBackgroundSummarySettingIsExplicitAndCannotSelectRemoteProvider(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "local-ai.json")
+	path := filepath.Join(testdir.Private(t), "local-ai.json")
 	service := notes.NewService(nil, nil, nil)
 	controller := newLocalAIController(path, service)
 	if err := controller.SetBackgroundSummaries(context.Background(), true); err == nil {
@@ -190,7 +191,7 @@ func TestBackgroundSummarySettingIsExplicitAndCannotSelectRemoteProvider(t *test
 }
 
 func TestLocalAIControllerRejectsRemoteEndpointBeforeSaving(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "local-ai.json")
+	path := filepath.Join(testdir.Private(t), "local-ai.json")
 	service := notes.NewService(nil, nil, nil)
 	controller := newLocalAIController(path, service)
 	err := controller.Configure(context.Background(), LocalAISettings{Enabled: true, Endpoint: "http://example.test:11434", Model: "qwen3:4b"})
@@ -203,7 +204,7 @@ func TestLocalAIControllerRejectsRemoteEndpointBeforeSaving(t *testing.T) {
 }
 
 func TestLocalAIControllerFailsClosedAndCanRepairCorruptSettings(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "local-ai.json")
+	path := filepath.Join(testdir.Private(t), "local-ai.json")
 	if err := writePrivateSettingsFixture(path, []byte("not json")); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +222,7 @@ func TestLocalAIControllerFailsClosedAndCanRepairCorruptSettings(t *testing.T) {
 }
 
 func TestLocalAIControllerRejectsLegacyProxyRouteForNotesAndAnswers(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "local-ai.json")
+	path := filepath.Join(testdir.Private(t), "local-ai.json")
 	settings := LocalAISettings{Enabled: true, Provider: ProviderOllama, Endpoint: "http://127.0.0.1:11434/proxy", Model: "qwen3:4b"}
 	if err := writeLocalAISettings(path, settings); err == nil {
 		t.Fatal("a non-root Ollama route was accepted")
@@ -265,7 +266,7 @@ var _ platform.SecretStore = (*gatedSecrets)(nil)
 
 func TestLocalAIConfigureDoesNotBlockReadersDuringKeychainIO(t *testing.T) {
 	secrets := &gatedSecrets{bootstrapSecrets: bootstrapSecrets{values: map[string][]byte{}}, putStarted: make(chan struct{}), release: make(chan struct{})}
-	controller := newLocalAIController(filepath.Join(t.TempDir(), "local-ai.json"), notes.NewService(nil, nil, nil), secrets)
+	controller := newLocalAIController(filepath.Join(testdir.Private(t), "local-ai.json"), notes.NewService(nil, nil, nil), secrets)
 	defer controller.Close()
 	settings := LocalAISettings{Enabled: true, Provider: ProviderOpenAICompatible, Endpoint: "https://api.example.test/v1", Model: "m"}
 	done := make(chan error, 1)
@@ -295,7 +296,7 @@ func TestLocalAIConfigureDoesNotBlockReadersDuringKeychainIO(t *testing.T) {
 
 func TestLocalAIConfigureSucceedsWhenSupersededSecretDeleteFails(t *testing.T) {
 	secrets := &gatedSecrets{bootstrapSecrets: bootstrapSecrets{values: map[string][]byte{}}}
-	controller := newLocalAIController(filepath.Join(t.TempDir(), "local-ai.json"), notes.NewService(nil, nil, nil), secrets)
+	controller := newLocalAIController(filepath.Join(testdir.Private(t), "local-ai.json"), notes.NewService(nil, nil, nil), secrets)
 	defer controller.Close()
 	settings := LocalAISettings{Enabled: true, Provider: ProviderOpenAICompatible, Endpoint: "https://api.example.test/v1", Model: "m"}
 	if err := controller.Configure(context.Background(), settings, "first"); err != nil {

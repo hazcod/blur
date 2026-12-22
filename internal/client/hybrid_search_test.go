@@ -18,6 +18,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/semantic"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestHybridFusionKeepsExactCodeMatchesAndDeduplicatesSemanticSources(t *testing.T) {
@@ -35,7 +36,7 @@ func TestHybridFusionKeepsExactCodeMatchesAndDeduplicatesSemanticSources(t *test
 }
 
 func TestMemorySearchSettingsRejectRemoteAndUnsafeFiles(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "memory-index.json")
+	path := filepath.Join(testdir.Private(t), "memory-index.json")
 	settings, err := readMemoryIndexSettings(path)
 	if err != nil || !settings.Enabled || settings.Model != semantic.DefaultEmbeddingModel {
 		t.Fatalf("defaults=%+v err=%v", settings, err)
@@ -61,7 +62,7 @@ func TestMemorySearchSettingsRejectRemoteAndUnsafeFiles(t *testing.T) {
 }
 
 func TestMemorySearchUsesLocalMeaningByDefaultAndHonorsSavedDisable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "memory-index.json")
+	path := filepath.Join(testdir.Private(t), "memory-index.json")
 	settings, err := readMemoryIndexSettings(path)
 	if err != nil || !settings.Enabled || settings.Endpoint != "http://127.0.0.1:11434" || settings.Model != semantic.DefaultEmbeddingModel {
 		t.Fatalf("new memory silently limited to exact words: %+v err=%v", settings, err)
@@ -97,7 +98,7 @@ func TestLocalSemanticSearchThroughEncryptedClient(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	directory := t.TempDir()
+	directory := testdir.Private(t)
 	path := filepath.Join(directory, "memory.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/hazcod/blur/internal/power"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestClientPowerSettingsRequireAnExplicitControllerAndPersist(t *testing.T) {
@@ -16,7 +17,7 @@ func TestClientPowerSettingsRequireAnExplicitControllerAndPersist(t *testing.T) 
 	if err := client.ConfigurePower(context.Background(), power.Config{Mode: power.Saver}); err != ErrNotConfigured {
 		t.Fatalf("ConfigurePower without controller = %v, want ErrNotConfigured", err)
 	}
-	controller, err := power.NewController(filepath.Join(t.TempDir(), "power.json"))
+	controller, err := power.NewController(filepath.Join(testdir.Private(t), "power.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

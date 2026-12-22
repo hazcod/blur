@@ -14,6 +14,7 @@ import (
 	"github.com/hazcod/blur/internal/semantic"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/tasks"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestSearchFindsLiveExplicitTaskAndKeepsCurrentRevision(t *testing.T) {
@@ -216,7 +217,7 @@ func TestLocalTaskMeaningRecallThroughEncryptedClient(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c.memoryIndex = newMemoryIndexController(filepath.Join(t.TempDir(), "memory-index.json"), s, s, semantic.Options{CanRead: func() bool { return !c.MemoryIsChanging() }})
+	c.memoryIndex = newMemoryIndexController(filepath.Join(testdir.Private(t), "memory-index.json"), s, s, semantic.Options{CanRead: func() bool { return !c.MemoryIsChanging() }})
 	c.addMemoryChangingHook(c.memoryIndex.Invalidate)
 	t.Cleanup(c.memoryIndex.Close)
 	waitMemoryIndex(ctx, t, c, 0)

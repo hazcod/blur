@@ -13,6 +13,7 @@ import (
 	"github.com/hazcod/blur/internal/intent"
 	"github.com/hazcod/blur/internal/model/modeltest"
 	"github.com/hazcod/blur/internal/notes"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestModelInterpretedPoliteReminderUsesAuthorizedDateDefault(t *testing.T) {
@@ -35,7 +36,7 @@ func TestModelInterpretedPoliteReminderUsesAuthorizedDateDefault(t *testing.T) {
 		_, _ = w.Write([]byte(`{"done":true,"message":{"content":"{\"kind\":\"reminder\",\"text\":\"collect my suit\",\"when\":\"on Monday\"}"}}`))
 	})))
 	defer server.Close()
-	controller := newLocalAIController(filepath.Join(t.TempDir(), "ai.json"), notes.NewService(nil, nil, nil))
+	controller := newLocalAIController(filepath.Join(testdir.Private(t), "ai.json"), notes.NewService(nil, nil, nil))
 	c := NewClient(nil).WithLocalAI(controller)
 	defer c.Close()
 	defer controller.Close()

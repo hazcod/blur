@@ -11,10 +11,11 @@ import (
 	"github.com/hazcod/blur/internal/ingest"
 	"github.com/hazcod/blur/internal/platform"
 	"github.com/hazcod/blur/internal/preferences"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestRestorePreferencesDoesNotBlockUIBehindCaptureAdmission(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "preferences.json")
+	path := filepath.Join(testdir.Private(t), "preferences.json")
 	store, err := preferences.NewStore(path)
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +71,7 @@ func TestRestorePreferencesDoesNotBlockUIBehindCaptureAdmission(t *testing.T) {
 }
 
 func TestPauseCaptureCancelsAcquisitionBeforeSavingPreferences(t *testing.T) {
-	store, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+	store, err := preferences.NewStore(filepath.Join(testdir.Private(t), "preferences.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestPauseCaptureCancelsAcquisitionBeforeSavingPreferences(t *testing.T) {
 }
 
 func TestFailedPauseSaveStaysPausedAndCanRetryPersistence(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "preferences.json")
+	path := filepath.Join(testdir.Private(t), "preferences.json")
 	store, err := preferences.NewStore(path)
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hazcod/blur/internal/preferences"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type testMCPControl struct {
@@ -25,7 +26,7 @@ func (m *testMCPControl) Enabled() bool { return m.active }
 func (m *testMCPControl) Close() error  { m.active = false; return nil }
 
 func TestLocalAppDefaultsCaptureOnAndPersistsExplicitPause(t *testing.T) {
-	directory := filepath.Join(t.TempDir(), "Blur")
+	directory := filepath.Join(testdir.Private(t), "Blur")
 	secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 	app, err := openLocalAppAt(context.Background(), directory, secrets, rand.Reader)
 	if err != nil {
@@ -55,7 +56,7 @@ func TestLocalAppDefaultsCaptureOnAndPersistsExplicitPause(t *testing.T) {
 }
 
 func TestApplicationPreferencesOptInStartsBridgeAndRollsBackWhenSaveFails(t *testing.T) {
-	store, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+	store, err := preferences.NewStore(filepath.Join(testdir.Private(t), "preferences.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

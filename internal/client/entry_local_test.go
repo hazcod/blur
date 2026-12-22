@@ -15,6 +15,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/tasks"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // All data and settings are temporary synthetic fixtures; no user store or
@@ -25,7 +26,7 @@ func TestLocalIntelligentEntryAndReminderFollowup(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	s, err := durable.OpenDurable(filepath.Join(dir, "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

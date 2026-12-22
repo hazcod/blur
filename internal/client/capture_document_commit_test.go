@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/preferences"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type nativeDocumentSpy struct {
@@ -38,7 +39,7 @@ func (s *nativeDocumentSpy) DiscardCaptureStage(context.Context, string) error {
 
 func TestNativeDocumentCommitRechecksPolicyAndPreservesCanonicalReceipt(t *testing.T) {
 	ctx := context.Background()
-	prefs, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+	prefs, err := preferences.NewStore(filepath.Join(testdir.Private(t), "preferences.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

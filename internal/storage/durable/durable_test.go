@@ -22,6 +22,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestOpenDurableRequiresExplicitCreateOrOpenMode(t *testing.T) {
@@ -1131,7 +1132,7 @@ func TestDurable100kTinyExtensionRecords(t *testing.T) {
 
 func durableTestPath(t *testing.T) string {
 	t.Helper()
-	directory := filepath.Join(t.TempDir(), "private")
+	directory := filepath.Join(testdir.Private(t), "private")
 	if err := bolt.CreatePrivateDirectory(directory); err != nil {
 		t.Fatal(err)
 	}

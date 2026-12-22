@@ -6,6 +6,7 @@ import (
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/model"
 	"github.com/hazcod/blur/internal/notes"
+	"github.com/hazcod/blur/internal/testdir"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ func TestAppleSettingsValidateWithoutEndpointOrRuntime(t *testing.T) {
 		if err := validateLocalAISettings(settings); err != nil {
 			t.Fatalf("valid Apple preferences require an endpoint or available runtime: %v", err)
 		}
-		path := filepath.Join(t.TempDir(), "local-ai.json")
+		path := filepath.Join(testdir.Private(t), "local-ai.json")
 		if err := writeLocalAISettings(path, settings); err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +124,7 @@ func TestAppleControllerAdmitsLocalAskAndLibrarySuggestions(t *testing.T) {
 }
 
 func TestAppleBackgroundSummaryOptInCanBeSavedWithoutEndpoint(t *testing.T) {
-	controller := &localAIController{path: filepath.Join(t.TempDir(), "ai.json"), settings: LocalAISettings{Enabled: true, Provider: "apple-foundation-models", Model: "system-language-model"}}
+	controller := &localAIController{path: filepath.Join(testdir.Private(t), "ai.json"), settings: LocalAISettings{Enabled: true, Provider: "apple-foundation-models", Model: "system-language-model"}}
 	if err := controller.SetBackgroundSummaries(context.Background(), true); err != nil {
 		t.Fatal("Apple cannot opt into background summaries", err)
 	}
@@ -133,7 +134,7 @@ func TestAppleBackgroundSummaryOptInCanBeSavedWithoutEndpoint(t *testing.T) {
 }
 
 func TestAppleConfigurationRejectsProvidedCredentials(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ai.json")
+	path := filepath.Join(testdir.Private(t), "ai.json")
 	if err := writeLocalAISettings(path, LocalAISettings{}); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestAppleAutomaticLibraryNoteDisclosureNamesSelectedModel(t *testing.T) {
 func TestDisablingSavedAppleModelIgnoresUnsavedRemoteCredential(t *testing.T) {
 	service := notes.NewService(nil, nil, nil)
 	saved := LocalAISettings{Enabled: true, Provider: "apple-foundation-models", Model: "system-language-model"}
-	controller := &localAIController{path: filepath.Join(t.TempDir(), "ai.json"), service: service, settings: saved}
+	controller := &localAIController{path: filepath.Join(testdir.Private(t), "ai.json"), service: service, settings: saved}
 	c := NewClient(&testData{}).WithLocalAI(controller)
 	defer c.Close()
 	app := &pausedAskApp{posted: make(chan func(), 8)}

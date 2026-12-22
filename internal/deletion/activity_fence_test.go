@@ -11,6 +11,7 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type pausedSourceDeleteStore struct {
@@ -30,7 +31,7 @@ func (s *pausedSourceDeleteStore) DeleteObservationRecord(ctx context.Context, i
 
 func TestSingleSourceDeletionFencesActivityThroughLiveScrub(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "blur.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "blur.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

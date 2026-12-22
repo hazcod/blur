@@ -11,13 +11,14 @@ import (
 
 	"github.com/hazcod/blur/internal/applog"
 	"github.com/hazcod/blur/internal/preferences"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func logSettingsClient(t *testing.T) (*Client, *preferences.Store, string) {
 	t.Helper()
 	previous := applog.CurrentLevel()
 	t.Cleanup(func() { _ = applog.SetLevel(previous) })
-	path := filepath.Join(t.TempDir(), "preferences.json")
+	path := filepath.Join(testdir.Private(t), "preferences.json")
 	store, err := preferences.NewStore(path)
 	if err != nil {
 		t.Fatal(err)

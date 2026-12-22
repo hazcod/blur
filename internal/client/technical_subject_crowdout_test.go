@@ -17,6 +17,7 @@ import (
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestAskTechnicalSubjectSurvivesCandidateAndRejectedByteCrowding(t *testing.T) {
@@ -29,7 +30,7 @@ func TestAskTechnicalSubjectSurvivesCandidateAndRejectedByteCrowding(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			path := filepath.Join(t.TempDir(), "memory.db")
+			path := filepath.Join(testdir.Private(t), "memory.db")
 			key := securestore.OfflineFixtureKey()
 			store, err := durable.OpenDurable(path, key, durable.CreateNew)
 			if err != nil {
@@ -102,7 +103,7 @@ func TestAskTechnicalSubjectSurvivesCandidateAndRejectedByteCrowding(t *testing.
 
 func TestTechnicalSubjectCandidatesPreserveScopeAndBoundedCoverage(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +180,7 @@ func TestTechnicalSubjectCandidatesValidateEachScopePageBeforeMergedPrefix(t *te
 	for _, split := range []string{"filters", "time-windows"} {
 		t.Run(split, func(t *testing.T) {
 			ctx := context.Background()
-			store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}

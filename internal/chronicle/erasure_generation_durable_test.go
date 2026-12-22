@@ -14,6 +14,7 @@ import (
 	"github.com/hazcod/blur/internal/power"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type deletingHourGenerator struct{ erase func() error }
@@ -32,7 +33,7 @@ func TestHourlyGenerationStartedBeforeRecapErasureCannotPublish(t *testing.T) {
 	for _, mode := range []string{"all", "single"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -69,7 +70,7 @@ func TestHourlyGenerationSurvivesUnrelatedErasure(t *testing.T) {
 	for _, mode := range []string{"other-hour", "rollups-only"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -103,7 +104,7 @@ func TestHourlyGenerationSurvivesUnrelatedErasure(t *testing.T) {
 
 func TestSourceErasureFencesOtherEvidenceForSameHour(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func (g *blockingHourGenerator) Generate(ctx context.Context, p chronicle.Packed
 
 func TestQueuedHourlyGenerationRetainsErasureReceipt(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +238,7 @@ func (g *preemptingErasureGenerator) Generate(context.Context, chronicle.Packed,
 
 func TestPreemptedHourlyGenerationDoesNotAdoptNewErasureEpoch(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +288,7 @@ func TestRecoveredHourCannotAdoptDeletionAfterEvidenceRead(t *testing.T) {
 	for _, mode := range []string{"single", "all", "unrelated"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -357,7 +358,7 @@ func (r nonFencingSummaryRepository) GetChronicle(ctx context.Context, id string
 
 func TestQueuedRecoveredHourIsRejectedBeforeInference(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +406,7 @@ func TestQueuedRecoveredHourIsRejectedBeforeInference(t *testing.T) {
 
 func TestRecoveredHourRequiresItsOwnFenceAndCompatibleRepository(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,12 +446,12 @@ func TestRecoveredHourRequiresItsOwnFenceAndCompatibleRepository(t *testing.T) {
 func TestRecoveredHourCannotUseAnotherEncryptedStoreFence(t *testing.T) {
 	ctx := context.Background()
 	key := securestore.OfflineFixtureKey()
-	a, err := durable.OpenDurable(filepath.Join(t.TempDir(), "a.db"), key, durable.CreateNew)
+	a, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "a.db"), key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func(close func() error) { _ = close() }(a.Close)
-	b, err := durable.OpenDurable(filepath.Join(t.TempDir(), "b.db"), key, durable.CreateNew)
+	b, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "b.db"), key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,7 +486,7 @@ func TestRecoveredHourCannotUseAnotherEncryptedStoreFence(t *testing.T) {
 
 func TestRecoveredHourFenceSurvivesReopeningSameStore(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	key := securestore.OfflineFixtureKey()
 	s, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {

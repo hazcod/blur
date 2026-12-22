@@ -12,6 +12,7 @@ import (
 
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func publishConsentTestCapture(t *testing.T, d *device) string {
@@ -47,7 +48,7 @@ func publishConsentTestCapture(t *testing.T, d *device) string {
 }
 
 func TestFullCaptureConsentEnablesSyncAndPersists(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "capture enabled")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "capture enabled")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	id := publishConsentTestCapture(t, a)
 	if err := a.state.Update(func(s *State) { s.CaptureSyncEnabled = true }); err != nil {
@@ -68,7 +69,7 @@ func TestFullCaptureConsentEnablesSyncAndPersists(t *testing.T) {
 }
 
 func TestOptedInCaptureExportsInSamePassAsFinalObservationPage(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "capture progress")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "capture progress")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	id := publishConsentTestCapture(t, a)
 	ordinary := observe(t, a, "New observation sharing the capture pass", time.Now().UTC())
@@ -88,7 +89,7 @@ func TestOptedInCaptureExportsInSamePassAsFinalObservationPage(t *testing.T) {
 }
 
 func TestDisablingFullCaptureSyncPausesPendingWithoutBlockingOtherSync(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "pending capture consent")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "pending capture consent")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	id := publishConsentTestCapture(t, a)
 	if err := a.state.Update(func(s *State) { s.CaptureSyncEnabled = true }); err != nil {
@@ -154,7 +155,7 @@ func (s *blockedCaptureExport) ExportReplicaCaptureParts(ctx context.Context, de
 }
 
 func TestDisablingFullCaptureSyncCancelsInflightExport(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "capture cancellation")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "capture cancellation")
 	a := newDevice(t, folder, key)
 	publishConsentTestCapture(t, a)
 	if err := a.state.Update(func(s *State) { s.CaptureSyncEnabled = true }); err != nil {
@@ -187,7 +188,7 @@ func TestDisablingFullCaptureSyncCancelsInflightExport(t *testing.T) {
 }
 
 func TestDisablingFullCaptureSyncCancelsStagedExportBeforePublication(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "staged capture cancellation")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "staged capture cancellation")
 	a := newDevice(t, folder, key)
 	publishConsentTestCapture(t, a)
 	if err := a.state.Update(func(s *State) { s.CaptureSyncEnabled = true }); err != nil {
@@ -228,7 +229,7 @@ func TestDisablingFullCaptureSyncCancelsStagedExportBeforePublication(t *testing
 }
 
 func TestExistingSyncDoesNotExportFullCapturesWithoutSeparateConsent(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "capture consent")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "capture consent")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	id := publishConsentTestCapture(t, a)
 	ordinary := observe(t, a, "Ordinary previously consented observation", time.Now().UTC())

@@ -16,6 +16,7 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func indexObservation(t *testing.T, app, domain, text string) capture.SanitizedObservation {
@@ -28,7 +29,7 @@ func indexObservation(t *testing.T, app, domain, text string) capture.SanitizedO
 }
 
 func TestDurableExactIndexSearchesWithoutScanFallbackAndAppliesFilters(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x71), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x71), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestDurableExactIndexSearchesWithoutScanFallbackAndAppliesFilters(t *testin
 }
 
 func TestDurableSearchSupportsBoundedMinimumTermMatches(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x7c), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x7c), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func TestDurableSearchSupportsBoundedMinimumTermMatches(t *testing.T) {
 }
 
 func TestDurableSearchMinimumTermMatchesSurvivesAnExhaustedOrEmptyTermStream(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x7d), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x7d), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +158,7 @@ func TestDurableSearchMinimumTermMatchesSurvivesAnExhaustedOrEmptyTermStream(t *
 }
 
 func TestDurablePartialSearchTopKProofBoundsEveryActiveTermStream(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x7e), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x7e), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +239,7 @@ func TestDurableSearchUsesDeterministicRankAndSourceIDTieBreak(t *testing.T) {
 	request := search.Request{Query: "alpha beta", ResultLimit: 3, SnippetBytes: 64, ResponseBytes: 4096, ScanLimit: 1}
 	var want []string
 	for run := 0; run < 2; run++ {
-		store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, byte(0x72+run)), CreateNew)
+		store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, byte(0x72+run)), CreateNew)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -284,7 +285,7 @@ func TestDurableSearchReturnsGlobalTopKAcrossIngestionOrders(t *testing.T) {
 	request := search.Request{Query: "alpha", ResultLimit: 3, SnippetBytes: 64, ResponseBytes: 4096, ScanLimit: 1}
 
 	for _, reverse := range []bool{false, true} {
-		path := t.TempDir() + "/search.db"
+		path := testdir.Private(t) + "/search.db"
 		store, err := OpenDurable(path, durableTestKey(t, 0x8a), CreateNew)
 		if err != nil {
 			t.Fatal(err)
@@ -376,7 +377,7 @@ func TestDurableSearchReturnsGlobalTopKAcrossIngestionOrders(t *testing.T) {
 }
 
 func TestDurableDeferredSiblingSearchSurvivesReopenAndDelete(t *testing.T) {
-	path := t.TempDir() + "/search.db"
+	path := testdir.Private(t) + "/search.db"
 	key := durableTestKey(t, 0x9a)
 	store, err := OpenDurable(path, key, CreateNew)
 	if err != nil {
@@ -532,7 +533,7 @@ func (w *operationCountingWriter) Delete(key []byte) error {
 }
 
 func TestDurableIndexCommonTermLeafSplitStaysBelowTransactionOperationCap(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x8b), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x8b), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +574,7 @@ func TestDurableIndexCommonTermLeafSplitStaysBelowTransactionOperationCap(t *tes
 }
 
 func TestDurableIndexMaxTermSynchronizedNonRootSplitStaysBounded(t *testing.T) {
-	path := t.TempDir() + "/search.db"
+	path := testdir.Private(t) + "/search.db"
 	key := durableTestKey(t, 0x91)
 	store, err := OpenDurable(path, key, CreateNew)
 	if err != nil {
@@ -771,7 +772,7 @@ func TestDurableIndexMaxTermSynchronizedNonRootSplitStaysBounded(t *testing.T) {
 }
 
 func TestDurableIndexMaxTermRepairConcurrentWithLeafSplitStaysBounded(t *testing.T) {
-	path := t.TempDir() + "/search.db"
+	path := testdir.Private(t) + "/search.db"
 	key := durableTestKey(t, 0x92)
 	store, err := OpenDurable(path, key, CreateNew)
 	if err != nil {
@@ -951,7 +952,7 @@ func TestDurableIndexMaxTermRepairConcurrentWithLeafSplitStaysBounded(t *testing
 }
 
 func TestSearchIndexPendingSiblingIsRepairedBeforeLaterSplit(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x93), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x93), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1581,7 +1582,7 @@ func incrementHexID(sourceID string, amount int) (string, error) {
 }
 
 func TestDurableIndexPackedBranchSplitAndDeleteRemainOrdered(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x8c), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x8c), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1716,7 +1717,7 @@ func TestDurableIndexPackedBranchSplitAndDeleteRemainOrdered(t *testing.T) {
 }
 
 func TestDurableIndexBoundsRowsAndEncryptedBytes(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x79), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x79), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1740,7 +1741,7 @@ func TestDurableIndexBoundsRowsAndEncryptedBytes(t *testing.T) {
 }
 
 func TestDurableExactIndexHonorsCancellation(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x7a), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x7a), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1757,7 +1758,7 @@ func TestDurableExactIndexHonorsCancellation(t *testing.T) {
 }
 
 func TestDurableSearchIndexNeverPersistsPlaintextTermsOrLogicalIDs(t *testing.T) {
-	path := t.TempDir() + "/search.db"
+	path := testdir.Private(t) + "/search.db"
 	store, err := OpenDurable(path, durableTestKey(t, 0x74), CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -1781,7 +1782,7 @@ func TestDurableSearchIndexNeverPersistsPlaintextTermsOrLogicalIDs(t *testing.T)
 }
 
 func TestDurableObservationAndIndexMutationRollBackTogether(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x75), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x75), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1809,7 +1810,7 @@ func TestDurableObservationAndIndexMutationRollBackTogether(t *testing.T) {
 }
 
 func TestDurableIndexDeleteRemovesPostingsAndRollsBackAtomically(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x76), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x76), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1848,7 +1849,7 @@ func TestDurableIndexDeleteRemovesPostingsAndRollsBackAtomically(t *testing.T) {
 }
 
 func TestDurableIndexPagesAndQueuesRebuildOnReopenThenBackfillFinishes(t *testing.T) {
-	path := t.TempDir() + "/search.db"
+	path := testdir.Private(t) + "/search.db"
 	store, err := OpenDurable(path, durableTestKey(t, 0x77), CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -1927,7 +1928,7 @@ func requirePendingThenDrained(t *testing.T, store *Store) {
 }
 
 func TestDurableIndexRebuildsLegacyFormatBeforeReturning(t *testing.T) {
-	path := t.TempDir() + "/legacy-search.db"
+	path := testdir.Private(t) + "/legacy-search.db"
 	key := durableTestKey(t, 0x8b)
 	store, err := OpenDurable(path, key, CreateNew)
 	if err != nil {
@@ -1970,7 +1971,7 @@ func TestDurableIndexRebuildsLegacyFormatBeforeReturning(t *testing.T) {
 }
 
 func TestDurableIndexMaxTermRebuildFitsBoundedBatch(t *testing.T) {
-	path := t.TempDir() + "/max-term-rebuild.db"
+	path := testdir.Private(t) + "/max-term-rebuild.db"
 	key := durableTestKey(t, 0x94)
 	store, err := OpenDurable(path, key, CreateNew)
 	if err != nil {
@@ -2032,7 +2033,7 @@ func TestDurableIndexMaxTermRebuildFitsBoundedBatch(t *testing.T) {
 }
 
 func TestDurableIndexQueuesObservationBeyondInlineTermThreshold(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/search.db", durableTestKey(t, 0x78), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/search.db", durableTestKey(t, 0x78), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

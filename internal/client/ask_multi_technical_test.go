@@ -14,11 +14,12 @@ import (
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func multiTechnicalFixture(t *testing.T) (*Client, *durable.Store, []string, map[string]string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	s, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +223,7 @@ func TestTechnicalComparisonNamesSubjectsOmittedByRealContextBudget(t *testing.T
 
 func technicalInteractionClient(t *testing.T, texts ...string) (*Client, *durable.Store) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	s, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

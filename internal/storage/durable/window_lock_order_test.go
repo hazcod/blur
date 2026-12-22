@@ -13,6 +13,7 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestWindowScansDoNotDeadlockWithWriterAndClose(t *testing.T) {
@@ -143,7 +144,7 @@ func TestWindowAdmissionDoesNotHoldLifetimeWhileWaitingForPublication(t *testing
 }
 
 func testWindowScanLockOrder(t *testing.T, kind string) {
-	s, err := OpenDurable(t.TempDir()+"/memory.db", securestore.OfflineFixtureKey(), CreateNew)
+	s, err := OpenDurable(testdir.Private(t)+"/memory.db", securestore.OfflineFixtureKey(), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

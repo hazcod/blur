@@ -13,11 +13,12 @@ import (
 	"github.com/hazcod/blur/internal/power"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestAcquiredFeedKeepsPreReadFenceAcrossDeletionAndRevisit(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestUnverifiedQueuedVisitCannotAdoptKnownDeletion(t *testing.T) {
 	for _, mode := range []string{"single", "all", "unrelated"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -262,7 +263,7 @@ func (r generationOnlyFeedRepo) PutChronicleGeneration(ctx context.Context, s ch
 
 func TestUnverifiedGenerationProductionWrapperForwardsDeletionPolicy(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

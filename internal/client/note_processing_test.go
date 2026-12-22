@@ -17,6 +17,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/tasks"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type noteProcessingExtractor struct {
@@ -200,7 +201,7 @@ func (e *noteProcessingExtractor) unblock() { e.once.Do(func() { close(e.release
 
 func noteProcessingFixture(t *testing.T) (*Client, *durable.Store, *noteProcessingExtractor, string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	path := filepath.Join(dir, "memory.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
@@ -1422,7 +1423,7 @@ func TestNoteProcessingCompletedCacheIsBounded(t *testing.T) {
 }
 
 func TestSavedNoteReceiptPrecedesBackgroundTaskSuggestions(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 var _ chronicleErasureMaintenanceStore = (*durable.Store)(nil)
@@ -59,7 +60,7 @@ func TestLocalStorageMaintenanceResumesRecapErasureWithoutModels(t *testing.T) {
 
 func TestLocalAppReopenFinishesRecapErasureWithAIDisabled(t *testing.T) {
 	ctx := context.Background()
-	directory := filepath.Join(t.TempDir(), "Blur")
+	directory := filepath.Join(testdir.Private(t), "Blur")
 	secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 	app, err := openLocalAppAt(ctx, directory, secrets, rand.Reader)
 	if err != nil {

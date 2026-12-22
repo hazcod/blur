@@ -16,11 +16,12 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/semantic"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func legacyRecallClient(t *testing.T) (*Client, *durable.Store, time.Time, string) {
 	t.Helper()
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	// An encrypted synthetic store preserves the legacy migration marker
 	// without exposing a raw storage-index write to callers.
 	fixture, err := os.ReadFile("testdata/legacy-capture-time.db")

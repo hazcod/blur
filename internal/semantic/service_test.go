@@ -19,6 +19,7 @@ import (
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type serviceEmbedder struct {
@@ -205,7 +206,7 @@ func (e *serviceEmbedder) EmbedQuery(ctx context.Context, _ semantic.Model, _ st
 
 func serviceStore(t *testing.T) *durable.Store {
 	t.Helper()
-	directory := filepath.Join(t.TempDir(), "memory")
+	directory := filepath.Join(testdir.Private(t), "memory")
 	if err := bolt.CreatePrivateDirectory(directory); err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func drainExport(t *testing.T, d *device) {
@@ -28,7 +29,7 @@ func drainExport(t *testing.T, d *device) {
 }
 
 func TestExportAfterFutureImportKeepsLaterLocalCapture(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "future receipt")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "future receipt")
 	a, b, c := newDevice(t, folder, key), newDevice(t, folder, key), newDevice(t, folder, key)
 	base := time.Now().UTC().Truncate(time.Second)
 	observe(t, a, "future source from a fast peer", base.Add(30*time.Minute))
@@ -45,7 +46,7 @@ func TestExportAfterFutureImportKeepsLaterLocalCapture(t *testing.T) {
 }
 
 func TestExportKeepsEqualTimeBackdatedAndUpdatedSources(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "unordered receipt")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "unordered receipt")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	base := time.Now().UTC().Add(-time.Hour)
 	observe(t, a, "first source", base)
@@ -60,12 +61,12 @@ func TestExportKeepsEqualTimeBackdatedAndUpdatedSources(t *testing.T) {
 }
 
 func TestExportStateFailureNeverReplacesConsumedSequence(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "pending receipt")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "pending receipt")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	base := time.Now().UTC().Add(-time.Hour)
 	first := observe(t, a, "first published source", base)
 	good := a.state.path
-	bad := filepath.Join(t.TempDir(), "not-directory")
+	bad := filepath.Join(testdir.Private(t), "not-directory")
 	if err := os.WriteFile(bad, []byte("file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -114,12 +115,12 @@ func (s *failPublishedState) AcknowledgeReplicaExport(ctx context.Context, gener
 }
 
 func TestPublishedOutboxReopensAndReplaysExactBytesAfterStateFailure(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "published outbox")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "published outbox")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	base := time.Now().UTC().Add(-time.Hour)
 	first := observe(t, a, "original captured text before state failure", base)
 	good := a.state.path
-	bad := filepath.Join(t.TempDir(), "file")
+	bad := filepath.Join(testdir.Private(t), "file")
 	if err := os.WriteFile(bad, []byte("not directory"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +164,7 @@ func TestPublishedOutboxReopensAndReplaysExactBytesAfterStateFailure(t *testing.
 }
 
 func TestUnpublishedPendingDeletedBeforeRestartNeverLeavesDevice(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "deleted outbox")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "deleted outbox")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	base := time.Now().UTC().Add(-time.Hour)
 	id := observe(t, a, "private source deleted before first publication", base)
@@ -222,7 +223,7 @@ func (s *blockedReplicaExport) ExportReplicaObservations(ctx context.Context, ge
 	return s.Store.ExportReplicaObservations(ctx, generation, after, maxCount, maxBytes)
 }
 func TestDisableCancelsInflightExportBeforePublication(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "disabled outbox")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "disabled outbox")
 	a := newDevice(t, folder, key)
 	observe(t, a, "private active export", time.Now().UTC())
 	blocked := &blockedReplicaExport{Store: a.store, started: make(chan struct{}), release: make(chan struct{})}
@@ -247,7 +248,7 @@ func TestDisableCancelsInflightExportBeforePublication(t *testing.T) {
 }
 
 func TestPrivacyInvalidationPrunesPendingAndDoesNotDeadlockImporter(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "pending invalidation")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "pending invalidation")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	private := observe(t, b, "private unexported pending source", time.Now().UTC().Add(-time.Hour))
 	checks := 0
@@ -285,7 +286,7 @@ func TestPrivacyInvalidationPrunesPendingAndDoesNotDeadlockImporter(t *testing.T
 }
 
 func TestPrivacyInvalidationStateFailureErasesBytesAndRetiresIdentityOnRestart(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "failed invalidation")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "failed invalidation")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	id := observe(t, a, "private pending text removed before publication", time.Now().UTC().Add(-time.Hour))
 	checks := 0
@@ -345,7 +346,7 @@ func TestPrivacyInvalidationStateFailureErasesBytesAndRetiresIdentityOnRestart(t
 }
 
 func TestPrivacyInvalidationPrunesUnreferencedSealedOutbox(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "orphan invalidation")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "orphan invalidation")
 	a := newDevice(t, folder, key)
 	observe(t, a, "orphan private text after staging state failure", time.Now().UTC())
 	if err := os.Remove(a.state.path); err != nil {
@@ -375,7 +376,7 @@ func TestPrivacyInvalidationPrunesUnreferencedSealedOutbox(t *testing.T) {
 }
 
 func TestPrivacyInvalidationPrunesCaptureSidecarOutboxAndRetiresSequence(t *testing.T) {
-	state, err := OpenState(filepath.Join(t.TempDir(), "replica", "state.json"))
+	state, err := OpenState(filepath.Join(testdir.Private(t), "replica", "state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

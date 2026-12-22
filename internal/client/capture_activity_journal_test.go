@@ -13,11 +13,12 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestNativeCaptureActivityJournalRechecksPolicyOnReplayAndAllowsCleanup(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	store, err := durable.OpenDurable(filepath.Join(dir, "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +77,7 @@ func TestNativeCaptureActivityJournalRechecksPolicyOnReplayAndAllowsCleanup(t *t
 
 func TestNativeCaptureActivityJournalFallbackAcknowledgesOnlyActualWrite(t *testing.T) {
 	ctx := context.Background()
-	prefs, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+	prefs, err := preferences.NewStore(filepath.Join(testdir.Private(t), "preferences.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestRunnerRemembersWhetherTheLastPassFailed(t *testing.T) {
 	ctx := context.Background()
-	d := newDevice(t, t.TempDir(), testKey(t, "runner status"))
+	d := newDevice(t, testdir.Private(t), testKey(t, "runner status"))
 	healthy := d.w.Resolve
 	var failure error
 	d.w.Resolve = func(ctx context.Context) (Target, error) {

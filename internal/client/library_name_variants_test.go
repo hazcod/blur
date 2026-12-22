@@ -15,6 +15,7 @@ import (
 	"github.com/hazcod/blur/internal/knowledge/enrich"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func libraryNamesIn(facts []string, names ...string) map[string]bool {
@@ -114,7 +115,7 @@ func TestLibraryNamePartsAreBoundedAndSeparate(t *testing.T) {
 
 func TestPartialNameSuppressesCorrectedSourceWithoutHidingOtherPerson(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

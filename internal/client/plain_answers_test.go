@@ -9,13 +9,14 @@ import (
 
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/notes"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // aiOffClient is a client set up the way the app is when AI is switched off.
 func aiOffClient(t *testing.T) *Client {
 	t.Helper()
 	c, store, at := todayTaskClient(t)
-	c.localAI = &localAIController{path: filepath.Join(t.TempDir(), "ai.json"), service: notes.NewService(store, nil, func() time.Time { return at })}
+	c.localAI = &localAIController{path: filepath.Join(testdir.Private(t), "ai.json"), service: notes.NewService(store, nil, func() time.Time { return at })}
 	return c
 }
 

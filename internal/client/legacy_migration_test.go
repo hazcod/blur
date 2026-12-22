@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func fakeMod(files map[string]time.Time) func(string) (time.Time, bool) {
@@ -13,8 +15,8 @@ func fakeMod(files map[string]time.Time) func(string) (time.Time, bool) {
 }
 
 func TestShouldMigrateLegacy(t *testing.T) {
-	c := filepath.Join(t.TempDir(), "container", "Blur")
-	l := filepath.Join(t.TempDir(), "legacy", "Blur")
+	c := filepath.Join(testdir.Private(t), "container", "Blur")
+	l := filepath.Join(testdir.Private(t), "legacy", "Blur")
 	old := time.Unix(1000, 0)
 	newer := old.Add(time.Hour)
 	cases := []struct {
@@ -41,7 +43,7 @@ func TestShouldMigrateLegacy(t *testing.T) {
 }
 
 func TestLegacyReplacesOlderContainerStore(t *testing.T) {
-	root := t.TempDir()
+	root := testdir.Private(t)
 	legacy := filepath.Join(root, "legacy")
 	container := filepath.Join(root, "container", "Blur")
 	for _, d := range []string{legacy, container} {
@@ -89,7 +91,7 @@ func TestLegacyReplacesOlderContainerStore(t *testing.T) {
 }
 
 func TestCopyLegacyStore(t *testing.T) {
-	root := t.TempDir()
+	root := testdir.Private(t)
 	legacy := filepath.Join(root, "legacy")
 	container := filepath.Join(root, "container", "Blur")
 	if err := os.MkdirAll(legacy, 0o700); err != nil {

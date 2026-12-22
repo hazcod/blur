@@ -15,6 +15,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/semantic"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func appendArchiveVoice(t *testing.T, store *durable.Store, id, title string, at time.Time, texts []string) (meetings.Meeting, []string) {
@@ -39,7 +40,7 @@ func appendArchiveVoice(t *testing.T, store *durable.Store, id, title string, at
 func voiceArchiveFixture(t *testing.T) (*Client, *durable.Store, map[string]string, map[string]meetings.Meeting) {
 	t.Helper()
 	t.Setenv("TZ", "UTC")
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-archive.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-archive.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +172,7 @@ func TestVoiceArchiveInternalSourceDomainsAreNotWebsiteAliases(t *testing.T) {
 }
 
 func TestVoiceArchiveEmptyTopicalIndexPreservesCoverageWarning(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +198,7 @@ func TestVoiceArchiveEmptyTopicalIndexPreservesCoverageWarning(t *testing.T) {
 }
 
 func TestVoiceArchiveFindsOlderMeetingByTitleWithoutTranscriptKeywords(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +218,7 @@ func TestVoiceArchiveFindsOlderMeetingByTitleWithoutTranscriptKeywords(t *testin
 }
 
 func TestVoiceArchiveTitleMatchSurvivesIncidentalIndexedHit(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func TestVoiceArchiveTitleMatchSurvivesIncidentalIndexedHit(t *testing.T) {
 }
 
 func TestVoiceArchiveRejectsPartialTitleFallback(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +265,7 @@ func TestVoiceArchiveRejectsPartialTitleFallback(t *testing.T) {
 }
 
 func TestVoiceArchiveMeaningHitWithUnprovenTopicIsMarkedUnverified(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +299,7 @@ func TestVoiceArchiveMeaningHitWithUnprovenTopicIsMarkedUnverified(t *testing.T)
 }
 
 func TestVoiceArchiveFindsMoreThanOneMeetingWithMatchingTitle(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +326,7 @@ func TestVoiceArchiveFindsMoreThanOneMeetingWithMatchingTitle(t *testing.T) {
 
 func TestVoiceArchiveFindsManualNoteByRecordingTitle(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-manual-title.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-manual-title.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +366,7 @@ func TestVoiceArchiveFindsManualNoteByRecordingTitle(t *testing.T) {
 
 func TestVoiceTitleRecallKeepsManualAnnotationBehindTranscript(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-manual-later.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-manual-later.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +399,7 @@ func TestVoiceTitleRecallKeepsManualAnnotationBehindTranscript(t *testing.T) {
 
 func TestVoiceTitleRecallIncludesMoreThanOneMatchingRecording(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-multiple-title.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-multiple-title.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +426,7 @@ func TestVoiceTitleRecallIncludesMoreThanOneMatchingRecording(t *testing.T) {
 
 func TestVoiceTitleRecallFindsAnnotationDeepInTranscript(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-deep-annotation.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-deep-annotation.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +457,7 @@ func TestVoiceTitleRecallFindsAnnotationDeepInTranscript(t *testing.T) {
 func TestVoiceTitleRecallFindsDatedAnnotationAmongOtherDays(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-dated-annotation.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-dated-annotation.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +527,7 @@ func (*pendingManualDateRepository) MeetingManualNotesInScope(_ context.Context,
 func TestVoiceDatedAnnotationFallsBackWhileDateIndexBuilds(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-date-pending.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-date-pending.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +563,7 @@ func TestVoiceRecallLongUnicodeTitleKeepsValidSourceLabel(t *testing.T) {
 	for _, text := range []string{"Rollout owner is Mira.", "Quasar rollout owner is Mira."} {
 		t.Run(text, func(t *testing.T) {
 			ctx := context.Background()
-			store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-long-title.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-long-title.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -591,7 +592,7 @@ func TestVoiceTitleRecallUsesManualAnnotationTime(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-note-time.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-note-time.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -621,7 +622,7 @@ func TestVoiceTitleRecallUsesManualAnnotationTime(t *testing.T) {
 
 func TestVoiceTitleRecallDoesNotCrowdOutIndexedExactEvidence(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-title-indexed.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-title-indexed.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -652,7 +653,7 @@ func TestVoiceTitleRecallDoesNotCrowdOutIndexedExactEvidence(t *testing.T) {
 
 func TestVoiceTitleRecallKeepsAnnotationsFromBothRecordings(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-two-annotations.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-two-annotations.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -691,7 +692,7 @@ func TestVoiceTitleRecallKeepsAnnotationsFromBothRecordings(t *testing.T) {
 
 func TestVoiceTitleRecallFindsRecordingBeyondCatalogScan(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "large-voice-catalog.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "large-voice-catalog.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +733,7 @@ func TestVoiceTitleIndexRejectsRenameOrDeletionDuringAsk(t *testing.T) {
 	for _, mutation := range []string{"rename", "delete"} {
 		t.Run(mutation, func(t *testing.T) {
 			ctx := context.Background()
-			store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "voice-title-mutation.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "voice-title-mutation.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}

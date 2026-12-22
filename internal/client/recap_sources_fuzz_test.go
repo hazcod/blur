@@ -21,6 +21,7 @@ import (
 	"github.com/hazcod/blur/internal/power"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // These are runtime histories against real encrypted memory, the actual worker,
@@ -57,7 +58,7 @@ func FuzzRecapSourceNavigation(f *testing.F) {
 			layer = assistant.LayerMonth
 			question = fmt.Sprintf("Summarize my activity in %s %d", month.String(), year)
 		}
-		ctx, path, key := context.Background(), filepath.Join(t.TempDir(), "navigation.db"), securestore.OfflineFixtureKey()
+		ctx, path, key := context.Background(), filepath.Join(testdir.Private(t), "navigation.db"), securestore.OfflineFixtureKey()
 		var store *durable.Store
 		var c *Client
 		var worker *chronicle.Worker

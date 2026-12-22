@@ -11,6 +11,7 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // Exercise actual UI submission handlers and encrypted persistence, replacing
@@ -23,7 +24,7 @@ func TestQuickPanelMeetingNotesPreserveBytesAcrossSaveGestures(t *testing.T) {
 	} {
 		for _, gesture := range []string{"Enter", "Command-S", "Command-Return"} {
 			t.Run(source.name+"/"+gesture, func(t *testing.T) {
-				store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+				store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 				if err != nil {
 					t.Fatal(err)
 				}

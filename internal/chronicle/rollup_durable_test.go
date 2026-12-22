@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type durablePolicy struct{}
@@ -57,7 +58,7 @@ type durableRollupFixture struct {
 
 func newDurableRollupFixture(t *testing.T) *durableRollupFixture {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "private")
+	dir := filepath.Join(testdir.Private(t), "private")
 	if err := bolt.CreatePrivateDirectory(dir); err != nil {
 		t.Fatal(err)
 	}

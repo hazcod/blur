@@ -11,6 +11,7 @@ import (
 
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/notes"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type policyCompletion struct {
@@ -45,7 +46,7 @@ func (g *policyCompletion) GenerateGeneral(ctx context.Context, _ string, _ int)
 func aiPolicyClient(t *testing.T, model *policyCompletion) *Client {
 	t.Helper()
 	controller := &localAIController{
-		path: filepath.Join(t.TempDir(), "ai.json"), service: notes.NewService(nil, nil, nil),
+		path: filepath.Join(testdir.Private(t), "ai.json"), service: notes.NewService(nil, nil, nil),
 		settings: LocalAISettings{Enabled: true, Provider: ProviderClaude, Model: "synthetic-model"}, askModel: model,
 	}
 	c := NewClient(&testData{}).WithLocalAI(controller)

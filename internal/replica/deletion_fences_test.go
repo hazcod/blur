@@ -9,6 +9,7 @@ import (
 
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type deletionAfterImportPreflight struct {
@@ -36,7 +37,7 @@ func TestImporterSkipsDeletionCommittedAfterItsPreflight(t *testing.T) {
 	for _, note := range []bool{false, true} {
 		t.Run(fmt.Sprint("note=", note), func(t *testing.T) {
 			ctx := context.Background()
-			folder, key := t.TempDir(), testKey(t, "fenced import")
+			folder, key := testdir.Private(t), testKey(t, "fenced import")
 			a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 			base := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
 			app, domain := "reader.app", "example.com"
@@ -71,7 +72,7 @@ func TestImporterSkipsDeletionCommittedAfterItsPreflight(t *testing.T) {
 
 func TestLateRelayedDeletionExportsDespiteEarlierOriginalTimestamp(t *testing.T) {
 	ctx := context.Background()
-	folder, key := t.TempDir(), testKey(t, "late deletion")
+	folder, key := testdir.Private(t), testKey(t, "late deletion")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	base := time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
 	for i, at := range []time.Time{base.Add(2 * time.Hour), base.Add(time.Hour)} {
@@ -94,7 +95,7 @@ func TestLateRelayedDeletionExportsDespiteEarlierOriginalTimestamp(t *testing.T)
 
 func TestOlderRelayedDeletionPreservesGenuinelyNewerCapture(t *testing.T) {
 	ctx := context.Background()
-	folder, key := t.TempDir(), testKey(t, "newer capture")
+	folder, key := testdir.Private(t), testKey(t, "newer capture")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	base := time.Now().UTC().Add(-3 * time.Hour)
 	id := observe(t, b, "A genuine later visit", base.Add(2*time.Hour))
@@ -114,7 +115,7 @@ func TestOlderRelayedDeletionPreservesGenuinelyNewerCapture(t *testing.T) {
 
 func TestSkippedImportDoesNotSuppressLaterLocalRecaptureExport(t *testing.T) {
 	ctx := context.Background()
-	folder, key := t.TempDir(), testKey(t, "recapture origin")
+	folder, key := testdir.Private(t), testKey(t, "recapture origin")
 	a, b, c := newDevice(t, folder, key), newDevice(t, folder, key), newDevice(t, folder, key)
 	base := time.Now().UTC().Add(-3 * time.Hour)
 	id := observe(t, a, "Memory later captured again", base)
@@ -158,7 +159,7 @@ func TestImporterRecoversCommittedErasureBeforeFirstStoreOperation(t *testing.T)
 	for _, tombstone := range []bool{false, true} {
 		t.Run(fmt.Sprint("tombstone=", tombstone), func(t *testing.T) {
 			ctx := context.Background()
-			folder, key := t.TempDir(), testKey(t, "erasure recovery")
+			folder, key := testdir.Private(t), testKey(t, "erasure recovery")
 			a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 			base := time.Now().UTC().Add(-time.Hour)
 			old := publishConsentTestCapture(t, b)
@@ -207,7 +208,7 @@ func TestRunnerDrainsPagedDeletionChangesWithoutWaitingForNextInterval(t *testin
 	for _, mode := range []string{"Sync", "FlushNow"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			folder, key := t.TempDir(), testKey(t, "paged runner")
+			folder, key := testdir.Private(t), testKey(t, "paged runner")
 			a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 			at := time.Now().UTC().Add(-time.Hour)
 			for i := 0; i < durable.MaxDeletionChangePage+1; i++ {

@@ -13,6 +13,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type captureWakeLibrarySources struct {
@@ -75,7 +76,7 @@ func waitLibraryCaptureCheck(t *testing.T, worker *enrich.Service, sources *capt
 
 func TestLibraryCaptureRetryTimerDoesNotRepairCompletedHistory(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestLibraryCaptureRetryTimerDoesNotRepairCompletedHistory(t *testing.T) {
 
 func TestLibraryCaptureWakeRetainsFailedAndConcurrentTailChecks(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +211,7 @@ func wakeLibraryCaptures(s *enrich.Service) {
 
 func TestLibraryCaptureWakePreservesCompletedDirectoriesAndDiscoversOnlyAppendedParts(t *testing.T) {
 	ctx := context.Background()
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

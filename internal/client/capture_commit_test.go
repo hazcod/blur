@@ -13,6 +13,7 @@ import (
 	"github.com/hazcod/blur/internal/preferences"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type nativePolicyStore struct{ writes, visits, segments int }
@@ -42,7 +43,7 @@ func (s *nativePolicyStore) PutObservation(context.Context, capture.SanitizedObs
 
 func TestNativeCaptureOriginKeepsPolicyGateAndReceipt(t *testing.T) {
 	ctx := context.Background()
-	prefs, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+	prefs, err := preferences.NewStore(filepath.Join(testdir.Private(t), "preferences.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func (s *nativePolicyStore) PutActivitySegment(context.Context, activity.Segment
 func TestNativeCaptureCommitRechecksLatestPreferencesForEveryWrite(t *testing.T) {
 	for _, mode := range []string{"disabled", "app", "domain", "default-disabled", "unknown-domain"} {
 		t.Run(mode, func(t *testing.T) {
-			prefs, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+			prefs, err := preferences.NewStore(filepath.Join(testdir.Private(t), "preferences.json"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -178,7 +179,7 @@ func (s *blockingNativePolicyStore) PutObservationAt(ctx context.Context, _ capt
 }
 func TestNativeCaptureCommitLinearizesPreferenceSaveWithWrite(t *testing.T) {
 	ctx := context.Background()
-	prefs, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+	prefs, err := preferences.NewStore(filepath.Join(testdir.Private(t), "preferences.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +223,7 @@ func TestNativeCaptureCommitLinearizesPreferenceSaveWithWrite(t *testing.T) {
 }
 
 func TestNativeVisualAcquisitionLinearizesPreferenceSaveAndHonorsCancellation(t *testing.T) {
-	prefs, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+	prefs, err := preferences.NewStore(filepath.Join(testdir.Private(t), "preferences.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +286,7 @@ func TestNativeCaptureDoesNotBypassWrappedAcquisition(t *testing.T) {
 	}
 }
 func TestNativeCaptureForwardsDirectStoreSnapshotClock(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +300,7 @@ func TestNativeCaptureForwardsDirectStoreSnapshotClock(t *testing.T) {
 
 func TestNativePendingActivityCommitRechecksCapturePolicy(t *testing.T) {
 	ctx := context.Background()
-	prefs, err := preferences.NewStore(filepath.Join(t.TempDir(), "preferences.json"))
+	prefs, err := preferences.NewStore(filepath.Join(testdir.Private(t), "preferences.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +309,7 @@ func TestNativePendingActivityCommitRechecksCapturePolicy(t *testing.T) {
 	if err := prefs.Save(ctx, config); err != nil {
 		t.Fatal(err)
 	}
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

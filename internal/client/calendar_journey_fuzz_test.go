@@ -14,6 +14,7 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // FuzzCalendarRecallLifecycle varies the period, source identity, app, facts,
@@ -45,7 +46,7 @@ func FuzzCalendarRecallLifecycle(f *testing.F) {
 			first = time.Date(year, month, 2+int(seed[0]%4), 10, 0, 0, 0, time.UTC)
 			last = time.Date(year, month, 24+int(seed[1]%4), 10, 0, 0, 0, time.UTC)
 		}
-		ctx, path, key := context.Background(), filepath.Join(t.TempDir(), "calendar.db"), securestore.OfflineFixtureKey()
+		ctx, path, key := context.Background(), filepath.Join(testdir.Private(t), "calendar.db"), securestore.OfflineFixtureKey()
 		var store *durable.Store
 		var client *Client
 		open := func(mode durable.OpenMode) {

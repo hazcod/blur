@@ -20,6 +20,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type multipartAnswerGenerator struct{ id string }
@@ -65,7 +66,7 @@ func (g *wholeDocumentIntegrationGenerator) Generate(_ context.Context, packed a
 
 func TestNativeMultipartTailReachesPublicSearchAndAskThenWholeSourceDeletion(t *testing.T) {
 	ctx := context.Background()
-	directory := t.TempDir()
+	directory := testdir.Private(t)
 	path := filepath.Join(directory, "memory.db")
 	key := securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
@@ -255,7 +256,7 @@ func TestNativeMultipartTailReachesPublicSearchAndAskThenWholeSourceDeletion(t *
 
 func TestNativeMultipartAcquiredRevisitReachesLiveRecapAfterDeletion(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	store, err := durable.OpenDurable(filepath.Join(dir, "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

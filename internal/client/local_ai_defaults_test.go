@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestUnconfiguredLocalAIUsesPlatformDefaultsWithoutWriting(t *testing.T) {
@@ -23,7 +25,7 @@ func TestUnconfiguredLocalAIUsesPlatformDefaultsWithoutWriting(t *testing.T) {
 		{name: "empty object", data: `{}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "local-ai.json")
+			path := filepath.Join(testdir.Private(t), "local-ai.json")
 			if test.data != "" {
 				if err := writePrivateSettingsFixture(path, []byte(test.data)); err != nil {
 					t.Fatal(err)
@@ -45,7 +47,7 @@ func TestUnconfiguredLocalAIUsesPlatformDefaultsWithoutWriting(t *testing.T) {
 }
 
 func TestLocalAIBackgroundReconfigurationPreservesOtherExplicitPause(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "local-ai.json")
+	path := filepath.Join(testdir.Private(t), "local-ai.json")
 	controller := &localAIController{path: path, settings: LocalAISettings{Enabled: true, Provider: ProviderApple, Model: AppleSystemModel}}
 	if err := controller.SetBackgroundSummaries(context.Background(), true); err != nil {
 		t.Fatal(err)
@@ -67,7 +69,7 @@ func TestLocalAIBackgroundReconfigurationPreservesOtherExplicitPause(t *testing.
 }
 
 func TestLocalAIWriterPreservesExplicitBackgroundOffFields(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "local-ai.json")
+	path := filepath.Join(testdir.Private(t), "local-ai.json")
 	settings := LocalAISettings{Enabled: true, Provider: ProviderApple, Model: AppleSystemModel}
 	if err := writeLocalAISettings(path, settings); err != nil {
 		t.Fatal(err)
@@ -103,7 +105,7 @@ func TestLocalAIDefaultsPreserveSavedOffAndProviderChoices(t *testing.T) {
 		{name: "saved Ollama", data: `{"enabled":true,"endpoint":"http://127.0.0.1:11434","model":"fixture"}`, want: LocalAISettings{Enabled: true, Endpoint: "http://127.0.0.1:11434", Model: "fixture"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "local-ai.json")
+			path := filepath.Join(testdir.Private(t), "local-ai.json")
 			if err := writePrivateSettingsFixture(path, []byte(test.data)); err != nil {
 				t.Fatal(err)
 			}
@@ -117,7 +119,7 @@ func TestLocalAIDefaultsPreserveSavedOffAndProviderChoices(t *testing.T) {
 
 func TestLocalAIDefaultsDoNotRepairInvalidSettings(t *testing.T) {
 	for _, data := range []string{`null`, `{"enabled":true,"provider":"apple-foundation-models"}`, `{"enabled":true,"extra":true}`} {
-		path := filepath.Join(t.TempDir(), "local-ai.json")
+		path := filepath.Join(testdir.Private(t), "local-ai.json")
 		if err := writePrivateSettingsFixture(path, []byte(data)); err != nil {
 			t.Fatal(err)
 		}

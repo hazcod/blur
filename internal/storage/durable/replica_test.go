@@ -9,11 +9,12 @@ import (
 
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/securestore"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func openReplicaTestStore(t *testing.T) *Store {
 	t.Helper()
-	store, err := OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), CreateNew)
+	store, err := OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

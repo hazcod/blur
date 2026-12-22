@@ -17,6 +17,7 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type receiptDelayedExtractor struct {
@@ -48,7 +49,7 @@ func (g *receiptLibraryGenerator) unblock() { g.once.Do(func() { close(g.release
 
 func receiptLibraryFixture(t *testing.T) (*Client, *durable.Store, *receiptDelayedExtractor, *receiptLibraryGenerator, *enrich.Service) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	store, err := durable.OpenDurable(filepath.Join(dir, "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +176,7 @@ func (e *receiptDelayedExtractor) Extract(context.Context, capture.SanitizedObse
 }
 
 func TestDesktopNoteReceiptDoesNotWaitForOrDuplicateModelExtraction(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

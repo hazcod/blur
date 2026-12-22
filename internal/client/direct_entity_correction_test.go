@@ -19,6 +19,7 @@ import (
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 const directOriginalOwnership = "Mira owns the vendor contract renewal."
@@ -54,7 +55,7 @@ func TestDirectEntitySummaryHonorsSavedCorrectionOfflineAndApple(t *testing.T) {
 	for _, apple := range []bool{false, true} {
 		t.Run(map[bool]string{false: "offline", true: "apple"}[apple], func(t *testing.T) {
 			ctx := context.Background()
-			path := filepath.Join(t.TempDir(), "memory.db")
+			path := filepath.Join(testdir.Private(t), "memory.db")
 			key := securestore.OfflineFixtureKey()
 			store, err := durable.OpenDurable(path, key, durable.CreateNew)
 			if err != nil {

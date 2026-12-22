@@ -19,10 +19,11 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestLibraryCombinesManualAndAutomaticPagesWithoutLosingContinuation(t *testing.T) {
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func TestDerivedPublicationFenceRejectsResultsFromBeforeDeletion(t *testing.T) {
 }
 
 func TestInferredLibraryAnswersRetainContextAndCorrectionProvenance(t *testing.T) {
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +148,7 @@ func TestInferredLibraryAnswersRetainContextAndCorrectionProvenance(t *testing.T
 }
 
 func TestEntitySummaryHasOwnCitationAndRetainsEverySupportingSource(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestEntitySummaryHasOwnCitationAndRetainsEverySupportingSource(t *testing.T
 }
 
 func TestOrdinaryTopicQuestionRetrievesCurrentLibraryCorrection(t *testing.T) {
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +285,7 @@ func TestLocalAutomaticLibraryThroughEncryptedClient(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	path := filepath.Join(dir, "memory.db")
 	key := securestore.OfflineFixtureKey()
 	s, err := durable.OpenDurable(path, key, durable.CreateNew)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/hazcod/blur/internal/model/modeltest"
+	"github.com/hazcod/blur/internal/testdir"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,7 +22,7 @@ import (
 )
 
 func TestOpenLocalAppCreatesPrivateStoreAndReopensIt(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "Blur")
+	dir := filepath.Join(testdir.Private(t), "Blur")
 	secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 	app, err := openLocalAppAt(context.Background(), dir, secrets, rand.Reader)
 	if err != nil {
@@ -52,7 +53,7 @@ func TestOpenLocalAppCreatesPrivateStoreAndReopensIt(t *testing.T) {
 }
 
 func TestOpenLocalAppEnforcesSingleInstanceUntilClose(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "Blur")
+	dir := filepath.Join(testdir.Private(t), "Blur")
 	secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 	first, err := openLocalAppAt(context.Background(), dir, secrets, rand.Reader)
 	if err != nil {
@@ -81,7 +82,7 @@ func TestOpenLocalAppPreservesSafeKeychainFailureState(t *testing.T) {
 		values: make(map[string][]byte),
 		getErr: &platform.SecretStoreError{State: platform.SecretLocked},
 	}
-	_, err := openLocalAppAt(context.Background(), filepath.Join(t.TempDir(), "Blur"), secrets, rand.Reader)
+	_, err := openLocalAppAt(context.Background(), filepath.Join(testdir.Private(t), "Blur"), secrets, rand.Reader)
 	var state *platform.SecretStoreError
 	if !errors.As(err, &state) || state.State != platform.SecretLocked {
 		t.Fatalf("startup error = %v, want safe Keychain state locked", err)
@@ -91,7 +92,7 @@ func TestOpenLocalAppPreservesSafeKeychainFailureState(t *testing.T) {
 func TestStartupDiagnosticIdentifiesTheFailingStorageBoundary(t *testing.T) {
 	for _, stage := range []string{"storage_directory", "database_probe", "encryption_key"} {
 		t.Run(stage, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), "Blur")
+			dir := filepath.Join(testdir.Private(t), "Blur")
 			secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 			switch stage {
 			case "storage_directory":
@@ -129,7 +130,7 @@ func TestStartupDiagnosticIdentifiesTheFailingStorageBoundary(t *testing.T) {
 }
 
 func TestOpenLocalAppReportsCorruptStoreWithoutRewritingIt(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "Blur")
+	dir := filepath.Join(testdir.Private(t), "Blur")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +171,7 @@ func TestLocalAIIsOptInAndPersistsAcrossAppRestart(t *testing.T) {
 	})))
 	defer server.Close()
 
-	dir := filepath.Join(t.TempDir(), "Blur")
+	dir := filepath.Join(testdir.Private(t), "Blur")
 	secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 	app, err := openLocalAppAt(context.Background(), dir, secrets, rand.Reader)
 	if err != nil {
@@ -243,7 +244,7 @@ func TestOpenAICompatibleProviderStoresCredentialOnlyInOSSecretStore(t *testing.
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"proposals\":[]}"}}]}`))
 	}))
 	defer server.Close()
-	dir := filepath.Join(t.TempDir(), "Blur")
+	dir := filepath.Join(testdir.Private(t), "Blur")
 	secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 	app, err := openLocalAppAt(context.Background(), dir, secrets, rand.Reader)
 	if err != nil {
@@ -305,7 +306,7 @@ func TestOpenAICompatibleProviderStoresCredentialOnlyInOSSecretStore(t *testing.
 }
 
 func TestBootstrappedTodayBuildsAndPersistsActivityRecap(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "Blur")
+	dir := filepath.Join(testdir.Private(t), "Blur")
 	secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 	app, err := openLocalAppAt(context.Background(), dir, secrets, rand.Reader)
 	if err != nil {
@@ -340,7 +341,7 @@ func TestBootstrappedTodayBuildsAndPersistsActivityRecap(t *testing.T) {
 }
 
 func TestOpenLocalAppNeverReplacesMissingKeyForExistingStore(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "Blur")
+	dir := filepath.Join(testdir.Private(t), "Blur")
 	secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 	app, err := openLocalAppAt(context.Background(), dir, secrets, rand.Reader)
 	if err != nil {
@@ -360,7 +361,7 @@ func TestOpenLocalAppNeverReplacesMissingKeyForExistingStore(t *testing.T) {
 }
 
 func TestOpenLocalAppDoesNotFollowStoreSymlink(t *testing.T) {
-	root := t.TempDir()
+	root := testdir.Private(t)
 	dir := filepath.Join(root, "Blur")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -418,7 +419,7 @@ func (s *bootstrapSecrets) Delete(_ context.Context, name string) error {
 }
 
 func TestLocalAppCloseThenClientOperationsFailPromptly(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "Blur")
+	dir := filepath.Join(testdir.Private(t), "Blur")
 	app, err := openLocalAppAt(context.Background(), dir, &bootstrapSecrets{values: make(map[string][]byte)}, rand.Reader)
 	if err != nil {
 		t.Fatal(err)

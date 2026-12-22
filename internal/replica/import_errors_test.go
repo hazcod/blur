@@ -9,6 +9,7 @@ import (
 
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type conflictCaptureImport struct{ *durable.Store }
@@ -18,7 +19,7 @@ func (s *conflictCaptureImport) ApplyReplicaCapturePart(context.Context, capture
 }
 
 func TestImporterPreservesBothAuthenticationAndApplicationFailures(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "mixed import failures")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "mixed import failures")
 	good, corrupt, target := newDevice(t, folder, key), newDevice(t, folder, key), newDevice(t, folder, key)
 	for _, source := range []*device{good, corrupt} {
 		publishConsentTestCapture(t, source)
@@ -49,7 +50,7 @@ func TestImporterPreservesBothAuthenticationAndApplicationFailures(t *testing.T)
 }
 
 func TestImporterDoesNotMisreportCaptureConflictAsWrongPassphrase(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "capture conflict")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "capture conflict")
 	source, target := newDevice(t, folder, key), newDevice(t, folder, key)
 	publishConsentTestCapture(t, source)
 	if err := source.state.Update(func(s *State) { s.CaptureSyncEnabled = true }); err != nil {

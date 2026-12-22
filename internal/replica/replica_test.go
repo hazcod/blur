@@ -16,6 +16,7 @@ import (
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type device struct {
@@ -44,12 +45,12 @@ func pbkdf2ForTest(pass string) ([]byte, error) {
 
 func newDevice(t *testing.T, folder string, key []byte) *device {
 	t.Helper()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	state, err := OpenState(filepath.Join(t.TempDir(), "replica", "state.json"))
+	state, err := OpenState(filepath.Join(testdir.Private(t), "replica", "state.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func has(t *testing.T, d *device, id string) bool {
 
 func TestRoundTripObservationsAndDeletionPropagate(t *testing.T) {
 	ctx := context.Background()
-	folder := t.TempDir()
+	folder := testdir.Private(t)
 	key := testKey(t, "correct horse")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
@@ -187,7 +188,7 @@ func TestCaptureSidecarSegmentIsVersionedAndCarriesOriginIdentity(t *testing.T) 
 
 func TestPublishedMultipartCaptureSyncsWithPublicationAndDeletion(t *testing.T) {
 	ctx := context.Background()
-	folder, key := t.TempDir(), testKey(t, "capture sidecar roundtrip")
+	folder, key := testdir.Private(t), testKey(t, "capture sidecar roundtrip")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	for _, d := range []*device{a, b} {
 		if err := d.state.Update(func(s *State) { s.CaptureSyncEnabled = true }); err != nil {
@@ -312,7 +313,7 @@ func (s *failCaptureExportAck) AcknowledgeReplicaCaptureExport(ctx context.Conte
 }
 
 func TestCaptureSidecarReplayRetainsExactPublishedBytesUntilReceiptCommits(t *testing.T) {
-	ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "capture sidecar replay")
+	ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "capture sidecar replay")
 	a := newDevice(t, folder, key)
 	if err := a.state.Update(func(s *State) { s.CaptureSyncEnabled = true }); err != nil {
 		t.Fatal(err)
@@ -384,7 +385,7 @@ func TestCaptureSidecarReplayRetainsExactPublishedBytesUntilReceiptCommits(t *te
 
 func TestReplayIsIdempotent(t *testing.T) {
 	ctx := context.Background()
-	folder := t.TempDir()
+	folder := testdir.Private(t)
 	key := testKey(t, "pw")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	observe(t, a, "one", time.Now().UTC().Add(-time.Hour))
@@ -412,7 +413,7 @@ func TestReplayIsIdempotent(t *testing.T) {
 
 func TestTamperedAndWrongKeyRejected(t *testing.T) {
 	ctx := context.Background()
-	folder := t.TempDir()
+	folder := testdir.Private(t)
 	a := newDevice(t, folder, testKey(t, "right"))
 	wrong := newDevice(t, folder, testKey(t, "wrong"))
 	observe(t, a, "secret thing", time.Now().UTC().Add(-time.Hour))
@@ -456,7 +457,7 @@ func TestTamperedAndWrongKeyRejected(t *testing.T) {
 
 func TestPlaceholdersAndOwnFolderSkipped(t *testing.T) {
 	ctx := context.Background()
-	folder := t.TempDir()
+	folder := testdir.Private(t)
 	key := testKey(t, "pw")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	observe(t, a, "text", time.Now().UTC().Add(-time.Hour))
@@ -513,7 +514,7 @@ func TestTombstoneRecordsRoundTrip(t *testing.T) {
 
 func TestFlushSkippedWhileMemoryChanging(t *testing.T) {
 	ctx := context.Background()
-	folder := t.TempDir()
+	folder := testdir.Private(t)
 	a := newDevice(t, folder, testKey(t, "pw"))
 	observe(t, a, "text", time.Now().UTC().Add(-time.Hour))
 	a.w.Fence = func() (func() bool, bool) { return func() bool { return false }, false }
@@ -531,7 +532,7 @@ func TestFlushSkippedWhileMemoryChanging(t *testing.T) {
 }
 
 func TestRootSaltAndKeyDerivation(t *testing.T) {
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	root, err := LoadOrCreateRoot(dir)
 	if err != nil || len(root.Salt) != SaltSize {
 		t.Fatalf("root = %+v, %v", root, err)
@@ -549,7 +550,7 @@ func TestRootSaltAndKeyDerivation(t *testing.T) {
 	if !bytes.Equal(k1, k2) || bytes.Equal(k1, k3) {
 		t.Fatal("derivation is not deterministic or not passphrase-sensitive")
 	}
-	other := t.TempDir()
+	other := testdir.Private(t)
 	if err := os.WriteFile(filepath.Join(other, ".blur-replica.json.icloud"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +561,7 @@ func TestRootSaltAndKeyDerivation(t *testing.T) {
 
 func TestImportedContentIsNotReExported(t *testing.T) {
 	ctx := context.Background()
-	folder := t.TempDir()
+	folder := testdir.Private(t)
 	key := testKey(t, "correct horse")
 	a, b := newDevice(t, folder, key), newDevice(t, folder, key)
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)

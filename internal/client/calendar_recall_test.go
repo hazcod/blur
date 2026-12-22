@@ -12,11 +12,12 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestAppointmentRecallUsesEventDateWithoutChangingCaptureProvenance(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "fixture.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "fixture.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestAppointmentRecallUsesEventDateWithoutChangingCaptureProvenance(t *testi
 
 func TestEventDateFollowupsKeepNumericTopicAndOriginalProvenance(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "fixture.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "fixture.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

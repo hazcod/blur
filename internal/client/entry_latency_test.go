@@ -22,6 +22,7 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestClearQuickQuestionsSkipIntentModel(t *testing.T) {
@@ -31,7 +32,7 @@ func TestClearQuickQuestionsSkipIntentModel(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"done": true, "message": map[string]string{"content": `{"kind":"clarify","text":"Unexpected intent inference"}`}})
 	})))
 	defer server.Close()
-	controller := newLocalAIController(filepath.Join(t.TempDir(), "ai.json"), notes.NewService(nil, nil, nil))
+	controller := newLocalAIController(filepath.Join(testdir.Private(t), "ai.json"), notes.NewService(nil, nil, nil))
 	c := NewClient(nil).WithLocalAI(controller)
 	defer c.Close()
 	defer controller.Close()
@@ -101,7 +102,7 @@ func TestLocalQuickQuestionUsesOneModelRequest(t *testing.T) {
 		t.Logf("provider HTTP %s generation=%d duration=%s", r.URL.Path, generation, time.Since(started))
 	}))
 	defer server.Close()
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	store, err := durable.OpenDurable(filepath.Join(dir, "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestBootstrapLockSerializesAndHonorsCancellation(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "Blur")
+	dir := filepath.Join(testdir.Private(t), "Blur")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +51,7 @@ func TestBootstrapLockExcludesAnotherProcess(t *testing.T) {
 		}
 		os.Exit(18)
 	}
-	dir := filepath.Join(t.TempDir(), "Blur")
+	dir := filepath.Join(testdir.Private(t), "Blur")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

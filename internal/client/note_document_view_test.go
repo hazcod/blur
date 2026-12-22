@@ -12,6 +12,7 @@ import (
 	"github.com/golang-gui/goui/gui"
 	"github.com/golang-gui/goui/platform/events"
 	"github.com/hazcod/blur/internal/deletion"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestNoteEditorReportsSuggestionCapacityWithoutLosingText(t *testing.T) {
@@ -241,7 +242,7 @@ func TestNoteDocumentCopyAndExportUseOnlyCommittedMarkdown(t *testing.T) {
 	d.openNoteDocument(document.SourceID)
 	finishNoteDocumentWork(t, app, d)
 	var copied, filename string
-	path := filepath.Join(t.TempDir(), "export.md")
+	path := filepath.Join(testdir.Private(t), "export.md")
 	d.noteUI.copyText = func(text string) error { copied = text; return nil }
 	d.noteUI.chooseExport = func(name string) (string, error) { filename = name; return path, nil }
 	_, editor, buttons := mountedNoteEditor(t, d)
@@ -340,7 +341,7 @@ func TestNoteDocumentExportRechecksAfterNativeDestinationChoice(t *testing.T) {
 	c.SetMemoryInvalidator(d.invalidateMemoryViews)
 	d.openNoteDocument(document.SourceID)
 	finishNoteDocumentWork(t, app, d)
-	path := filepath.Join(t.TempDir(), "blocked.md")
+	path := filepath.Join(testdir.Private(t), "blocked.md")
 	d.noteUI.chooseExport = func(string) (string, error) { c.NotifyMemoryChanging(); c.NotifyMemoryStable(); return path, nil }
 	d.exportNoteDocumentMarkdown()
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -396,7 +397,7 @@ func TestNoteDocumentSlowExportStageAllowsMemoryAdmissionAndDeletion(t *testing.
 	installNoteDocumentTestInvalidator(c, app, d)
 	d.openNoteDocument(document.SourceID)
 	finishNoteDocumentWork(t, app, d)
-	path := filepath.Join(t.TempDir(), "existing.md")
+	path := filepath.Join(testdir.Private(t), "existing.md")
 	if err := os.WriteFile(path, []byte("Keep existing export"), 0600); err != nil {
 		t.Fatal(err)
 	}

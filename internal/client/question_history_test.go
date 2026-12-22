@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type questionFixture struct {
@@ -24,7 +25,7 @@ type questionFixture struct {
 
 func newQuestionFixture(t *testing.T) *questionFixture {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "blur.db")
+	path := filepath.Join(testdir.Private(t), "blur.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

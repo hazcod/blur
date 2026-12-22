@@ -11,6 +11,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/semantic"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type countedSemanticCheckpoints struct {
@@ -87,7 +88,7 @@ func TestSemanticPageCheckpointFailureReusesCommittedDocuments(t *testing.T) {
 func TestSemanticPageCheckpointCancellationReusesCommittedDocumentAfterReopen(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	key := securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {

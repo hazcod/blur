@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // FuzzMultiAgentTextRecall mutates a small real encrypted history at runtime.
@@ -52,7 +53,7 @@ func FuzzMultiAgentTextRecall(f *testing.F) {
 		rotation := int(parameters.next()) % count
 		now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 		ctx := context.Background()
-		path, key := filepath.Join(t.TempDir(), "text-agents.db"), securestore.OfflineFixtureKey()
+		path, key := filepath.Join(testdir.Private(t), "text-agents.db"), securestore.OfflineFixtureKey()
 		var store *durable.Store
 		var client *Client
 		open := func(mode durable.OpenMode) {

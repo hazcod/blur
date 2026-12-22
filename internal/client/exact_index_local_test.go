@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // Synthetic content, temporary encrypted data/settings and a verified local
@@ -22,7 +23,7 @@ func TestLocalAskFindsFactAtEndOfLargePage(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	directory := t.TempDir()
+	directory := testdir.Private(t)
 	store, err := durable.OpenDurable(filepath.Join(directory, "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

@@ -15,11 +15,12 @@ import (
 	"github.com/hazcod/blur/internal/replica"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func syncRecoveryFixture(t *testing.T) (*replicaService, *Client, *durable.Store, string, []byte) {
 	t.Helper()
-	directory := t.TempDir()
+	directory := testdir.Private(t)
 	store, err := durable.OpenDurable(filepath.Join(directory, "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +69,7 @@ func putSyncFixture(t *testing.T, store *durable.Store, text string) string {
 func TestSyncFolderReturnPreservesOldSegmentsAndStartsContiguousWriter(t *testing.T) {
 	ctx := context.Background()
 	s, _, store, _, key := syncRecoveryFixture(t)
-	a, b := t.TempDir(), t.TempDir()
+	a, b := testdir.Private(t), testdir.Private(t)
 	configureSyncFixture(t, s, a, key)
 	putSyncFixture(t, store, "initial source before folder switch")
 	if err := s.runner.FlushNow(ctx); err != nil {
@@ -116,7 +117,7 @@ func TestSyncFolderReturnPreservesOldSegmentsAndStartsContiguousWriter(t *testin
 
 func TestFullCaptureConsentDefaultsOffAndResetsForNewFolder(t *testing.T) {
 	s, _, _, directory, key := syncRecoveryFixture(t)
-	configureSyncFixture(t, s, t.TempDir(), key)
+	configureSyncFixture(t, s, testdir.Private(t), key)
 	if s.state.Get().CaptureSyncEnabled {
 		t.Fatal("existing sync implicitly enabled full-capture export")
 	}
@@ -127,7 +128,7 @@ func TestFullCaptureConsentDefaultsOffAndResetsForNewFolder(t *testing.T) {
 	if err != nil || !reopened.Get().CaptureSyncEnabled {
 		t.Fatalf("capture consent did not survive reopen: %v", err)
 	}
-	if err := s.setFolder(t.TempDir(), nil); err != nil {
+	if err := s.setFolder(testdir.Private(t), nil); err != nil {
 		t.Fatal(err)
 	}
 	if s.state.Get().CaptureSyncEnabled {
@@ -137,7 +138,7 @@ func TestFullCaptureConsentDefaultsOffAndResetsForNewFolder(t *testing.T) {
 
 func TestChangingSyncFolderResetsCaptureHistory(t *testing.T) {
 	s, _, _, _, key := syncRecoveryFixture(t)
-	configureSyncFixture(t, s, t.TempDir(), key)
+	configureSyncFixture(t, s, testdir.Private(t), key)
 	if err := s.state.Update(func(st *replica.State) {
 		st.CaptureSyncEnabled = true
 		st.CaptureLastSeq = 9
@@ -146,7 +147,7 @@ func TestChangingSyncFolderResetsCaptureHistory(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.setFolder(t.TempDir(), nil); err != nil {
+	if err := s.setFolder(testdir.Private(t), nil); err != nil {
 		t.Fatal(err)
 	}
 	st := s.state.Get()
@@ -158,7 +159,7 @@ func TestChangingSyncFolderResetsCaptureHistory(t *testing.T) {
 func TestChangingSyncFolderStartsCaptureSequenceAtOne(t *testing.T) {
 	ctx := context.Background()
 	s, _, store, _, key := syncRecoveryFixture(t)
-	firstFolder, secondFolder := t.TempDir(), t.TempDir()
+	firstFolder, secondFolder := testdir.Private(t), testdir.Private(t)
 	configureSyncFixture(t, s, firstFolder, key)
 	if err := s.setCaptureSyncEnabled(true); err != nil {
 		t.Fatal(err)
@@ -223,7 +224,7 @@ func TestChangingSyncFolderStartsCaptureSequenceAtOne(t *testing.T) {
 func TestNativeDeletionClearsSealedPendingEvenWhenSyncDisabled(t *testing.T) {
 	ctx := context.Background()
 	s, c, store, directory, key := syncRecoveryFixture(t)
-	folder := t.TempDir()
+	folder := testdir.Private(t)
 	configureSyncFixture(t, s, folder, key)
 	source := putSyncFixture(t, store, "private source in pending sync work")
 	checks := 0
@@ -266,7 +267,7 @@ func (s *clientBlockedSyncExport) ExportReplicaObservations(ctx context.Context,
 func TestTurnOffCancelsNativeInflightExport(t *testing.T) {
 	ctx := context.Background()
 	s, _, store, _, key := syncRecoveryFixture(t)
-	folder := t.TempDir()
+	folder := testdir.Private(t)
 	configureSyncFixture(t, s, folder, key)
 	putSyncFixture(t, store, "private source when Turn off succeeds")
 	blocked := &clientBlockedSyncExport{Store: store, started: make(chan struct{})}

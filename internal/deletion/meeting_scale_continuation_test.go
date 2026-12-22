@@ -10,6 +10,7 @@ import (
 	"github.com/hazcod/blur/internal/meetings"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // The page adapter isolates the service's preparation loop. Actual encrypted
@@ -52,7 +53,7 @@ func (s *pagedMeetingErasureStore) DeleteMeeting(context.Context, string) error 
 }
 
 func TestMeetingDeletionPreparesEveryAcceptedRowBeyondLegacySessionBudget(t *testing.T) {
-	base, err := durable.OpenDurable(filepath.Join(t.TempDir(), "erase.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	base, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "erase.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

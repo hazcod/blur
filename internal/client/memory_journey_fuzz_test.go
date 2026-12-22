@@ -24,6 +24,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/tasks"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // This is a stateful, coverage-guided campaign, not a generated utterance list.
@@ -56,7 +57,7 @@ func FuzzPersonalMemoryJourney(f *testing.F) {
 		t.Setenv("TZ", zone)
 		oracleZone := time.FixedZone("journey expected offset", offset)
 		ctx := context.Background()
-		path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+		path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 		now := time.Date(2026, 11, 21, 15, 30, 0, 0, time.UTC)
 		var s *durable.Store
 		var c *Client

@@ -9,6 +9,7 @@ import (
 	"github.com/hazcod/blur/internal/knowledge/enrich"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type repairFailIdentityLibrary struct {
@@ -45,7 +46,7 @@ func TestManualLibraryRepairSurvivesCheckpointAdmissionFailure(t *testing.T) {
 	for _, stage := range []string{"read", "persist_reset"} {
 		t.Run(stage, func(t *testing.T) {
 			ctx := context.Background()
-			store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,7 +90,7 @@ func (g *repairFailIdentityLibrary) Identity(ctx context.Context) (string, error
 }
 func TestManualLibraryRepairSurvivesIdentityFailure(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

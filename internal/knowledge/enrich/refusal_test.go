@@ -21,6 +21,7 @@ import (
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type refusingLibraryGenerator struct {
@@ -57,7 +58,7 @@ func (g *refusingLibraryGenerator) Generate(ctx context.Context, input []derive.
 
 func TestRefusedLibrarySourceDoesNotBlockLaterSourcesOrRetryAfterReopen(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	key := securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
@@ -134,7 +135,7 @@ func TestRefusedLibrarySourceDoesNotBlockLaterSourcesOrRetryAfterReopen(t *testi
 
 func TestRefusedLibraryTailKeepsPrefixAndRawCaptureSearchAndAsk(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +177,7 @@ func TestRefusedLibraryTailKeepsPrefixAndRawCaptureSearchAndAsk(t *testing.T) {
 func TestCanceledDeletedOrPolicyClosedRefusalCannotPublishReceipt(t *testing.T) {
 	for _, operation := range []string{"cancel", "delete", "policy", "model-change", "invalidate"} {
 		t.Run(operation, func(t *testing.T) {
-			store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -226,7 +227,7 @@ func TestCanceledDeletedOrPolicyClosedRefusalCannotPublishReceipt(t *testing.T) 
 }
 
 func TestRefusalBudgetCheckpointPersistsPartialCoverage(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +273,7 @@ func TestRefusalBudgetCheckpointPersistsPartialCoverage(t *testing.T) {
 }
 
 func TestLibraryCloseJoinsLateRefusalWithoutPublishing(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

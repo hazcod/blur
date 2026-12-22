@@ -13,6 +13,7 @@ import (
 	"github.com/hazcod/blur/internal/profile"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // Synthetic authored records only; this never opens the user's store or
@@ -23,7 +24,7 @@ func TestLocalExplicitFactsAndScopedWritingRules(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	store, err := durable.OpenDurable(filepath.Join(dir, "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

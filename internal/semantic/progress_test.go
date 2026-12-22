@@ -14,6 +14,7 @@ import (
 	"github.com/hazcod/blur/internal/semantic"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // A later timed-out batch must not make an earlier successful batch run again.
@@ -49,7 +50,7 @@ func semanticProgressText() string {
 
 func TestServiceEmbeddingProgressSurvivesRepeatedBatchDeadlinesAndEncryptedReopen(t *testing.T) {
 	ctx := context.Background()
-	directory := filepath.Join(t.TempDir(), "memory")
+	directory := filepath.Join(testdir.Private(t), "memory")
 	if err := bolt.CreatePrivateDirectory(directory); err != nil {
 		t.Fatal(err)
 	}

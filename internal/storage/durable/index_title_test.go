@@ -6,6 +6,7 @@ import (
 
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/search"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func titledIndexObservation(t *testing.T, app, domain, text, title string) capture.SanitizedObservation {
@@ -23,7 +24,7 @@ func exactTerm(t *testing.T, store *Store, term string) search.ExactPage {
 }
 
 func TestDurableIndexSearchesWindowTitleWithWeightTwo(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/title.db", durableTestKey(t, 0x61), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/title.db", durableTestKey(t, 0x61), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestDurableIndexSearchesWindowTitleWithWeightTwo(t *testing.T) {
 }
 
 func TestDurableIndexTitleReachesEngineSearchAndFoldsDiacritics(t *testing.T) {
-	store, err := OpenDurable(t.TempDir()+"/title-engine.db", durableTestKey(t, 0x62), CreateNew)
+	store, err := OpenDurable(testdir.Private(t)+"/title-engine.db", durableTestKey(t, 0x62), CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestDurableIndexTitleReachesEngineSearchAndFoldsDiacritics(t *testing.T) {
 }
 
 func TestDurableIndexTitleSurvivesReopen(t *testing.T) {
-	path := t.TempDir() + "/title-reopen.db"
+	path := testdir.Private(t) + "/title-reopen.db"
 	key := durableTestKey(t, 0x63)
 	store, err := OpenDurable(path, key, CreateNew)
 	if err != nil {
@@ -131,7 +132,7 @@ func TestDurableIndexTitleSurvivesReopen(t *testing.T) {
 // (pending), and the background indexer must then make titles and folded
 // tokens searchable, with no data lost or additional schema transition.
 func TestDurableIndexFormatBumpRebuildsThroughPendingBackfill(t *testing.T) {
-	path := t.TempDir() + "/previous-format.db"
+	path := testdir.Private(t) + "/previous-format.db"
 	key := durableTestKey(t, 0x64)
 	store, err := OpenDurable(path, key, CreateNew)
 	if err != nil {
@@ -221,7 +222,7 @@ func TestDurableIndexFormatBumpRebuildsThroughPendingBackfill(t *testing.T) {
 // A store whose capture-part index was marked at the previous content version
 // keeps opening while bounded background migration updates derived tokens.
 func TestCapturePartIndexMarkerFromPreviousFormatStillOpens(t *testing.T) {
-	path := t.TempDir() + "/capture-part-marker.db"
+	path := testdir.Private(t) + "/capture-part-marker.db"
 	key := durableTestKey(t, 0x65)
 	store, err := OpenDurable(path, key, CreateNew)
 	if err != nil {

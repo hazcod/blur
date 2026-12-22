@@ -13,13 +13,14 @@ import (
 	"github.com/hazcod/blur/internal/deletion"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestMultipartImportContinuesAfterStoreAndStateReopen(t *testing.T) {
 	ctx := context.Background()
-	folder, key := t.TempDir(), testKey(t, "restart multipart")
+	folder, key := testdir.Private(t), testKey(t, "restart multipart")
 	source, target := newDevice(t, folder, key), newDevice(t, folder, key)
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -126,9 +127,9 @@ func TestMultipartImportContinuesAfterStoreAndStateReopen(t *testing.T) {
 
 func TestMultipartImportRepairsPreviouslyLostStage(t *testing.T) {
 	ctx := context.Background()
-	folder, key := t.TempDir(), testKey(t, "restart multipart")
+	folder, key := testdir.Private(t), testKey(t, "restart multipart")
 	source, target := newDevice(t, folder, key), newDevice(t, folder, key)
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -238,9 +239,9 @@ func TestMultipartImportRepairsPreviouslyLostStage(t *testing.T) {
 
 func TestMultipartRepairFailsClosedWhenPrefixMissing(t *testing.T) {
 	ctx := context.Background()
-	folder, key := t.TempDir(), testKey(t, "restart multipart")
+	folder, key := testdir.Private(t), testKey(t, "restart multipart")
 	source, target := newDevice(t, folder, key), newDevice(t, folder, key)
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -355,9 +356,9 @@ func TestMultipartRepairFailsClosedWhenPrefixMissing(t *testing.T) {
 
 func TestMultipartRepairRejectsTamperedAcknowledgedPrefix(t *testing.T) {
 	ctx := context.Background()
-	folder, key := t.TempDir(), testKey(t, "restart multipart")
+	folder, key := testdir.Private(t), testKey(t, "restart multipart")
 	source, target := newDevice(t, folder, key), newDevice(t, folder, key)
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -478,9 +479,9 @@ func TestMultipartRepairRejectsTamperedAcknowledgedPrefix(t *testing.T) {
 
 func TestMultipartRepairRejectsOtherDevicePrefix(t *testing.T) {
 	ctx := context.Background()
-	folder, key := t.TempDir(), testKey(t, "restart multipart")
+	folder, key := testdir.Private(t), testKey(t, "restart multipart")
 	source, target := newDevice(t, folder, key), newDevice(t, folder, key)
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -609,9 +610,9 @@ func TestMultipartRepairRejectsOtherDevicePrefix(t *testing.T) {
 
 func TestMultipartRepairLargePrefixStaysWithinBudget(t *testing.T) {
 	ctx := context.Background()
-	folder, key := t.TempDir(), testKey(t, "restart multipart")
+	folder, key := testdir.Private(t), testKey(t, "restart multipart")
 	source, target := newDevice(t, folder, key), newDevice(t, folder, key)
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -742,9 +743,9 @@ func (s *replayDeletionStore) ApplyReplicaCapturePart(ctx context.Context, summa
 
 func TestMultipartRepairDeletionDuringReplayDoesNotResurrect(t *testing.T) {
 	ctx := context.Background()
-	folder, key := t.TempDir(), testKey(t, "restart multipart")
+	folder, key := testdir.Private(t), testKey(t, "restart multipart")
 	source, target := newDevice(t, folder, key), newDevice(t, folder, key)
-	path := filepath.Join(t.TempDir(), "memory.db")
+	path := filepath.Join(testdir.Private(t), "memory.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

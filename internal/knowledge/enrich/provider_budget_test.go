@@ -11,6 +11,7 @@ import (
 	"github.com/hazcod/blur/internal/power"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type runtimeGenerator struct {
@@ -34,7 +35,7 @@ func TestLibraryRuntimeCapacityDoesNotBecomePowerWork(t *testing.T) {
 		{"context overflow", 4000, power.Performance, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}

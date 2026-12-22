@@ -15,11 +15,12 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/tasks"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestChangedTaskTargetDoesNotBlockNewQuestionsOrAuthorizeStaleEdits(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +64,7 @@ func TestChangedTaskTargetDoesNotBlockNewQuestionsOrAuthorizeStaleEdits(t *testi
 func TestOfflineReminderFollowupReadsCurrentTaskWithInspectableEvidence(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,7 @@ func TestOfflineReminderFollowupReadsCurrentTaskWithInspectableEvidence(t *testi
 func TestEntryClarificationCreatesOneReminderAndFollowupsEditAndCancel(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestEntryClarificationCreatesOneReminderAndFollowupsEditAndCancel(t *testin
 func TestPersonalTaskEntryUsesAuthorizedDefaultAndSchedulesExactlyOneReminder(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +208,7 @@ func TestEntryWillNotGuessBetweenTasksOrActAfterMemoryDeletion(t *testing.T) {
 }
 
 func TestEntryNoteFenceRejectsPreDeletionSubmission(t *testing.T) {
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +236,7 @@ func TestMemoryInvalidationClearsEntryTargetsTranscriptAndSavedNoteHistory(t *te
 func TestRecurringEntryDateEditAsksBeforeRemovingRecurrence(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +269,7 @@ func TestRecurringEntryDateEditAsksBeforeRemovingRecurrence(t *testing.T) {
 
 func TestTaskDeletionCancelsReadersAndInvalidatesTaskEvidence(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

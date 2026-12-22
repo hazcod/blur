@@ -14,6 +14,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // The deterministic provider checks storage/queue coverage at scale, rather
@@ -21,7 +22,7 @@ import (
 func TestCompactionMegabyteCaptureVisitsEverySpanAcrossRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	s, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func fixtureConfig(t *testing.T) (string, string) {
 	t.Helper()
 	nonce := strings.Repeat("a", 32)
-	directory := filepath.Join(t.TempDir(), "blur-acceptance-fixture")
+	directory := filepath.Join(testdir.Private(t), "blur-acceptance-fixture")
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +47,7 @@ func TestAcceptanceConfigRejectsWrongMarkerOrUnsafeDirectory(t *testing.T) {
 				}
 				path := filepath.Join(directory, name)
 				if strings.HasSuffix(kind, "_symlink") {
-					if err := os.Symlink(t.TempDir(), path); err != nil {
+					if err := os.Symlink(testdir.Private(t), path); err != nil {
 						t.Fatal(err)
 					}
 				} else {

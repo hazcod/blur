@@ -15,6 +15,7 @@ import (
 	"github.com/hazcod/blur/internal/meetings"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // Missing archive windows, accepting a forged capture, replaying an erased
@@ -56,7 +57,7 @@ func FuzzVoiceArchiveRecall(f *testing.F) {
 		if wholeYear {
 			period = fmt.Sprint(year)
 		}
-		path, key := filepath.Join(t.TempDir(), "voice-history.db"), securestore.OfflineFixtureKey()
+		path, key := filepath.Join(testdir.Private(t), "voice-history.db"), securestore.OfflineFixtureKey()
 		s, err := durable.OpenDurable(path, key, durable.CreateNew)
 		if err != nil {
 			t.Fatal(err)

@@ -17,6 +17,7 @@ import (
 	"github.com/hazcod/blur/internal/power"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type compactingTestGenerator struct {
@@ -40,7 +41,7 @@ func (g *performanceCompactor) GenerateCompacted(ctx context.Context, in []deriv
 }
 func TestCompactionAdmitsPerformanceRequestsWithinProviderOutputCeiling(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func (g *admittedCompactor) GenerateCompacted(ctx context.Context, in []derive.E
 
 func TestCompactionShrinksRequestsInsteadOfDroppingDenseSourceTails(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +197,7 @@ func TestCompactionShrinksRequestsInsteadOfDroppingDenseSourceTails(t *testing.T
 
 func TestCompactionFailureDoesNotAdvanceCommittedSourcePrefix(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +245,7 @@ func (g *compactingTestGenerator) GenerateCompacted(ctx context.Context, in []de
 
 func TestQueuedCompactionCoversFullSourcesAcrossEncryptedReopen(t *testing.T) {
 	ctx := context.Background()
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	s, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

@@ -23,6 +23,7 @@ import (
 	"github.com/hazcod/blur/internal/semantic"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/tasks"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type singleSearchModel struct {
@@ -63,7 +64,7 @@ func (g *singleSearchModel) GenerateGeneralPrompt(ctx context.Context, system, u
 
 func singleSearchFixture(t *testing.T) (*Client, *durable.Store, string, *singleSearchModel) {
 	t.Helper()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -846,7 +847,7 @@ func TestSingleModelRecallHonorsDomainScopeAndCloudConsent(t *testing.T) {
 
 func TestSingleModelRecallPolicyChangeCancelsLateResult(t *testing.T) {
 	c, _, _, g := singleSearchFixture(t)
-	c.localAI.path = filepath.Join(t.TempDir(), "ai.json")
+	c.localAI.path = filepath.Join(testdir.Private(t), "ai.json")
 	started, release := make(chan context.Context, 1), make(chan struct{})
 	g.respond = func(ctx context.Context, _, _ string) (string, error) {
 		started <- ctx
@@ -910,7 +911,7 @@ func TestSingleModelTaskRecallUsesBoundedLiveTitleAndCurrentRevision(t *testing.
 }
 
 func TestSingleModelBootstrapLeavesLegacyEmbeddingSettingsUntouched(t *testing.T) {
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	path := filepath.Join(dir, "memory-index.json")
 	saved := []byte(`{"enabled":true,"endpoint":"http://127.0.0.1:11434","model":"embeddinggemma","dimensions":768}`)
 	if err := os.WriteFile(path, saved, 0600); err != nil {
@@ -952,7 +953,7 @@ func TestSingleModelExactSourceDoesNotGenerateForUnrelatedTasks(t *testing.T) {
 
 func TestSingleModelPolicyChangeCannotMissRecallRegistration(t *testing.T) {
 	c, _, _, g := singleSearchFixture(t)
-	c.localAI.path = filepath.Join(t.TempDir(), "ai.json")
+	c.localAI.path = filepath.Join(testdir.Private(t), "ai.json")
 	epoch, _ := c.BeginMemoryRead()
 	c.memoryChangeMu.Lock()
 	held := true
@@ -1097,7 +1098,7 @@ func (d *singleSearchHydrationPolicy) GetSourceEvidence(ctx context.Context, id 
 }
 func TestSingleModelSearchCannotPublishAfterPolicyChangeDuringFinalHydration(t *testing.T) {
 	c, s, _, g := singleSearchFixture(t)
-	c.localAI.path = filepath.Join(t.TempDir(), "ai.json")
+	c.localAI.path = filepath.Join(testdir.Private(t), "ai.json")
 	changed := false
 	spy := &singleSearchHydrationPolicy{Store: s, change: func() {
 		g.mu.Lock()

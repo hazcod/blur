@@ -13,6 +13,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func publishedLibraryCapture(t *testing.T, store *durable.Store, text string, indexed ...bool) capture.CaptureSummary {
@@ -74,7 +75,7 @@ func (s *changedCaptureCursorSources) ListCaptureEvidencePage(ctx context.Contex
 
 func TestLibraryChangedCaptureCursorPreservesLegacyDirectoryProgress(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,7 @@ func TestLibraryChangedCaptureCursorPreservesLegacyDirectoryProgress(t *testing.
 
 func TestLibraryDeclinedPartDoesNotBlockOtherPublishedParts(t *testing.T) {
 	ctx := context.Background()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func TestLibraryDeclinedPartDoesNotBlockOtherPublishedParts(t *testing.T) {
 }
 
 func TestLibraryWaitsForPublishedPartIndexWithoutClaimingCoverage(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +179,7 @@ func TestLibraryWaitsForPublishedPartIndexWithoutClaimingCoverage(t *testing.T) 
 }
 
 func TestLibraryOldCompletedCheckpointStillDiscoversPublishedParts(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +201,7 @@ func TestLibraryOldCompletedCheckpointStillDiscoversPublishedParts(t *testing.T)
 }
 
 func TestLibraryMultipartChunkBudgetResumesWithinPageAfterReopen(t *testing.T) {
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +261,7 @@ func TestLibraryMultipartChunkBudgetResumesWithinPageAfterReopen(t *testing.T) {
 }
 
 func TestLibraryDirectoryConsumesLegacyAndPublishedPartsAfterRestart(t *testing.T) {
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

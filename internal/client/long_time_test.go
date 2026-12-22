@@ -15,6 +15,7 @@ import (
 	"github.com/hazcod/blur/internal/localapi"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type longTimeProbe struct {
@@ -41,7 +42,7 @@ func (s *longTimeProbe) ListActivitySegmentsForDates(ctx context.Context, dates 
 func longTimeFixture(t *testing.T) (*Client, *longTimeProbe) {
 	t.Helper()
 	t.Setenv("TZ", "UTC")
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "time.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "time.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

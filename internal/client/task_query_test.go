@@ -12,11 +12,12 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/tasks"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestOfflineTaskQuestionsAndCompletionHistory(t *testing.T) {
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestTaskQueriesRespectNextReminderOrderAndDoNotStealRecall(t *testing.T) {
 func TestPersonalTaskAndDayQuestionsGetSourceBackedTaskContext(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func TestPersonalTaskAndDayQuestionsGetSourceBackedTaskContext(t *testing.T) {
 func TestTaskEvidenceIncludesObservedQueueTimeAndBindsReceiptSnapshot(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

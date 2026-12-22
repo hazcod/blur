@@ -13,11 +13,12 @@ import (
 	"github.com/hazcod/blur/internal/preferences"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestNativeCaptureCommitUsesEncryptedSearchableStoreWithoutPlaintext(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	path := filepath.Join(dir, "memory.db")
 	key := securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)

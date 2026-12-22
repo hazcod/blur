@@ -12,6 +12,7 @@ import (
 	"github.com/hazcod/blur/internal/assistant"
 	"github.com/hazcod/blur/internal/intent"
 	"github.com/hazcod/blur/internal/notes"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type entryAppleLatencyModel struct {
@@ -36,7 +37,7 @@ func TestLocalAppleEntryUnderstandingLatency(t *testing.T) {
 	if os.Getenv("BLUR_APPLE_MODEL_INTEGRATION") != "1" {
 		t.Skip("requires the installed Apple model and adjacent bundled helper")
 	}
-	controller := newLocalAIController(filepath.Join(t.TempDir(), "ai.json"), notes.NewService(nil, nil, nil))
+	controller := newLocalAIController(filepath.Join(testdir.Private(t), "ai.json"), notes.NewService(nil, nil, nil))
 	c := NewClient(nil).WithLocalAI(controller)
 	t.Cleanup(c.Close)
 	t.Cleanup(controller.Close)

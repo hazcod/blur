@@ -13,6 +13,7 @@ import (
 	"github.com/hazcod/blur/internal/semantic"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type captureWakeSemanticSources struct {
@@ -99,7 +100,7 @@ func waitSemanticCaptureCheck(t *testing.T, s *semantic.Service, sources *captur
 
 func TestSemanticCaptureWakePreservesDirectoriesAndStartupRepairsOfflineSources(t *testing.T) {
 	ctx := context.Background()
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	store, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

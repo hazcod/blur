@@ -18,6 +18,7 @@ import (
 	"github.com/hazcod/blur/internal/chronicle"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type recapSourceProbe struct {
@@ -54,7 +55,7 @@ func recapSourcesFixtureInZone(t *testing.T, zone string) (*Client, *recapSource
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "originals.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "originals.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/hazcod/blur/internal/knowledge"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // Keep the UI queue under the test's control while using the real Client and
@@ -36,7 +37,7 @@ func publishLibraryCallback(t *testing.T, app *libraryRefreshApp) {
 
 func libraryRefreshFixture(t *testing.T) (*desktop, *durable.Store, *libraryRefreshApp) {
 	t.Helper()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestLocalAppleDayRecapCoversMorningAndAfternoon(t *testing.T) {
@@ -23,7 +24,7 @@ func TestLocalAppleDayRecapCoversMorningAndAfternoon(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestLocalAppleDayRecapCoversMorningAndAfternoon(t *testing.T) {
 		}
 	}
 	noteService := notes.NewService(store, nil, nil)
-	controller := newLocalAIController(filepath.Join(t.TempDir(), "ai.json"), noteService)
+	controller := newLocalAIController(filepath.Join(testdir.Private(t), "ai.json"), noteService)
 	defer controller.Close()
 	c := NewClient(store).WithNotes(noteService).WithLocalAI(controller)
 	defer c.Close()
@@ -86,7 +87,7 @@ func TestLocalAppleSavedMemoryWithCapturePaused(t *testing.T) {
 	if err != nil || !status.Available {
 		t.Fatalf("Apple model not admitted: status=%+v err=%v", status, err)
 	}
-	dir := t.TempDir()
+	dir := testdir.Private(t)
 	store, err := durable.OpenDurable(filepath.Join(dir, "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +168,7 @@ func TestLocalAppleMixedExplicitAndImplicitNoteSuggestions(t *testing.T) {
 	if os.Getenv("BLUR_APPLE_MODEL_INTEGRATION") != "1" {
 		t.Skip("requires the installed Apple on-device model and adjacent helper")
 	}
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

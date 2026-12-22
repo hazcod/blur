@@ -11,13 +11,14 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // A length floor must not silently discard commands or statuses before the
 // encrypted sink, or lose them when the next foreground capture arrives.
 func TestShortTerminalCapturesPersistContinueAndReopen(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "short-terminal.db")
+	path := filepath.Join(testdir.Private(t), "short-terminal.db")
 	store, err := durable.OpenDurable(path, securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)

@@ -8,10 +8,11 @@ import (
 	"testing"
 
 	platformwindows "github.com/hazcod/blur/internal/platform/windows"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestWindowsModelSettingsRejectBroaderACLs(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "local-ai.json")
+	path := filepath.Join(testdir.Private(t), "local-ai.json")
 	if err := writeLocalAISettings(path, LocalAISettings{}); err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +24,7 @@ func TestWindowsModelSettingsRejectBroaderACLs(t *testing.T) {
 	if _, err := readLocalAISettings(path); !errors.Is(err, errLocalAISettings) {
 		t.Fatal("model settings accepted a broader ACL", err)
 	}
-	indexPath := filepath.Join(t.TempDir(), "memory-index.json")
+	indexPath := filepath.Join(testdir.Private(t), "memory-index.json")
 	if err := writeMemoryIndexSettings(indexPath, DefaultMemoryIndexSettings()); err != nil {
 		t.Fatal(err)
 	}

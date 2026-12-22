@@ -8,6 +8,7 @@ import (
 
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type familyCutoffRaceStore struct {
@@ -37,7 +38,7 @@ func TestImporterChecksExactFamilyCoverageAfterCutoffRace(t *testing.T) {
 	for _, retention := range []bool{false, true} {
 		for _, covered := range []bool{true, false} {
 			t.Run(map[bool]string{true: "retention", false: "family"}[retention]+"/"+map[bool]string{true: "covered", false: "newer_than_cutoff"}[covered], func(t *testing.T) {
-				ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "family cutoff race")
+				ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "family cutoff race")
 				source, target := newDevice(t, folder, key), newDevice(t, folder, key)
 				publishConsentTestCapture(t, source)
 				if err := source.state.Update(func(s *State) { s.CaptureSyncEnabled = true }); err != nil {

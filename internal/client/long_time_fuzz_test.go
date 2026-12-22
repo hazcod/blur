@@ -18,6 +18,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // Histories change the actual encrypted activity/source lifecycle. Expected
@@ -63,7 +64,7 @@ func FuzzLongTrackedTime(f *testing.F) {
 		if wholeYear {
 			period = fmt.Sprintf("in %d", year)
 		}
-		path := filepath.Join(t.TempDir(), "tracked-time.db")
+		path := filepath.Join(testdir.Private(t), "tracked-time.db")
 		key := securestore.OfflineFixtureKey()
 		s, err := durable.OpenDurable(path, key, durable.CreateNew)
 		if err != nil {

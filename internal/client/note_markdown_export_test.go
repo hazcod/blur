@@ -11,10 +11,11 @@ import (
 	"time"
 
 	"github.com/hazcod/blur/internal/notes"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 func TestMarkdownExportKeepsExactTextAndAtomicallyReplacesDestination(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "My note.md")
+	path := filepath.Join(testdir.Private(t), "My note.md")
 	if err := os.WriteFile(path, []byte("older export"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +153,7 @@ func TestSavedMemoryExportsAllNotesFromItsMarkdownAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := &meetingOperationTestApp{posted: make(chan func(), 8)}
-	destination := filepath.Join(t.TempDir(), "Blur Notes.zip")
+	destination := filepath.Join(testdir.Private(t), "Blur Notes.zip")
 	if err := os.WriteFile(destination, []byte("previous archive"), 0600); err != nil {
 		t.Fatal(err)
 	}

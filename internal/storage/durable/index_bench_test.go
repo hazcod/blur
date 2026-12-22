@@ -16,6 +16,7 @@ import (
 	"github.com/hazcod/blur/internal/search"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/physical/bolt"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 const durableScaleBenchOptIn = "BLUR_RUN_SCALE_BENCH"
@@ -31,7 +32,7 @@ func BenchmarkDurableExactIndexScale(b *testing.B) {
 	}
 	for _, size := range []int{100_000, 1_000_000} {
 		b.Run(fmt.Sprintf("records_%d", size), func(b *testing.B) {
-			path := filepath.Join(b.TempDir(), "scale.db")
+			path := filepath.Join(testdir.Private(b), "scale.db")
 			key, err := securestore.ResolveKey(context.Background(), &testKeyBackend{}, "durable-scale-benchmark", bytes.NewReader(bytes.Repeat([]byte{0x9d}, 32)))
 			if err != nil {
 				b.Fatal(err)
@@ -153,7 +154,7 @@ func BenchmarkDurableExactIndexRankedOverCap(b *testing.B) {
 	}
 	const ordinaryCount = 1_024
 	const rankedCount = 12
-	path := filepath.Join(b.TempDir(), "ranked.db")
+	path := filepath.Join(testdir.Private(b), "ranked.db")
 	key, err := securestore.ResolveKey(context.Background(), &testKeyBackend{}, "durable-ranked-benchmark", bytes.NewReader(bytes.Repeat([]byte{0x9c}, 32)))
 	if err != nil {
 		b.Fatal(err)
@@ -239,7 +240,7 @@ func BenchmarkDurableIndexPackedBranchSplitCascade(b *testing.B) {
 		b.Skip("set BLUR_RUN_BRANCH_CASCADE_BENCH=1 to measure a packed non-root branch split")
 	}
 	const samples = durableScaleQuerySamples
-	path := filepath.Join(b.TempDir(), "branch-cascade.db")
+	path := filepath.Join(testdir.Private(b), "branch-cascade.db")
 	key, err := securestore.ResolveKey(context.Background(), &testKeyBackend{}, "durable-branch-cascade-benchmark", bytes.NewReader(bytes.Repeat([]byte{0x9e}, 32)))
 	if err != nil {
 		b.Fatal(err)

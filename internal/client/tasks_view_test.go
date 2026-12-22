@@ -11,6 +11,7 @@ import (
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
 	"github.com/hazcod/blur/internal/tasks"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 // Replace only the GUI dispatcher. Client operations and encrypted storage are
@@ -34,7 +35,7 @@ func TestTaskPageClickCannotWriteAfterMemoryInvalidation(t *testing.T) {
 	for _, operation := range []string{"create", "edit", "complete"} {
 		t.Run(operation, func(t *testing.T) {
 			ctx := context.Background()
-			s, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			s, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}

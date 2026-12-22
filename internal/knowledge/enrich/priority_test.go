@@ -13,6 +13,7 @@ import (
 	"github.com/hazcod/blur/internal/power"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type priorityLibraryGenerator struct {
@@ -42,7 +43,7 @@ func (p *priorityLibraryPolicy) Effective(context.Context) (power.Effective, err
 func TestPreemptedLibraryKeepsCursorAndRechecksSourcePolicyAndClose(t *testing.T) {
 	for _, operation := range []string{"retry", "deletion", "policy", "close", "actual-error"} {
 		t.Run(operation, func(t *testing.T) {
-			store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+			store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +100,7 @@ func TestPreemptedLibraryKeepsCursorAndRechecksSourcePolicyAndClose(t *testing.T
 }
 
 func TestLibraryStatusActiveReflectsActualBackfillAndCompletion(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +142,7 @@ func TestLibraryStatusActiveReflectsActualBackfillAndCompletion(t *testing.T) {
 }
 
 func TestLibraryStatusRetainsTimeoutWhileRetryingBackfill(t *testing.T) {
-	store, err := durable.OpenDurable(filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
+	store, err := durable.OpenDurable(filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey(), durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
 	}

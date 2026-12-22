@@ -9,6 +9,7 @@ import (
 
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type deletedReplicaDuringAdmission struct {
@@ -39,7 +40,7 @@ func (s *deletedReplicaDuringAdmission) ApplyReplicaCapturePart(ctx context.Cont
 func TestCaptureImporterClassifiesConcurrentEditionDeletion(t *testing.T) {
 	for _, scenario := range []string{"matching deletion", "later capture", "unrelated edition"} {
 		t.Run(scenario, func(t *testing.T) {
-			ctx, folder, key := context.Background(), t.TempDir(), testKey(t, "replica deletion race")
+			ctx, folder, key := context.Background(), testdir.Private(t), testKey(t, "replica deletion race")
 			source, target := newDevice(t, folder, key), newDevice(t, folder, key)
 			id := publishConsentTestCapture(t, source)
 			if err := source.state.Update(func(s *State) { s.CaptureSyncEnabled = true }); err != nil {

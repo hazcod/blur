@@ -16,6 +16,7 @@ import (
 	"github.com/hazcod/blur/internal/meetings"
 	"github.com/hazcod/blur/internal/securestore"
 	"github.com/hazcod/blur/internal/storage/durable"
+	"github.com/hazcod/blur/internal/testdir"
 )
 
 type allCaptureGenerator struct{ inputs map[string][]string }
@@ -35,7 +36,7 @@ func (g *allCaptureGenerator) Generate(_ context.Context, in []derive.Evidence) 
 
 func TestDerivationCoversEveryCapturedAppAndVoiceAcrossRestart(t *testing.T) {
 	ctx := context.Background()
-	path, key := filepath.Join(t.TempDir(), "memory.db"), securestore.OfflineFixtureKey()
+	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
 	s, err := durable.OpenDurable(path, key, durable.CreateNew)
 	if err != nil {
 		t.Fatal(err)
