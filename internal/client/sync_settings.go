@@ -304,7 +304,7 @@ type syncSettingsState struct {
 
 // syncStatusLine summarizes sync for the Settings page. No content, only times
 // and counts.
-func syncStatusLine(st replica.State) string {
+func syncStatusLine(st replica.State, now time.Time, failed bool) string {
 	if st.OutboxInvalid {
 		return "Sync is paused while pending data is cleared. Retry sync to finish."
 	}
@@ -319,9 +319,29 @@ func syncStatusLine(st replica.State) string {
 	}
 	backup := "No backup yet."
 	if !st.LastBackupAt.IsZero() {
-		backup = "Last backup " + st.LastBackupAt.In(time.Local).Format("15:04") + "."
+		backup = "Last backup " + lastBackupWhen(st.LastBackupAt, now) + "."
 	}
-	return backup + " " + otherDevicesLabel(st.OtherDevices)
+	line := backup + " " + otherDevicesLabel(st.OtherDevices)
+	if failed {
+		line += " The last sync did not finish. Blur will retry."
+	}
+	return line
+}
+
+// The day is named so an old backup cannot pass for today's.
+func lastBackupWhen(at, now time.Time) string {
+	at, now = at.In(time.Local), now.In(time.Local)
+	day := func(t time.Time) string { return t.Format("2006-01-02") }
+	clock := " at " + at.Format("15:04")
+	switch {
+	case day(at) == day(now):
+		return "today" + clock
+	case day(at) == day(now.AddDate(0, 0, -1)):
+		return "yesterday" + clock
+	case at.Year() == now.Year():
+		return "on " + at.Format("2 January") + clock
+	}
+	return "on " + at.Format("2 January 2006") + clock
 }
 
 func otherDevicesLabel(n int) string {
@@ -378,7 +398,7 @@ func (d *desktop) syncSettingsView() ui.View {
 		wrapLabel("Blur writes sealed, encrypted change files to a folder that iCloud Drive or another sync service carries, and imports the files your other Macs write. Activity and time recaps stay on each Mac.").Style(styleMeta),
 		wrapLabel("Sync sends notes and captured text, which can include an entire short page or window. If you include full app captures, Blur also sends previously saved and future full-document captures from this Mac. Captures sent by another Mac can be imported.").Style(styleMeta),
 		wrapLabel("A previous version could send full app captures without displaying this choice. Turning it off stops future sends; files already in the folder remain.").Style(styleMeta),
-		wrapLabel(syncStatusLine(st)).Style(modern.MutedText),
+		wrapLabel(syncStatusLine(st, time.Now(), service.runner.LastPassFailed())).Style(modern.MutedText),
 	}
 	toggle := primaryButton("Turn on")
 	if st.Enabled {

@@ -59,7 +59,7 @@ func (c *Client) BackgroundWorkStatus() BackgroundWorkSnapshot {
 		c.localAI.mu.RUnlock()
 		out.Groups[0].Enabled = settings.Enabled && (settings.AutomaticLibrary || settings.BackgroundSummaries)
 		out.Groups[1].Enabled = settings.Enabled && settings.BackgroundSummaries
-		out.Groups[2].Enabled = settings.Enabled && (!isRemoteCompletionProvider(effectiveProvider(settings)) || settings.RemoteNotesEnabled)
+		out.Groups[2].Enabled = noteProcessingEnabled(settings)
 		for i := range out.Groups {
 			if out.Groups[i].Enabled {
 				out.Groups[i].State = "unavailable"
@@ -111,7 +111,7 @@ func (c *Client) BackgroundWorkStatus() BackgroundWorkSnapshot {
 				group.State, group.Reason = status.State, status.Reason
 			}
 		}
-		notesAvailable = out.Groups[2].Enabled && !repair && service != nil && service.AIConfigured()
+		notesAvailable = noteProcessingAvailable(settings, repair, service)
 		if notesAvailable {
 			out.Groups[2].State = "idle"
 			out.Groups[2].Reason = ""

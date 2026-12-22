@@ -233,3 +233,15 @@ func TestBackgroundWorkStatusDoesNotClaimIdleNotesWithoutSelectedExtractor(t *te
 		t.Fatal("retired or missing extractor claimed ready", group)
 	}
 }
+
+func TestNoteProcessingStatusReportsRetainedWorkOnlyWhenItCanRun(t *testing.T) {
+	controller := &localAIController{settings: LocalAISettings{Provider: ProviderApple}, service: notes.NewService(nil, &noteProcessingExtractor{}, nil)}
+	c := &Client{data: statusNoReadData{}, localAI: controller, noteWorkPending: true}
+	if status := c.NoteProcessingStatus(); status.State != "idle" || noteProcessingCopy(status.State) != "" {
+		t.Fatal("AI off claims suggestions are being prepared", status)
+	}
+	controller.settings.Enabled = true
+	if status := c.NoteProcessingStatus(); status.State != "queued" || status.Pending != 1 {
+		t.Fatal("retained work hidden while it can run", status)
+	}
+}

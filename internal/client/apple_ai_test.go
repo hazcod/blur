@@ -85,7 +85,7 @@ func TestAppleDisclosuresNameOSModelWithoutServer(t *testing.T) {
 func TestAppleProgressAndFailureCopyNamesSelectedProvider(t *testing.T) {
 	settings := LocalAISettings{Enabled: true, Provider: "apple-foundation-models", Model: "system-language-model"}
 	for _, question := range []string{"Who is Mira?", "What is SQLite?"} {
-		copy := askProgressLabel(settings, question)
+		copy := askProgressLabel(settings, question, true)
 		if !strings.Contains(copy, "Apple") || strings.Contains(copy, "Ollama") {
 			t.Fatalf("wrong provider progress: %q", copy)
 		}

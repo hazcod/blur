@@ -95,7 +95,8 @@ func (c *Client) NoteProcessingStatus() NoteProcessingStatus {
 		}
 		w.mu.Unlock()
 	}
-	if pending && status.Pending == 0 && status.State != "unavailable" {
+	// Retained work is only being prepared if something can process it now.
+	if pending && status.Pending == 0 && status.State != "unavailable" && c.noteProcessingPossible() {
 		status.State, status.Pending = "queued", 1
 	}
 	c.suggestionRecoveryMu.Lock()
@@ -114,6 +115,20 @@ func (c *Client) NoteProcessingStatus() NoteProcessingStatus {
 	}
 	c.suggestionRecoveryMu.Unlock()
 	return status
+}
+func noteProcessingEnabled(settings LocalAISettings) bool {
+	return settings.Enabled && (!isRemoteCompletionProvider(effectiveProvider(settings)) || settings.RemoteNotesEnabled)
+}
+func noteProcessingAvailable(settings LocalAISettings, repair bool, service *notes.Service) bool {
+	return noteProcessingEnabled(settings) && !repair && service != nil && service.AIConfigured()
+}
+func (c *Client) noteProcessingPossible() bool {
+	if c.localAI == nil {
+		return false
+	}
+	c.localAI.mu.RLock()
+	defer c.localAI.mu.RUnlock()
+	return noteProcessingAvailable(c.localAI.settings, c.localAI.needsRepair, c.localAI.service)
 }
 func (c *Client) noteProcessingChanged() {
 	select {

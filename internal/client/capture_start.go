@@ -311,7 +311,7 @@ func captureAvailabilityState(report platform.CapabilityReport, running bool, er
 
 func captureStartupUnavailableMessage(report platform.CapabilityReport, err error) string {
 	if report.State == platform.PermissionRequired {
-		return "macOS still reports that this Blur build lacks Accessibility / Device Control & Data Access. Blur keeps checking automatically while this window is open."
+		return "macOS still reports that this Blur build lacks Accessibility / Device Control & Data Access. Blur keeps checking automatically."
 	}
 	if err != nil {
 		return "Capture is enabled but unavailable. Check Accessibility availability, then retry from Settings."

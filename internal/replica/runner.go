@@ -21,11 +21,12 @@ type Runner struct {
 	// so the UI can refresh status such as the last backup time.
 	OnPass func()
 
-	mu     sync.Mutex // guards cancel/done/poke
+	mu     sync.Mutex // guards cancel/done/poke/failed
 	passMu sync.Mutex // serializes passes
 	cancel context.CancelFunc
 	done   chan struct{}
 	poke   chan struct{}
+	failed bool // the most recent pass did not finish; not persisted
 }
 
 // Start launches the background loop: one Import+Flush immediately, then every
@@ -61,6 +62,22 @@ func (r *Runner) Start(parent context.Context) {
 	}()
 }
 
+// LastPassFailed reports whether the most recent pass did not finish.
+func (r *Runner) LastPassFailed() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.failed
+}
+
+func (r *Runner) recordPass(failed bool) {
+	r.mu.Lock()
+	r.failed = failed
+	r.mu.Unlock()
+}
+
 // Poke asks the loop to run a pass soon; it never blocks.
 func (r *Runner) Poke() {
 	if r == nil {
@@ -87,7 +104,9 @@ func (r *Runner) Sync(ctx context.Context) (Result, error) {
 	defer r.passMu.Unlock()
 	var res Result
 	var err error
+	failed := false
 	defer func() {
+		r.recordPass(failed)
 		if r.OnPass != nil {
 			r.OnPass()
 		}
@@ -95,11 +114,13 @@ func (r *Runner) Sync(ctx context.Context) (Result, error) {
 	if r.Importer != nil {
 		res, err = r.Importer.Run(ctx)
 		if err != nil && !quiet(err) {
+			failed = true
 			slog.Warn("replica import failed", "result", "failed")
 		}
 	}
 	if r.Writer != nil {
 		if ferr := r.flushPages(ctx); ferr != nil && !quiet(ferr) {
+			failed = true
 			slog.Warn("replica flush failed", "result", "failed")
 			err = errors.Join(err, ferr)
 		}
@@ -125,6 +146,7 @@ func (r *Runner) FlushNow(ctx context.Context) error {
 	r.passMu.Lock()
 	defer r.passMu.Unlock()
 	err := r.flushPages(ctx)
+	r.recordPass(!quiet(err))
 	if r.OnPass != nil {
 		r.OnPass()
 	}

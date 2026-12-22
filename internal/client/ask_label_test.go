@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/hazcod/blur/internal/assistant"
+	"github.com/hazcod/blur/internal/notes"
 )
 
 func TestAskDoesNotRepeatUnverifiedAnswerNoticeBelowTheAnswer(t *testing.T) {
@@ -60,11 +61,16 @@ func TestAskUnavailableCopyDoesNotRequireOllamaForApple(t *testing.T) {
 }
 
 func TestQuickPanelPendingLabel(t *testing.T) {
-	if got := quickPanelPendingLabel("What is 2+2?"); got != "Asking… Esc to stop" {
+	if got := quickPanelPendingLabel("What is 2+2?", true); got != "Asking… Esc to stop" {
 		t.Fatalf("general label = %q", got)
 	}
-	if got := quickPanelPendingLabel("What was the launch decision?"); got != "Searching memories… Esc to stop" {
+	if got := quickPanelPendingLabel("What was the launch decision?", true); got != "Searching memories… Esc to stop" {
 		t.Fatalf("memory label = %q", got)
+	}
+	for _, question := range []string{"What is 2+2?", "What was the launch decision?"} {
+		if got := quickPanelPendingLabel(question, false); got != "Searching memories… Esc to stop" {
+			t.Fatalf("label without a model = %q", got)
+		}
 	}
 }
 
@@ -73,16 +79,48 @@ func TestAskProgressLabel(t *testing.T) {
 	cases := []struct {
 		settings LocalAISettings
 		question string
+		model    bool
 		want     string
 	}{
-		{LocalAISettings{}, "What was the launch decision?", "Searching local memory and asking Ollama…"},
-		{LocalAISettings{}, "What is 2+2?", "Asking Ollama…"},
-		{remote, "What was the launch decision?", "Searching local memory and asking the configured provider…"},
-		{remote, "What is 2+2?", "Asking the configured provider…"},
+		{LocalAISettings{}, "What was the launch decision?", false, "Searching your saved memory…"},
+		{LocalAISettings{}, "What is 2+2?", false, "Searching your saved memory…"},
+		{LocalAISettings{}, "What was the launch decision?", true, "Searching local memory and asking Ollama…"},
+		{LocalAISettings{}, "What is 2+2?", true, "Asking Ollama…"},
+		{remote, "What was the launch decision?", true, "Searching local memory and asking the configured provider…"},
+		{remote, "What is 2+2?", true, "Asking the configured provider…"},
 	}
 	for _, c := range cases {
-		if got := askProgressLabel(c.settings, c.question); got != c.want {
+		if got := askProgressLabel(c.settings, c.question, c.model); got != c.want {
 			t.Errorf("askProgressLabel(%q) = %q, want %q", c.question, got, c.want)
+		}
+	}
+}
+
+func TestAskPageDoesNotClaimAModelWhenNoneIsAsked(t *testing.T) {
+	c, _, _ := todayTaskClient(t)
+	d := &desktop{app: &quickDashboardApp{}, client: c, page: "Ask", askLoading: true, askQuestion: "what did mama say"}
+	text := mountedLibraryText(t, d.askView())
+	if !strings.Contains(text, "Searching your saved memory…") || strings.Contains(text, "Ollama") {
+		t.Fatalf("progress names a model that is not asked:\n%s", text)
+	}
+}
+
+func TestAskUsesModelMatchesTheAskService(t *testing.T) {
+	var absent *Client
+	bare := NewClient(&testData{})
+	defer bare.Close()
+	if absent.AskUsesModel() || bare.AskUsesModel() {
+		t.Fatal("client without AI claims a model")
+	}
+	controller := &localAIController{service: notes.NewService(nil, &noteProcessingExtractor{}, nil), settings: LocalAISettings{Provider: ProviderApple, Model: AppleSystemModel}, askModel: &appleAskStub{}}
+	c := NewClient(&testData{}).WithLocalAI(controller)
+	defer c.Close()
+	for _, enabled := range []bool{false, true} {
+		controller.mu.Lock()
+		controller.settings.Enabled = enabled
+		controller.mu.Unlock()
+		if _, ok := controller.askService(c); ok != enabled || c.AskUsesModel() != enabled {
+			t.Fatalf("enabled=%t: service=%t uses model=%t", enabled, ok, c.AskUsesModel())
 		}
 	}
 }

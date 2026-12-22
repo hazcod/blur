@@ -187,7 +187,7 @@ func (d *desktop) quickTranscriptRows() []ui.View {
 		if len(rows) > 0 {
 			rows = append(rows, spacer(10))
 		}
-		pending := quickPanelPendingLabel(d.askQuestion)
+		pending := quickPanelPendingLabel(d.askQuestion, d.client != nil && d.client.AskUsesModel())
 		if d.askHasDocumentProgress {
 			pending = documentProgressCopy(d.askDocumentProgress)
 		}
@@ -444,8 +444,8 @@ func (d *desktop) quickPanelNoteSaved(savedText string, revision uint64) bool {
 	return true
 }
 
-func quickPanelPendingLabel(question string) string {
-	if assistant.QuestionSeeksPersonalMemory(question) {
+func quickPanelPendingLabel(question string, usesModel bool) string {
+	if !usesModel || assistant.QuestionSeeksPersonalMemory(question) {
 		return "Searching memories… Esc to stop"
 	}
 	return "Asking… Esc to stop"

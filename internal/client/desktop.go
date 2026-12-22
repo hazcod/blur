@@ -1066,7 +1066,7 @@ func (d *desktop) askProgressCopy(settings LocalAISettings) string {
 	if d.askHasDocumentProgress {
 		return documentProgressCopy(d.askDocumentProgress)
 	}
-	return askProgressLabel(settings, d.askQuestion)
+	return askProgressLabel(settings, d.askQuestion, d.client != nil && d.client.AskUsesModel())
 }
 
 func documentProgressCopy(progress assistant.DocumentProgress) string {
@@ -1097,7 +1097,10 @@ func formatDocumentBytes(value int64) string {
 	return fmt.Sprintf("%.1f MB", float64(value)/(1<<20))
 }
 
-func askProgressLabel(settings LocalAISettings, question string) string {
+func askProgressLabel(settings LocalAISettings, question string, usesModel bool) string {
+	if !usesModel {
+		return "Searching your saved memory…"
+	}
 	remote := isRemoteCompletionProvider(effectiveProvider(settings)) && (settings.RemoteAskEnabled || cloudAccountProvider(effectiveProvider(settings)))
 	searches := assistant.QuestionSeeksPersonalMemory(question)
 	switch {
@@ -3409,7 +3412,7 @@ func (d *desktop) powerSettingsView() ui.View {
 			second = append(second, button)
 		}
 	}
-	powerFirst, powerRest := splitFirstSentence("This policy controls optional local memory indexing and hourly recaps when you enable them in Settings. Follow System uses the OS battery-saver signal and falls back to Balanced when unavailable. Battery power alone never pauses Blur; capture, retention, and AI you start remain available.")
+	powerFirst, powerRest := splitFirstSentence("This policy controls the automatic Library and hourly recaps when you enable them in Settings. Follow System uses the OS battery-saver signal and falls back to Balanced when unavailable. Battery power alone never pauses Blur; capture, retention, and AI you start remain available.")
 	rows := []ui.View{wrapLabel("Background limits").Style(styleSectionTitle)}
 	rows = append(rows, d.groupCopy("Background limits", powerFirst, powerRest)...)
 	rows = append(rows,

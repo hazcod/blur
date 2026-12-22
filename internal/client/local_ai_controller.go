@@ -325,11 +325,28 @@ func (c *localAIController) askService(retriever assistant.Retriever) (*assistan
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	provider := effectiveProvider(c.settings)
-	if !c.settings.Enabled || c.needsRepair || c.service == nil || !isLocalCompletionProvider(provider) && (provider != ProviderOpenAICompatible || !c.settings.RemoteAskEnabled) && !cloudAccountProvider(provider) || c.askModel == nil {
+	if !c.askModelReady() {
 		return nil, false
 	}
+	provider := effectiveProvider(c.settings)
 	return assistant.NewService(retriever, c.askModel, c.askModel, assistant.ContextTokenLimit).WithPersonalContext(isLocalCompletionProvider(provider)).WithMemoryGeneration(isLocalCompletionProvider(provider) || c.settings.RemoteAskEnabled), true
+}
+
+// AskUsesModel reports whether a question asked now reaches a model.
+func (c *Client) AskUsesModel() bool {
+	if c == nil || c.localAI == nil {
+		return false
+	}
+	c.localAI.mu.RLock()
+	defer c.localAI.mu.RUnlock()
+	return c.localAI.askModelReady()
+}
+
+// askModelReady is shared by answering and progress text so they cannot
+// disagree. The caller holds c.mu.
+func (c *localAIController) askModelReady() bool {
+	provider := effectiveProvider(c.settings)
+	return c.settings.Enabled && !c.needsRepair && c.service != nil && (isLocalCompletionProvider(provider) || provider == ProviderOpenAICompatible && c.settings.RemoteAskEnabled || cloudAccountProvider(provider)) && c.askModel != nil
 }
 
 func (c *localAIController) knowledgeGenerator() (derive.Generator, bool) {
