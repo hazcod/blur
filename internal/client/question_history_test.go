@@ -125,8 +125,10 @@ func TestQuickHistoryLoadsPersistedQuestionsAtStartup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	d := &desktop{client: f.client}
+	app := &meetingOperationTestApp{posted: make(chan func(), 1)}
+	d := &desktop{app: app, client: f.client}
 	d.restoreQuickHistory()
+	app.finish(t)
 	if len(d.quickHistory.entries) != quickHistoryLimit {
 		t.Fatalf("entries = %v", d.quickHistory.entries)
 	}
@@ -156,8 +158,10 @@ func TestQuickHistorySurvivesReopenButNotDeleteAll(t *testing.T) {
 	defer func() { _ = reopened.Close() }()
 	client := NewClient(reopened)
 	defer client.Close()
-	d := &desktop{client: client}
+	app := &meetingOperationTestApp{posted: make(chan func(), 1)}
+	d := &desktop{app: app, client: client}
 	d.restoreQuickHistory()
+	app.finish(t)
 	if !slices.Equal(d.quickHistory.entries, []string{"persisted question"}) {
 		t.Fatalf("after reopen = %v", d.quickHistory.entries)
 	}
@@ -165,6 +169,7 @@ func TestQuickHistorySurvivesReopenButNotDeleteAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.restoreQuickHistory()
+	app.finish(t)
 	if len(d.quickHistory.entries) != 0 {
 		t.Fatalf("history survived the namespace clear: %v", d.quickHistory.entries)
 	}

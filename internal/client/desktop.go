@@ -29,6 +29,7 @@ import (
 	"github.com/hazcod/blur/internal/model"
 	"github.com/hazcod/blur/internal/notes"
 	"github.com/hazcod/blur/internal/platform"
+	"github.com/hazcod/blur/internal/platform/darwin"
 	"github.com/hazcod/blur/internal/power"
 	"github.com/hazcod/blur/internal/preferences"
 	"github.com/hazcod/blur/internal/reminders"
@@ -377,6 +378,12 @@ type desktop struct {
 	quickAskMode                  string
 	profileUI                     profileViewState
 	quickHistory                  quickEntryHistory
+	quickHistoryLoad              uint64
+	loadQuestions                 func(context.Context, int) []string // test seam; nil reads the store
+	runningApps                   runningAppsCache
+	enumerateApps                 func() []darwin.Application // test seam; nil asks the platform
+	appsClock                     func() time.Time            // test seam; nil is time.Now
+	registerHotkey                func(string, func()) error  // test seam; nil is the native registration
 	quickNotePending              bool
 	quickAskPending               bool
 	quickPreview                  bool
@@ -3861,6 +3868,7 @@ func (d *desktop) invalidateMemoryViews() {
 	d.quickConversation = nil
 	d.askConversation = nil
 	d.quickHistory = quickEntryHistory{}
+	d.quickHistoryLoad++
 	d.quickUI.expandedTurns = nil
 	d.quickUI.copied, d.quickUI.savedFlash = false, false
 	d.quickAskMode = ""

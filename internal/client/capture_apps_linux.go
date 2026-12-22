@@ -49,7 +49,10 @@ func (d *desktop) refreshRunningCaptureApps() {
 	linuxRunningApps.fetched, linuxRunningApps.loading = time.Now(), false
 	linuxRunningApps.Unlock()
 	if changed && d != nil && d.app != nil {
-		d.app.Post(d.app.RequestUpdate)
+		d.app.Post(func() {
+			d.runningApps = runningAppsCache{} // the refreshed list is ready now
+			d.app.RequestUpdate()
+		})
 	}
 }
 

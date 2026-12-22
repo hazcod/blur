@@ -450,25 +450,34 @@ func (d *desktop) syncFinish(err error, done string) {
 	})
 }
 
+// syncApply runs one settings change off the UI thread: it can wait for a sync
+// pass, a file write or the Keychain.
+func (d *desktop) syncApply(done string, change func() error) {
+	d.sync.busy, d.sync.message = true, ""
+	d.app.RequestUpdate()
+	go func() { d.syncFinish(change(), done) }()
+}
+
 func (d *desktop) syncToggle(enable bool) {
 	service := d.client.replica
-	if err := service.setEnabled(enable); err != nil {
-		slog.Warn("sync toggle failed", "result", "failed")
-		d.sync.message = syncActionMessage(err)
-	} else {
-		d.sync.message = ""
-	}
-	d.app.RequestUpdate()
+	d.syncApply("", func() error {
+		err := service.setEnabled(enable)
+		if err != nil {
+			slog.Warn("sync toggle failed", "result", "failed")
+		}
+		return err
+	})
 }
 
 func (d *desktop) syncCaptureToggle(enable bool) {
-	if err := d.client.replica.setCaptureSyncEnabled(enable); err != nil {
-		slog.Warn("capture sync toggle failed", "result", "failed")
-		d.sync.message = syncActionMessage(err)
-	} else {
-		d.sync.message = ""
-	}
-	d.app.RequestUpdate()
+	service := d.client.replica
+	d.syncApply("", func() error {
+		err := service.setCaptureSyncEnabled(enable)
+		if err != nil {
+			slog.Warn("capture sync toggle failed", "result", "failed")
+		}
+		return err
+	})
 }
 
 // syncChooseFolder runs on the UI thread (a button click).
@@ -488,11 +497,8 @@ func (d *desktop) syncFolderChosen(path string, bookmark []byte, err error) {
 	case err != nil:
 		d.sync.message = "The folder could not be opened. Choose another one."
 	default:
-		if err := service.setFolder(path, bookmark); err != nil {
-			d.sync.message = syncActionMessage(err)
-		} else {
-			d.sync.message = "Folder chosen. Set the passphrase next."
-		}
+		d.syncApply("Folder chosen. Set the passphrase next.", func() error { return service.setFolder(path, bookmark) })
+		return
 	}
 	d.app.RequestUpdate()
 }

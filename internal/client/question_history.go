@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,16 +96,50 @@ func (c *Client) RecentQuestions(ctx context.Context, limit int) []string {
 
 // restoreQuickHistory replaces the quick panel's recall list with the newest
 // persisted questions. It adds no UI; the existing Up/Down/Tab recall simply
-// has entries from earlier sessions.
+// has entries from earlier sessions. The store read runs off the UI thread; the
+// list is emptied at once and refilled when the read returns.
 func (d *desktop) restoreQuickHistory() {
 	if d == nil {
 		return
 	}
 	d.quickHistory = quickEntryHistory{}
-	if d.client == nil {
+	d.quickHistoryLoad++
+	load := d.loadQuestions
+	if load == nil {
+		if d.client == nil {
+			return
+		}
+		if _, ok := d.client.data.(storage.QuestionHistory); !ok {
+			return
+		}
+		load = d.client.RecentQuestions
+	}
+	if d.app == nil {
 		return
 	}
-	for _, question := range d.client.RecentQuestions(context.Background(), quickHistoryLimit) {
-		d.quickHistory.Record(question)
-	}
+	request := d.quickHistoryLoad
+	go func() {
+		questions := load(context.Background(), quickHistoryLimit)
+		d.app.Post(func() {
+			if request != d.quickHistoryLoad {
+				return
+			}
+			var restored quickEntryHistory
+			for _, question := range questions {
+				restored.Record(question)
+			}
+			// Questions asked during the read are newer. The read may already
+			// hold the first of them.
+			asked := d.quickHistory.entries
+			overlap := min(len(asked), len(restored.entries))
+			for overlap > 0 && !slices.Equal(restored.entries[len(restored.entries)-overlap:], asked[:overlap]) {
+				overlap--
+			}
+			for _, question := range asked[overlap:] {
+				restored.Record(question)
+			}
+			d.quickHistory = restored
+			d.app.RequestUpdate()
+		})
+	}()
 }

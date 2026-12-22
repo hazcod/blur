@@ -1,7 +1,6 @@
 package client
 
 import (
-	"context"
 	"log/slog"
 
 	"github.com/golang-gui/goui/theme/modern"
@@ -28,32 +27,40 @@ func (d *desktop) applyQuickAskHotkey() {
 }
 
 // setQuickAskHotkey registers spec first and only then persists it, so a
-// shortcut another app owns is never saved.
+// shortcut another app owns is never saved. The save runs off the UI thread.
 func (d *desktop) setQuickAskHotkey(spec string) {
 	if d == nil || d.app == nil || d.loading || spec == d.preferences.QuickAskHotkey {
 		return
 	}
+	register := d.registerHotkey
+	if register == nil {
+		register = registerQuickAskHotkey
+	}
 	previous := d.preferences
 	next := previous
 	next.QuickAskHotkey = spec
-	if err := registerQuickAskHotkey(spec, d.toggleQuickPanel); err != nil {
-		_ = registerQuickAskHotkey(previous.QuickAskHotkey, d.toggleQuickPanel)
+	if err := register(spec, d.toggleQuickPanel); err != nil {
+		_ = register(previous.QuickAskHotkey, d.toggleQuickPanel)
 		d.quickUI.hotkeyStatus = quickAskHotkeyTaken
 		d.app.RequestUpdate()
 		return
 	}
-	if d.client != nil {
-		if err := d.client.ConfigureApplicationPreferences(context.Background(), next); err != nil {
+	saved := func(err error) {
+		if err != nil {
 			slog.Warn("quick ask shortcut could not be saved", "result", "failed")
-			_ = registerQuickAskHotkey(previous.QuickAskHotkey, d.toggleQuickPanel)
+			_ = register(previous.QuickAskHotkey, d.toggleQuickPanel)
 			d.quickUI.hotkeyStatus = "The shortcut could not be saved. The previous one remains active."
-			d.app.RequestUpdate()
 			return
 		}
+		d.preferences.QuickAskHotkey = spec
+		d.quickUI.hotkeyStatus = ""
 	}
-	d.preferences = next
-	d.quickUI.hotkeyStatus = ""
-	d.app.RequestUpdate()
+	if d.client == nil {
+		saved(nil)
+		d.app.RequestUpdate()
+		return
+	}
+	d.persistApplicationPreferences(next, saved)
 }
 
 // quickAskShortcutsPerRow is how many shortcut chips share a row.

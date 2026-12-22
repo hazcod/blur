@@ -85,36 +85,43 @@ func (d *desktop) initializeMeetings(done <-chan struct{}) {
 	if !d.client.CanUseMeetings() {
 		return
 	}
-	go func() {
-		// Coalesce volatile speech updates; history scroll and editor content
-		// remain stable, with no recurring reload of the meeting list.
-		ticker := time.NewTicker(250 * time.Millisecond)
-		defer ticker.Stop()
-		dirty := false
-		for {
+	// Coalesce volatile speech updates; history scroll and editor content
+	// remain stable, with no recurring reload of the meeting list.
+	go coalesceMeetingChanges(done, d.client.MeetingChanges(), 250*time.Millisecond, func() {
+		epoch, stable := d.client.BeginMemoryRead()
+		if !stable {
+			return
+		}
+		live := d.client.MeetingLive()
+		d.app.Post(func() {
+			d.client.PublishMemoryRead(epoch, func() {
+				d.publishMeetingLive(live)
+			})
+		})
+	})
+}
+
+// coalesceMeetingChanges sleeps until a change, then publishes once for
+// everything that arrives within interval. Nothing wakes it while idle.
+func coalesceMeetingChanges(done, changes <-chan struct{}, interval time.Duration, publish func()) {
+	for {
+		select {
+		case <-done:
+			return
+		case <-changes:
+		}
+		window := time.After(interval)
+		for waiting := true; waiting; {
 			select {
 			case <-done:
 				return
-			case <-d.client.MeetingChanges():
-				dirty = true
-			case <-ticker.C:
-				if !dirty {
-					continue
-				}
-				dirty = false
-				epoch, stable := d.client.BeginMemoryRead()
-				if !stable {
-					continue
-				}
-				live := d.client.MeetingLive()
-				d.app.Post(func() {
-					d.client.PublishMemoryRead(epoch, func() {
-						d.publishMeetingLive(live)
-					})
-				})
+			case <-changes:
+			case <-window:
+				waiting = false
 			}
 		}
-	}()
+		publish()
+	}
 }
 
 // Audio-only events repaint the meter; transcript, status and control changes
