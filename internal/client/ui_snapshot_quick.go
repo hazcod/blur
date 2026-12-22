@@ -90,16 +90,15 @@ func (d *desktop) resetQuickSnapshotState() {
 // uiSnapshotQuickSteps returns one snapshot step per quick-panel state. Each
 // step sets the desktop's fields directly, then resizes the panel through the
 // same path the panel itself uses before the settle delay elapses.
-func (d *desktop) uiSnapshotQuickSteps() []func() (string, string) {
-	var steps []func() (string, string)
+func (d *desktop) uiSnapshotQuickSteps() []uiSnapshotStep {
+	var steps []uiSnapshotStep
 	for _, state := range uiSnapshotQuickStates() {
-		steps = append(steps, func() (string, string) {
+		steps = append(steps, uiSnapshotStep{name: "quick-panel-" + state.name, window: "quick", settle: uiSnapshotQuickSettle, prepare: func() {
 			d.resetQuickSnapshotState()
 			state.apply(d)
 			d.resizeQuickPanel(d.quickPanelExpanded())
 			d.app.RequestUpdate()
-			return "quick-panel-" + state.name, "quick"
-		})
+		}})
 	}
 	return steps
 }

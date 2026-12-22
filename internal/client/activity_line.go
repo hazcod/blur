@@ -87,6 +87,8 @@ type activityLineState struct {
 	activityHold
 	shown   ui.State[activityLine]
 	polling bool
+	// staged replaces the live status during the UI snapshot run.
+	staged *activityInputs
 }
 
 func (d *desktop) activityLineView() ui.View {
@@ -114,6 +116,9 @@ func (d *desktop) activityLineView() ui.View {
 func (d *desktop) refreshActivityLine() {
 	in := activityInputs{CaptureRunning: d.capture != nil && d.capture.Running(), Health: d.client.CaptureHealth(), Work: d.client.BackgroundWorkStatus()}
 	in.Indexing, in.Erasing, in.IndexFailed = d.client.indexActivity()
+	if d.activityUI.staged != nil {
+		in = *d.activityUI.staged
+	}
 	shown := d.activityUI.shown.Peek()
 	if next := d.activityUI.step(shown, activityLineFor(in)); next != shown {
 		d.activityUI.shown.Set(next)

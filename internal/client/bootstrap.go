@@ -133,7 +133,7 @@ func OpenLocalApp(ctx context.Context, secrets platform.SecretStore) (*LocalApp,
 	return openLocalAppAt(ctx, directory, secrets, rand.Reader)
 }
 
-func openLocalAppAt(ctx context.Context, directory string, secrets platform.SecretStore, random io.Reader) (*LocalApp, error) {
+func openLocalAppAt(ctx context.Context, directory string, secrets platform.SecretStore, random io.Reader, notifications ...func(reminders.NotificationPort) reminders.NotificationPort) (*LocalApp, error) {
 	if ctx == nil || ctx.Err() != nil || secrets == nil || random == nil || directory == "" {
 		return nil, ErrNotConfigured
 	}
@@ -221,6 +221,9 @@ func openLocalAppAt(ctx context.Context, directory string, secrets platform.Secr
 	// Pending note work cannot run until the startup retention sweep succeeds.
 	client.noteWorkStartupBlocked.Store(true)
 	reminderPort, opened := newReminderPort()
+	for _, wrap := range notifications {
+		reminderPort = wrap(reminderPort)
+	}
 	reminderService, err := reminders.NewService(store, reminderPort, reminders.Options{OnChange: client.notifyTasksChanged})
 	if err != nil {
 		_ = store.Close()

@@ -54,7 +54,9 @@ func (d *desktop) refreshDetectedModels() {
 		d.modelDiscovery.appleAt = time.Now()
 		d.refreshAppleAvailability()
 	}
-	if d.modelProvider != ProviderOllama {
+	// Looking for Ollama models is a network request, which the snapshot run
+	// does not make.
+	if d.modelProvider != ProviderOllama || d.inSnapshotRun() {
 		if d.modelDiscovery.cancel != nil {
 			d.modelDiscovery.cancel()
 		}

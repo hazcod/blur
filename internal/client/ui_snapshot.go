@@ -78,7 +78,7 @@ func openUISnapshotApp(ctx context.Context) (*LocalApp, error) {
 	if err != nil {
 		return nil, ErrNotConfigured
 	}
-	app, err := openLocalAppAt(ctx, filepath.Join(directory, "Blur"), &memorySecretStore{}, rand.Reader)
+	app, err := openLocalAppAt(ctx, filepath.Join(directory, "Blur"), &memorySecretStore{}, rand.Reader, uiSnapshotNotifications)
 	if err != nil {
 		_ = os.RemoveAll(directory)
 		return nil, err
@@ -90,6 +90,7 @@ func openUISnapshotApp(ctx context.Context) (*LocalApp, error) {
 		}
 		_ = os.RemoveAll(directory)
 	}
+	app.Client.uiSample = &uiSnapshotSample{seed: func(ctx context.Context) error { return app.seedUISnapshotSample(ctx, time.Now()) }}
 	return app, nil
 }
 
@@ -109,33 +110,58 @@ func (d *desktop) startUISnapshotIfRequested() {
 	d.preferences.MenuBarItemEnabled = false
 	d.dashboardOpen = true
 	d.quickUI.snapshotRun = true
-	steps := []func() (name string, window string){}
+	d.runUISnapshotSteps(dir, d.uiSnapshotSteps())
+}
+
+// inSnapshotRun is true while this process only photographs itself.
+func (d *desktop) inSnapshotRun() bool { return d.quickUI.snapshotRun || snapshotMode() }
+
+// uiSnapshotStep prepares one view and names its picture. A step without a
+// name only prepares.
+type uiSnapshotStep struct {
+	name, window string
+	prepare      func()
+	busy         func() bool // still loading; nil for views that load nothing
+	loaded       func()      // stages what needs the loads to be over
+	skip         func() bool
+	settle       time.Duration
+	limit        time.Duration // longest wait for busy to clear
+}
+
+// uiSnapshotSteps lists a whole run: the empty store first, then the same app
+// with invented sample content. Building the list changes nothing.
+func (d *desktop) uiSnapshotSteps() []uiSnapshotStep {
+	var steps []uiSnapshotStep
 	for _, page := range desktopPages() {
-		steps = append(steps, func() (string, string) {
+		steps = append(steps, d.uiSnapshotPageStep(page, func() {
 			if page == "Settings" {
 				d.settingsGroup = settingsGroupCapture
 			}
-			d.showSnapshotPage(page)
-			return page, "main"
-		})
+			d.activateSidebarPage(page)
+		}))
 	}
-	steps = append(steps, func() (string, string) {
-		d.openQuickPanel()
-		return "quick-panel", "quick"
-	})
+	steps = append(steps, uiSnapshotStep{name: "quick-panel", window: "quick", settle: uiSnapshotSettle, prepare: func() { d.openQuickPanel() }})
 	steps = append(steps, d.uiSnapshotQuickSteps()...)
 	for _, group := range uiSnapshotSettingsGroups() {
-		steps = append(steps, func() (string, string) {
-			d.settingsGroup = group.name
-			d.showSnapshotPage("Settings")
-			return group.file, "main"
-		})
+		// The path every link into a Settings group takes.
+		steps = append(steps, d.uiSnapshotPageStep(group.file, func() { d.openSettings(group.name) }))
 	}
-	d.runUISnapshotSteps(dir, steps)
+	return append(steps, d.uiSnapshotSampleSteps()...)
 }
 
-// uiSnapshotSettingsGroup names one Settings group snapshot (Capture is
-// already covered by the plain Settings page step).
+func (d *desktop) uiSnapshotPageStep(name string, prepare func()) uiSnapshotStep {
+	return uiSnapshotStep{name: name, window: "main", prepare: prepare, busy: d.uiSnapshotBusy, settle: uiSnapshotSettle, limit: uiSnapshotLoadLimit}
+}
+
+// uiSnapshotBusy reports whether any load a page starts is still running.
+func (d *desktop) uiSnapshotBusy() bool {
+	return d.loading || d.askLoading || d.todayLoading || d.todayRefreshPending || d.hourlyLoading ||
+		d.memoryUI.loading || d.memoryUI.entryLoading || d.libraryLoading || d.tasksLoading || d.profileUI.loading ||
+		d.powerChecking || d.setupChecks.voiceChecking || d.setupChecks.notificationChecking || d.modelDiscovery.checking
+}
+
+// Settings group snapshots (Capture is already covered by the plain Settings
+// page step).
 type uiSnapshotSettingsGroup struct{ file, name string }
 
 func uiSnapshotSettingsGroups() []uiSnapshotSettingsGroup {
@@ -148,36 +174,73 @@ func uiSnapshotSettingsGroups() []uiSnapshotSettingsGroup {
 	}
 }
 
-func (d *desktop) showSnapshotPage(page string) {
-	d.page, d.status = page, ""
-	if page == "Settings" && d.powerStatus == "" && !d.powerChecking {
-		d.refreshPowerState()
+const (
+	uiSnapshotPoll      = 100 * time.Millisecond
+	uiSnapshotLoadLimit = 5 * time.Second
+	uiSnapshotSeedLimit = 30 * time.Second
+)
+
+// uiSnapshotWait calls done once busy reports false, or with true when it
+// still reports busy after limit.
+func uiSnapshotWait(after func(time.Duration, func()), busy func() bool, limit time.Duration, done func(timedOut bool)) {
+	var waited time.Duration
+	var check func()
+	check = func() {
+		switch {
+		case busy == nil || !busy():
+			done(false)
+		case waited >= limit:
+			done(true)
+		default:
+			waited += uiSnapshotPoll
+			after(uiSnapshotPoll, check)
+		}
 	}
-	if page == "Library" && !d.libraryLoaded && !d.libraryLoading {
-		d.loadLibrary()
-	}
-	d.app.RequestUpdate()
+	check()
 }
 
-// runUISnapshotSteps prepares each view, lets it settle, snapshots its window,
-// and quits after the last step. Every callback runs on the GUI thread.
-func (d *desktop) runUISnapshotSteps(dir string, steps []func() (string, string)) {
+// runUISnapshotSteps prepares each view, waits for it to load and settle,
+// snapshots its window, and quits after the last step. Every callback runs on
+// the GUI thread.
+func (d *desktop) runUISnapshotSteps(dir string, steps []uiSnapshotStep) {
+	after := func(delay time.Duration, fn func()) { d.app.TimeoutFunc(delay, fn) }
 	var run func(i int)
 	run = func(i int) {
 		if i >= len(steps) {
 			d.app.Quit()
 			return
 		}
-		name, windowID := steps[i]()
-		settle := uiSnapshotSettle
-		if windowID == "quick" && name != "quick-panel" {
-			settle = uiSnapshotQuickSettle
+		step := steps[i]
+		next := func() { run(i + 1) }
+		if step.skip != nil && step.skip() {
+			slog.Warn("ui snapshot skipped", "view", step.name)
+			next()
+			return
 		}
-		d.app.TimeoutFunc(settle, func() {
-			d.captureSnapshotStep(dir, name, windowID, func() { run(i + 1) })
+		step.prepare()
+		after(step.settle, func() {
+			uiSnapshotWait(after, step.busy, step.limit, func(timedOut bool) {
+				if timedOut {
+					slog.Warn("ui snapshot still loading", "view", step.name)
+				}
+				photograph := func() {
+					if step.name == "" {
+						next()
+						return
+					}
+					d.captureSnapshotStep(dir, step.name, step.window, next)
+				}
+				if step.loaded == nil {
+					photograph()
+					return
+				}
+				step.loaded()
+				d.app.RequestUpdate()
+				after(uiSnapshotSettle, photograph)
+			})
 		})
 	}
-	d.app.TimeoutFunc(uiSnapshotSettle, func() { run(0) })
+	after(uiSnapshotSettle, func() { run(0) })
 }
 
 // captureSnapshotStep shows the window through GoUI's normal show path (so its

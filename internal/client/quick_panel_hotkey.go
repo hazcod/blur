@@ -13,11 +13,16 @@ const quickAskHotkeyTaken = "That shortcut is taken by another app."
 // applyQuickAskHotkey registers the saved shortcut (or removes it when off).
 // A failure is reported through the settings group and never blocks startup.
 func (d *desktop) applyQuickAskHotkey() {
-	if d == nil || d.app == nil || !quickAskHotkeySupported {
+	// The snapshot run must not take a shortcut system-wide.
+	if d == nil || d.app == nil || !quickAskHotkeySupported || d.inSnapshotRun() {
 		return
 	}
+	register := d.registerHotkey
+	if register == nil {
+		register = registerQuickAskHotkey
+	}
 	d.app.Post(func() {
-		if err := registerQuickAskHotkey(d.preferences.QuickAskHotkey, d.toggleQuickPanel); err != nil {
+		if err := register(d.preferences.QuickAskHotkey, d.toggleQuickPanel); err != nil {
 			d.quickUI.hotkeyStatus = quickAskHotkeyTaken
 			d.app.RequestUpdate()
 			return

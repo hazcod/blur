@@ -127,7 +127,9 @@ type AllSourceDeleter interface {
 }
 
 type Client struct {
-	data                    Data
+	data Data
+	// uiSample is set only on the throwaway store of the UI snapshot run.
+	uiSample                *uiSnapshotSample
 	meetings                *meetingController
 	chronicles              storage.ChronicleStore
 	notes                   NoteAdder

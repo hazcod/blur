@@ -363,9 +363,17 @@ platform runtime validation, supply-chain/license review, or an independent
 security assessment. Passing compile and unit checks do not establish that the
 deferred persistence, platform, privacy, and security reviews are complete.
 
-Developer-only UI snapshots (macOS): run the app binary with `BLUR_UI_SNAPSHOT_DIR=<dir>` to write
-`<dir>/<page>.png` for each page plus `quick-panel.png`, then quit. It photographs the app's own windows (no Screen
-Recording permission), uses a throwaway store and in-memory key, never touches real memory, and is inert when unset. A sandboxed build cannot write outside its container, and
+Developer-only UI snapshots (macOS): run the app binary with `BLUR_UI_SNAPSHOT_DIR=<dir>` to write PNG files of its
+own windows, then quit. It first photographs an empty store: `<dir>/<page>.png` for each page, `quick-panel.png`, the
+`quick-panel-*.png` states and the `Settings-*.png` groups. Each page is opened the way a click opens it and is
+photographed once its loads have finished, or after about five seconds with a warning in the log. It then fills the store
+with invented content, turns the answer model off and writes `sample-*.png`: Today, Ask (the saved list, an answer, a
+match from another day, nothing found and a search), Library, Tasks, Time, Preferences and two states of the activity
+line. The hourly recap on the sample Today pages and the activity line's status are made up, because producing them
+needs a model or real background work. The run uses a throwaway store and an in-memory key, never touches real memory or
+the Keychain, registers no global shortcut, asks for no permission, and only reads the notification permission, so
+reminders already scheduled stay as they are. It is inert when the variable is unset. Photographing needs no Screen
+Recording permission. A sandboxed build cannot write outside its container, and
 a shell cannot read the container, so for review tooling build a dev-only app with a writable exception and point
 the snapshot directory at the same path (never use or distribute that build):
 

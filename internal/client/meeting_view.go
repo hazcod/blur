@@ -77,8 +77,11 @@ type meetingViewState struct {
 func (d *desktop) initializeMeetings(done <-chan struct{}) {
 	d.applySavedVoiceNotesSettings()
 	d.app.Post(func() {
-		if err := installMeetingShortcut(d.openMeetingsFromMenu); err != nil {
-			d.meetingUI.hotkeyIssue = "Control–Option–M is in use by another app. Open Voice notes from the menu bar or sidebar."
+		// The snapshot run must not take a shortcut system-wide.
+		if !d.inSnapshotRun() {
+			if err := installMeetingShortcut(d.openMeetingsFromMenu); err != nil {
+				d.meetingUI.hotkeyIssue = "Control–Option–M is in use by another app. Open Voice notes from the menu bar or sidebar."
+			}
 		}
 		d.updateMeetingMenu()
 	})
