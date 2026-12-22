@@ -511,6 +511,7 @@ type desktop struct {
 	modelDiscovery                modelDiscoveryState
 	backgroundSummaries           bool
 	backgroundWorkUI              backgroundWorkViewState
+	activityUI                    activityLineState
 	voiceSettings                 voiceSettingsState
 	logSettingsUI                 logSettingsViewState
 	setupChecks                   setupChecksState
@@ -722,7 +723,7 @@ func (d *desktop) sidebar() ui.View {
 			OnClick(func() { d.activateSidebarPage(page) })
 		rows = append(rows, ui.HBox(ui.VBox().Style(marker).MinSize(navMarkerWidth, navRowHeight).MaxSize(navMarkerWidth, navRowHeight), button).CrossAlign(layout.CrossStretch))
 	}
-	rows = append(rows, wrapLabel("").MainWeight(1))
+	rows = append(rows, wrapLabel("").MainWeight(1), d.activityLineView())
 	if d.capture == nil {
 		rows = append(rows, ui.VBox(wrapLabel("Storage unavailable").Style(modern.MutedText)).Paddings(geometry.Insets{Left: navMarkerWidth + navTextInset, Right: 16, Bottom: 4}))
 	} else {

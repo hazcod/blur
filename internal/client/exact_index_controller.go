@@ -53,6 +53,8 @@ type exactIndexController struct {
 	once   sync.Once
 	mu     sync.RWMutex
 	failed bool
+	// What the last pass left to do, for the rail's activity line.
+	indexing, erasing bool
 }
 
 func newExactIndexController(store exactIndexStore, canRead func() bool, onChange func(), onCapturesReady ...func()) *exactIndexController {
@@ -67,12 +69,17 @@ func newExactIndexController(store exactIndexStore, canRead func() bool, onChang
 		var noteDirty, noteChanged bool
 		var quickNotePasses int
 		for {
-			if canRead == nil || canRead() {
+			if canRead != nil && !canRead() {
+				c.mu.Lock()
+				c.indexing, c.erasing = false, false
+				c.mu.Unlock()
+			} else {
 				pending, more := false, false
 				var err error
 				if recaps, ok := store.(chronicleErasureMaintenanceStore); ok {
 					pending, more, err = recaps.ResumeChronicleErasure(ctx)
 				}
+				erasing := err == nil && more
 				// Finish a pending privacy operation before ordinary index work.
 				// This service exists even when every AI feature is disabled.
 				if err == nil && !more {
@@ -164,6 +171,7 @@ func newExactIndexController(store exactIndexStore, canRead func() bool, onChang
 				c.mu.Lock()
 				changed := c.failed != (err != nil)
 				c.failed = err != nil
+				c.erasing, c.indexing = erasing, err == nil && more && !erasing
 				c.mu.Unlock()
 				if onChange != nil && (changed || err == nil && pending) {
 					onChange()
@@ -197,6 +205,23 @@ func (c *exactIndexController) Close() {
 		return
 	}
 	c.once.Do(func() { c.cancel(); <-c.done })
+}
+
+// Activity reports what the last pass left to do. It reads no storage.
+func (c *exactIndexController) Activity() (indexing, erasing, failed bool) {
+	if c == nil {
+		return false, false, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.indexing, c.erasing, c.failed
+}
+
+func (c *Client) indexActivity() (indexing, erasing, failed bool) {
+	if c == nil {
+		return false, false, false
+	}
+	return c.exactIndex.Activity()
 }
 
 type exactCoverageReader interface {

@@ -30,6 +30,7 @@ type BackgroundWorkGroup struct {
 	LastErrorAt                time.Time
 	CoverageLimited            bool
 	DurablePending             bool
+	SummariesOnly              bool // Library only: it writes just the source summaries recaps use.
 	// RollupsPending counts day and week recaps that can be generated now;
 	// RollupsDirty counts every one waiting on changed or unfinished input.
 	// RollupReason is a closed reason while rollups are skipped. Recaps only.
@@ -58,6 +59,7 @@ func (c *Client) BackgroundWorkStatus() BackgroundWorkSnapshot {
 		library, recaps, service := c.localAI.libraryWorker, c.localAI.chronicleWorker, c.localAI.service
 		c.localAI.mu.RUnlock()
 		out.Groups[0].Enabled = settings.Enabled && (settings.AutomaticLibrary || settings.BackgroundSummaries)
+		out.Groups[0].SummariesOnly = settings.Enabled && settings.BackgroundSummaries && !settings.AutomaticLibrary
 		out.Groups[1].Enabled = settings.Enabled && settings.BackgroundSummaries
 		out.Groups[2].Enabled = noteProcessingEnabled(settings)
 		for i := range out.Groups {

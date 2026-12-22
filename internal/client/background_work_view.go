@@ -101,6 +101,9 @@ func formatBackgroundWork(snapshot BackgroundWorkSnapshot, appleSelected, appleE
 				break
 			}
 		}
+		if group.SummariesOnly {
+			labels[i] = "Source summaries for recaps"
+		}
 		out.Rows[i] = formatBackgroundWorkGroup(group)
 		out.Rows[i].Label = labels[i]
 		if !storageReady {

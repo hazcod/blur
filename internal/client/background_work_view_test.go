@@ -132,3 +132,19 @@ func TestBackgroundWorkPollingUpdatesOnlyItsSubtreeAndStopsOutsideSettings(t *te
 		t.Fatal("hidden or unrelated Settings started polling")
 	}
 }
+
+func TestBackgroundWorkLabelsSummariesThatOnlyServeRecaps(t *testing.T) {
+	for _, automatic := range []bool{false, true} {
+		client := &Client{localAI: &localAIController{settings: LocalAISettings{Enabled: true, Provider: ProviderApple, AutomaticLibrary: automatic, BackgroundSummaries: true}}}
+		snapshot := client.BackgroundWorkStatus()
+		want := "Automatic Library"
+		if !automatic {
+			want = "Source summaries for recaps"
+		}
+		for _, ready := range []bool{true, false} {
+			if got := formatBackgroundWork(snapshot, false, true, ready).Rows[0].Label; got != want {
+				t.Fatal(automatic, ready, got)
+			}
+		}
+	}
+}
