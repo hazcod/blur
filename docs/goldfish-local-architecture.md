@@ -905,3 +905,71 @@ bulk re-index, a long correction or an erasure, can outlast three reads. The
 answer is then withheld with the message above; it is never built from a read
 that a change crossed. Removing this limit needs either validation of the exact
 records an answer read, or background work that yields to a question.
+
+## Static reading of Goldfish 0.1.79 (2026-12-22)
+
+Goldfish 0.1.79 encrypts its store, and the app was closed and was not
+started, so this round has no live observations. What follows was read from
+the installed app: the programs in its bundle and the system frameworks they
+link, the tools its MCP server announces, and the names it gives to switches,
+tables and settings. It says what exists in that build, not how it behaves in
+use, and a switch that exists may be off. Nothing here is copied wording.
+
+**Programs.** The app, a background capture program, an MCP server and a
+separate program for telling speakers apart. The capture program links the
+Accessibility and Carbon frameworks and iCloud storage, and neither screen
+recording nor text recognition, so it still reads text through Accessibility
+alone. The app links Apple's on-device language model and speech frameworks.
+
+**Capture, new since 0.1.70.**
+
+- A ledger of events next to the snapshots: typing as it changes, and messages
+  judged to have been sent, with a firm and a probable grade.
+- A clipboard reader on a timer.
+- Terminals: a mark on each terminal snapshot for the coding agent it shows
+  (four are recognised), and reading of terminal multiplexer panes behind a
+  switch that is off by default.
+- Private windows are recognised by their titles in four browser families.
+  A list of adult sites is built in and never captured.
+- Stored text is compressed. A cleaned copy of each snapshot is kept next to
+  the original, made with a per-app dictionary of text that repeats on every
+  screen.
+- Calls in four meeting apps are noticed and their participant lists read.
+  Meetings can be recorded, speakers matched to names, and speech transcribed
+  on the device or by an online service.
+- Imports of exports from three AI assistants, one note app and one
+  meeting-notes app, and of plain Markdown.
+
+**Search, new since 0.1.70.**
+
+- A vector index over memory, encrypted, built with a small static embedding
+  model that ships with the app. It needs no chat model. The search tool uses
+  it for queries of about 32 characters or more.
+- One fused search that merges keyword, vector, wiki and summary results.
+- Switches for folding near-identical results (by shared word triples, at
+  nine tenths overlap), for preferring the original of a text over a window
+  that quotes it, and for leaving coding-agent sessions out. All three are
+  off by default in this build. Search filters are on.
+- Its own assistant can run read-only analytical queries over memory, with
+  row limits and a check on how much of memory a result covers, and is told
+  to treat captured text as data.
+- Chat tools for correcting memory, and wiki pages that keep the evidence for
+  their claims.
+
+**MCP contract.** Seventeen tools. `search_memory` takes the words plus an
+app, a site, two kinds of date range, an order and a limit (20, at most 30),
+returns passages of about 450 characters centred on the matching words,
+relaxes from every word to some, adds period summaries, and adds a note when
+the filters exclude everything. `get_snapshots` returns up to 20 sources
+that share about 36,000 characters, as the start and the end of each or
+around a given phrase. `get_recent_activity` covers 30 minutes (360 at most)
+and reports the focused element and how long each window was in front. The
+tools Blur has no equivalent for are `get_work_context`,
+`get_attention_context`, `get_memory_facts`, `get_nudge_history`,
+`get_wiki_article` and `list_time_rules`.
+
+**What Blur takes from this.** The comparison and the order of the gaps are
+in `docs/goldfish-feature-parity.md`, "Capture and querying against Goldfish
+0.1.79". Two things were acted on at once: Blur's main capture path on the
+Mac stored no window title, and `search_memory` had no filters a program
+could set.

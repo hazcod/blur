@@ -63,7 +63,7 @@ status.
 | Area | Goldfish evidence | Blur status |
 | --- | --- | --- |
 | Background desktop capture | App manual and daemon capture strings | Implemented for macOS. Any non-empty sanitized text qualifies on native, browser and local write paths, including short commands and single-code-point text; blank text is excluded for every app. Privacy, sensitive-field and authorization gates remain authoritative. Repeated sightings of identical content update a per-source sighting count and last-seen time (legacy sources derive both from their sighting chain once), exposed on `get_snapshots`, `get_working_memory` and `read_session`. Each capture also records a focused-element breadcrumb (role, name, up to three ancestor names; never the element's value, nothing for secure fields, redacted and bounded, dropped rather than failing a capture) exposed on the same three reads; the live Accessibility path is unverified until native acceptance. Remaining: learned boilerplate stripping / normalized body text, native acceptance and cross-app coverage validation. |
-| Search and assistant recall | MCP search, recent activity, working memory, chronicles, Wiki and full snapshots | A recall scenario harness (`internal/client/scenario_recall_test.go` and `scenario_everyday_recall_test.go`, 64 natural-language scenarios × no-model and fake-generator modes over a realistic multi-app, multi-day corpus of work and everyday content; 15 scenarios until 2026-12-21) drives the real Ask pipeline and the MCP reads. Native Ask now routes recency ("what was I just working on", one widening to 6 h), day parts ("yesterday afternoon"), conversation recaps with a person, speaker questions ("what did Dima say about…"), pronoun follow-ups anchored to previously cited sources, and stored-location questions ("where is … stored again?"), all model-free; whole-page requests answer extractively without a model. `get_working_memory`, `get_recent_activity`, `search_memory`, `get_snapshots`, `read_session`, `get_chronicle` (hour/day/week/month/year) are exposed over MCP. Captures now carry the window title (redacted, ≤ 256 bytes, indexed with weight 2 and shown as `window_title` on reads), and tokens fold diacritics and trailing possessives so "résumé"/"resume" and "Dima's"/"Dima" match; existing stores re-index in the background and report `indexing_pending` until done. Lookups now add majority-term matches ranked entity-first (messaging-app boost for speech-verb questions, matched terms, term rarity, recency), demote sign-in chrome before truncation unless the question is about a login page, and pack multi-day recaps chronologically with one item per day first; partial matches are flagged and the no-model answer says "closest matches". All 128 recall harness runs pass (30 until 2026-12-21). The native Search page and MCP `search_memory` now share one ranked core: all-terms matches first, then majority-term "closest matches" flagged as relaxed, ranked by matched terms, term rarity, term closeness and recency; day/week/month/year rollups and hour recaps that match the query appear as summary rows (`chronicle:day:…`, at most 5, with source samples); rows carry 240-byte match-centred excerpts, window titles, sighting counts and matched terms; `search_memory` returns up to 30 rows (default 20) inside 16 KiB by shortening excerpts before dropping rows, and its description tells hosts to open `get_snapshots` before quoting; the optional meaning step runs only when the exact core is empty or the query is natural language and can only append. The search harness (9 queries across both surfaces) passes. Accent folding covers index, queries, planner, passage selection and meeting recall. Inferred Library names now have a keyed, encrypted folded-name posting index: ASCII questions find accented and decomposed stored names, contexts remain separate, old entries backfill through the model-free indexing worker, and Ask reports pending coverage. App/domain scope is applied before the eligible-result cap so unrelated same-name contexts cannot hide a requested correction; omitted contexts are reported. Recognized Find/Search/Look up/Pull up commands and stored-record location questions keep lookup intent after source deletion and abstain without a model; explicit general mode stays separate. Clear event-time questions now use content date cues instead of capture-date windows; observation clauses retain independent capture scope and provenance. Date continuations preserve numeric/month topic names, including through app refinements and answer shortening. Numbered topic pairs now rank local phrase support before broad token/app/recency boosts across Ask, Search and MCP; unverified relationships are closest matches, and incomplete candidate support is reported. Bare/entity lookup and mixed quoted qualifiers retain the cues. General event extraction and semantic ID resolution remain open. Dynamic stateful journey testing now mutates real encrypted memory and action histories; see [coverage boundaries](dynamic-memory-scenarios.md). Remaining: no vector index over Library pages (raw captures stay lexical, as in Goldfish, but Goldfish adds Wiki vectors); lowercase-name entity detection. Old published capture tokens now migrate through a bounded, restart-safe cursor and per-part proof removal/rebuild. Original payload ciphertext, publication/source identities and visit provenance remain intact; cited parts stay readable and deletable between every work quantum, and pending coverage is reported. |
+| Search and assistant recall | MCP search, recent activity, working memory, chronicles, Wiki and full snapshots | A recall scenario harness (`internal/client/scenario_recall_test.go` and `scenario_everyday_recall_test.go`, 74 natural-language scenarios × no-model and fake-generator modes over a realistic multi-app, multi-day corpus of work and everyday content; 15 scenarios until 2026-12-21) drives the real Ask pipeline and the MCP reads. Native Ask now routes recency ("what was I just working on", one widening to 6 h), day parts ("yesterday afternoon"), conversation recaps with a person, speaker questions ("what did Dima say about…"), pronoun follow-ups anchored to previously cited sources, and stored-location questions ("where is … stored again?"), all model-free; whole-page requests answer extractively without a model. `get_working_memory`, `get_recent_activity`, `search_memory`, `get_snapshots`, `read_session`, `get_chronicle` (hour/day/week/month/year) are exposed over MCP. Captures now carry the window title (redacted, ≤ 256 bytes, indexed with weight 2 and shown as `window_title` on reads), and tokens fold diacritics and trailing possessives so "résumé"/"resume" and "Dima's"/"Dima" match; existing stores re-index in the background and report `indexing_pending` until done. Lookups now add majority-term matches ranked entity-first (messaging-app boost for speech-verb questions, matched terms, term rarity, recency), demote sign-in chrome before truncation unless the question is about a login page, and pack multi-day recaps chronologically with one item per day first; partial matches are flagged and the no-model answer says "closest matches". All 128 recall harness runs pass (30 until 2026-12-21). The native Search page and MCP `search_memory` now share one ranked core: all-terms matches first, then majority-term "closest matches" flagged as relaxed, ranked by matched terms, term rarity, term closeness and recency; day/week/month/year rollups and hour recaps that match the query appear as summary rows (`chronicle:day:…`, at most 5, with source samples); rows carry 240-byte match-centred excerpts, window titles, sighting counts and matched terms; `search_memory` returns up to 30 rows (default 20) inside 16 KiB by shortening excerpts before dropping rows, and its description tells hosts to open `get_snapshots` before quoting; the optional meaning step runs only when the exact core is empty or the query is natural language and can only append. The search harness (9 queries across both surfaces) passes. Accent folding covers index, queries, planner, passage selection and meeting recall. Inferred Library names now have a keyed, encrypted folded-name posting index: ASCII questions find accented and decomposed stored names, contexts remain separate, old entries backfill through the model-free indexing worker, and Ask reports pending coverage. App/domain scope is applied before the eligible-result cap so unrelated same-name contexts cannot hide a requested correction; omitted contexts are reported. Recognized Find/Search/Look up/Pull up commands and stored-record location questions keep lookup intent after source deletion and abstain without a model; explicit general mode stays separate. Clear event-time questions now use content date cues instead of capture-date windows; observation clauses retain independent capture scope and provenance. Date continuations preserve numeric/month topic names, including through app refinements and answer shortening. Numbered topic pairs now rank local phrase support before broad token/app/recency boosts across Ask, Search and MCP; unverified relationships are closest matches, and incomplete candidate support is reported. Bare/entity lookup and mixed quoted qualifiers retain the cues. General event extraction and semantic ID resolution remain open. Dynamic stateful journey testing now mutates real encrypted memory and action histories; see [coverage boundaries](dynamic-memory-scenarios.md). Remaining: no vector index over Library pages (raw captures stay lexical, as in Goldfish, but Goldfish adds Wiki vectors); lowercase-name entity detection. Old published capture tokens now migrate through a bounded, restart-safe cursor and per-part proof removal/rebuild. Original payload ciphertext, publication/source identities and visit provenance remain intact; cited parts stay readable and deletable between every work quantum, and pending coverage is reported. |
 | Original evidence | Full snapshot retrieval after excerpt search | `get_snapshots` reads verified local sources in UTF-8-safe pages, with multipart provenance |
 | Time and activity | Timeline, time reports, chronicle at hour/day/week/month/year levels | Stored, source-linked day and ISO-week rollups are generated from hour recaps, months from days and years from months, by the local background provider only (dirty-tracked, regenerated on input change, cleared and fenced when a cited or input source is erased, never served without source IDs); native recap questions prefer them for whole days, weeks, months and years; `get_chronicle` accepts `level` and `period`; `get_recent_activity`, `get_working_memory`, `read_session` and `get_time_report` (tracked foreground time by app/domain, not rules) are exposed. Month/year recap questions prefer stored calendar parents and retain a disclosed bounded fallback (eight distributed windows, at most eight raw originals, scopes up to 400 days). All four levels use an encrypted historical queue with restart-safe bounded backfill and zone rebasing; compatible version-2 discovery revisits completed day/week history. Higher levels wait for discovery/clean children and receive reserved generation opportunities under hot day changes, within six total model calls. All overlapping calendar ancestors invalidate atomically, including fractional-offset New Year boundaries. Input receipts now bind source/child identity, coverage limits survive Ask/Search/MCP, erased rollup generations are epoch-fenced, and fractional-midnight hours are excluded. Exact tracked time supports up to 400 local dates through bounded metadata reads across native Ask, Time and MCP; unknown engine gaps and Blur are excluded, durations are accumulated before rounding, and queued results retain committed-read guards. New source reverse links use bounded source/year leaves with an adaptive fixed-ceiling directory; old arrays stay readable. Input erasure clears public recap fields immediately while encrypted reverse obligations drain in bounded batches. Persisted recap-erasure intent and a closing epoch fence publication across interruptions; model-free storage maintenance finishes pending erasure even without an AI worker. MCP and native Search preserve per-summary coverage limits, and native Ask labels calendar periods and supporting-source counts. Native recap cards now page current saved originals, with bounded previews, one full expansion, provenance-bound continuation and queued-publication fences against durable writes and deletion. Month/year native Search and MCP now use bounded complete scope queries, including optional meaning retrieval, with durable committed-write fences and preserved visit dates. Remaining: rule-based project time, a time-rules UI, live native acceptance. |
 | Entity memory | Wiki, aliases, facts, relations, memory map | `search_wiki`, `get_wiki_page` and `list_wiki` expose bounded Library entries with aliases, source-linked facts and open loops; automatic enrichment proposes entities in the background when a local model is configured. Remaining: graph relations/memory map, lowercase-name entity detection in the planner, dated-fact supersession is modelled but not written by any job. |
@@ -123,7 +123,7 @@ what it was given.
 
 | Harness | What it drives | Result |
 | --- | --- | --- |
-| `TestRecallScenario` | 73 questions through the real Ask pipeline, in both modes | 146 of 146 pass |
+| `TestRecallScenario` | 74 questions through the real Ask pipeline, in both modes | 148 of 148 pass |
 | `TestEntryRoutingScenario` | 61 lines typed into the quick panel with no model: question, note, task or reminder, in English and Dutch | 61 of 61 pass |
 | `TestSearchScenario` | 14 queries on the native Search page and MCP `search_memory` | 14 of 14 pass |
 | `TestRecallScenarioMCPReadTools` | 4 MCP reads over the same corpus | 4 of 4 pass |
@@ -201,11 +201,10 @@ What a question does now, all without a model:
 These were observed and are not fixed. None of them is hidden by a passing
 scenario.
 
-- **No comparison against Goldfish 0.1.79.** Its store is encrypted and the app
-  was closed. Blur's behaviour was matched to what was observed of 0.1.69 to
-  0.1.71 and to its tool descriptions. Six Goldfish MCP tools have no Blur
-  equivalent (`get_work_context`, `get_attention_context`, `get_memory_facts`,
-  `get_nudge_history`, `get_wiki_article`, `list_time_rules`).
+- **No side-by-side run against Goldfish 0.1.79.** Its store is encrypted and
+  the app was closed, so the two were never asked the same question. What
+  could be read from the installed app is compared in "Capture and querying
+  against Goldfish 0.1.79" below.
 - **Different words than the source.** "what do I need to buy" does not find a
   note titled "Shopping list", and a Dutch question does not find English
   content ("hoeveel is mijn energiefactuur" against "energy bill"). Both need
@@ -242,9 +241,109 @@ scenario.
   routed without a model.
 - **Dense background writes.** A bulk re-index, a long correction or an erasure
   can outlast the three reads an answer gets; the answer is then withheld.
-- **Not checked by eye.** The interface was not opened or looked at in this
-  pass: building the app does not include running it. Microphone capture,
-  notification delivery and browser capture remain unverified, as above.
+- **Looked at in pictures only.** The interface was reviewed three times in
+  snapshot mode, which photographs every page of a throwaway copy: once empty
+  and once with invented content and no model. The third review found two
+  leftovers, both corrected: a question that found nothing answered only that
+  capture was paused, and a search row named its app twice when the window
+  title ended in the app's name. The running app with real memory was not
+  opened. Microphone capture, notification delivery and browser capture remain
+  unverified, as above.
+
+## Capture and querying against Goldfish 0.1.79 (2026-12-22)
+
+The question was whether Blur captures and answers at Goldfish's level yet.
+Overall it does not. It is level or ahead in some parts and behind in others;
+the differences that matter most are listed at the end of this section.
+
+**What the comparison rests on.** Goldfish 0.1.79 encrypts its store and was
+not running, and it was not started for this. Nothing below was observed by
+asking both apps the same question. The Goldfish column comes from reading the
+installed app: the tools its MCP server announces and their parameters, the
+names of its switches and tables, and its own descriptions of them. A feature
+that is present there may be switched off or behave differently in use. The
+Blur column comes from Blur's code and tests. No Goldfish wording is copied.
+
+### Capture
+
+| Area | Goldfish 0.1.79 | Blur | Standing |
+| --- | --- | --- | --- |
+| Text of the window in front | Accessibility text including visible ranges, about 200,000 bytes a snapshot, trees walked to depth 80 (200 at most) | Accessibility tree walk, 256 KiB and 2,048 elements a round to depth 32 (64 at most), continued in further rounds; a screen-text reader when Accessibility returns nothing | Level. Blur's shallower depth limit is a risk in deeply nested apps and has not been measured on real windows |
+| Long pages | One bounded snapshot | Saved in 32 KiB parts with no total limit, and marked when the page's structure cut the read short | Blur ahead |
+| What is kept with the text | App, window title, full address, focused element, people on a call | App, window title, the site's host only, focused element | Level since this pass. Before it, the path every Mac capture takes stored no title and no focused element (see below). Keeping the host instead of the address is deliberate |
+| What was typed and sent | A separate record of typing and of messages judged to have been sent | Nothing | Goldfish ahead |
+| Clipboard | Read periodically | Not read | Goldfish ahead |
+| Terminals and coding agents | Notes which coding agent a terminal shows; reads terminal multiplexer panes (a switch, off by default) | A terminal is captured like any other window | Goldfish ahead |
+| Calls and meetings | Notices calls in four apps, records, matches speakers, transcribes on the device or online | Voice notes started by hand: microphone and system audio as two tracks, transcribed on the device | Goldfish ahead |
+| Bringing in older material | Exports from AI assistants, a note app and a meeting-notes app, and Markdown | Nothing | Goldfish ahead |
+| Cleaning | Learns the text each app repeats on every screen and keeps a cleaned copy | Leaves out elements by their role (menus, toolbars) | Goldfish ahead |
+| Secrets | Secure fields are not read | Secure fields are not read; passwords, access tokens, API keys, card security codes and the like are removed before anything is stored | Blur ahead |
+| Private windows and excluded sites | Private windows by their title; a built-in list of adult sites | Private windows by their title, and a browser window whose title cannot be read is not captured; the person's own lists of apps and sites | Level. Blur has no built-in list |
+| Storage | Encrypted since this version, compressed | Encrypted with a key the system keychain holds; not compressed | Level |
+
+### Querying and question parsing
+
+| Area | Goldfish 0.1.79 | Blur | Standing |
+| --- | --- | --- | --- |
+| Keyword search | Every word first, then some of them; forgiving of near misses | Every word first, then at least half of them; exact words, plus English and Dutch plural and verb forms and joined or split spellings in Ask; no tolerance for typing errors | Close. Goldfish is more forgiving |
+| Search by meaning | A small embedding model that ships with the app, with a vector index; needs no chat model; used for queries of about 32 characters or more | Only with an answer model selected: the model rewords the question and ranks at most 16 passages. The embedding index in Blur's code is not started by the app | Goldfish ahead. The largest recall gap |
+| One search over everything | One call merges keyword, meaning, wiki and summary results | Keyword results with period summaries; the Library has its own tools | Goldfish ahead |
+| Understanding the question | A model with tools decides what to look up | A fixed planner reads time, app, site, people and intent in English and partly in Dutch, with no model. A selected model sees only what the planner retrieved | Blur ahead without a model. Goldfish ahead on freely worded questions |
+| Counting and comparing ("how often", "which day most") | Its assistant can run read-only analytical queries over memory | Time per app and per day; other counting questions are not answered | Goldfish ahead |
+| Filters for other programs (MCP) | App, site, two kinds of date range (when a capture was first saved, and when it was last on screen), order, and a note when the filters exclude everything | `app`, `domain`, one date range (`from`, `to`), `sort`, and `hint` | Level since this pass, except that Blur has one kind of date range |
+| Reading a source in full (MCP) | Up to 20 sources sharing about 36,000 characters, optionally around a phrase | Up to 3 sources of 4,096 bytes each, by offset | Goldfish ahead. Blur's smaller budget is deliberate |
+| Tools for other programs (MCP) | 17 | 13 | Goldfish ahead. `get_work_context`, `get_attention_context`, `get_memory_facts`, `get_nudge_history`, `get_wiki_article` and `list_time_rules` have no Blur equivalent; `list_tasks` and `get_chronicles` have no Goldfish one |
+| Keeping answers tied to sources | Its model is told that captured text is data, and coverage is checked | Every citation is checked, an answer that fails is replaced by quoted passages, what was left out is said, and all of it works with no model | Blur ahead |
+| Near-identical results | Can be folded together (a switch, off by default) | The same content seen again is one source; near-identical content is not folded | Level by default |
+
+### What this pass closed
+
+- **Window title and focused element on every Mac capture.** Since
+  2026-11-16 the Mac saves captures in parts so that long pages are kept
+  whole, and that path stored the app and the site but no window title and no
+  focused element. Only the fallback for windows that cannot be read in parts
+  stored them. So on a real Mac a word that appeared only in a window title
+  found nothing, the line above a quoted passage could not name the window,
+  and `window_title` was empty for other programs. Captures now carry both
+  (store schema 24). Captures saved before this build keep no title; there is
+  nothing to recover it from. The title is the one the window had when its
+  text was first saved, and it is not refreshed when the same text is seen
+  again. Reading a title from a real window goes through the reader the
+  fallback path already used; it was not exercised against real windows in
+  this pass, because that needs the running app.
+
+  Upgrade note: this build moves the store to schema 24 the first time it
+  opens it, without rewriting anything, and an older build then refuses that
+  store. A synced Mac on an older build stops importing captures at the first
+  one that has a title until it is upgraded; nothing is lost. Upgrade all
+  synced Macs together.
+- **Filters for other programs.** `search_memory` takes an app, a site, a date
+  range and an order next to the words, applies them strictly, and says so
+  when they exclude everything while the words alone would have matched.
+
+### Still open, largest first
+
+1. **Search by meaning without a chat model.** Blur finds different wording
+   only when an answer model is selected. The index and its background worker
+   exist in the code and are tested, but nothing starts them, and the provider
+   they were written for needs a separate local model server. A small
+   embedding model shipped with the app is the route Goldfish takes.
+2. **Typed and sent text, and the clipboard.** Blur records neither. Both are
+   a decision about what Blur should watch before they are work to do.
+3. **Counting and comparing questions.** "How many times did I open the
+   contract last week" is not answered.
+4. **Terminals and coding agents.** No marking of agent sessions and no
+   handling of terminal panes, so a day of agent output weighs like a day of
+   the person's own reading.
+5. **Calls.** No noticing that a call started, and no telling speakers apart
+   beyond microphone versus system audio.
+6. **Repeated chrome.** Sidebars and input boxes that survive the role filter
+   are stored and can be quoted.
+7. **Imports.** Nothing brings in chat or note exports.
+8. **Other programs.** Six tools without an equivalent, and a smaller budget
+   for reading sources in full.
+9. **Capture depth is unmeasured.** Whether depth 32 loses text in deeply
+   nested apps needs a run on real windows, which was not done.
 
 ## Background work and responsiveness (2026-12-22)
 
