@@ -161,24 +161,12 @@ func (d *desktop) watchCaptureChanges(done <-chan struct{}) {
 							d.loadTaskPage(d.taskAfter)
 						}
 					}
-					if d.page == "Today" || d.quickPreview {
-						if d.todayLoading {
-							d.todayRefreshPending = true
-						} else {
-							d.loadToday()
-						}
-					}
+					d.refreshTodayIfShown()
 					d.app.RequestUpdate()
 				})
 			case <-noteProcessingChanges:
 				d.app.Post(func() {
-					if d.page == "Today" {
-						if d.todayLoading {
-							d.todayRefreshPending = true
-						} else {
-							d.loadToday()
-						}
-					}
+					d.refreshTodayIfShown()
 					d.app.RequestUpdate()
 				})
 			case id := <-taskOpened:
@@ -671,6 +659,23 @@ func (d *desktop) captureLightState() captureLightState {
 		return captureLightPending
 	}
 	return captureLightPaused
+}
+
+// todayShown reports whether a surface that lists the day is open: the Today
+// page or the quick panel's day preview.
+func (d *desktop) todayShown() bool { return d.page == "Today" || d.quickPreview }
+
+// refreshTodayIfShown reloads the day after a change to its tasks or
+// suggestions, or queues the reload behind one that is already running.
+func (d *desktop) refreshTodayIfShown() {
+	if !d.todayShown() {
+		return
+	}
+	if d.todayLoading {
+		d.todayRefreshPending = true
+		return
+	}
+	d.loadToday()
 }
 
 func (d *desktop) navigatePage(page string) {
@@ -1965,10 +1970,8 @@ func (d *desktop) loadToday() bool {
 			}) {
 				return
 			}
-			if consumeLiveTodayRefresh(&d.todayRefreshPending) {
-				if d.page == "Today" || d.quickPreview {
-					d.loadToday()
-				}
+			if consumeLiveTodayRefresh(&d.todayRefreshPending) && d.todayShown() {
+				d.loadToday()
 			}
 			d.app.RequestUpdate()
 		})
