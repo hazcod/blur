@@ -480,6 +480,7 @@ type desktop struct {
 	searchComplete                bool
 	searchIndexingPending         bool
 	searchCoverageLimited         bool
+	searchOutsideScope            string // the period that had no match; the rows are from any time
 	searchFailed                  bool
 	askQuestion                   string
 	askResult                     *assistant.Result
@@ -916,7 +917,7 @@ func (d *desktop) askView() ui.View {
 			d.clearRecapSources()
 			d.searchHits, d.searchComplete, d.searchFailed = nil, false, false
 			d.searchSummaries = nil
-			d.searchIndexingPending, d.searchCoverageLimited = false, false
+			d.searchIndexingPending, d.searchCoverageLimited, d.searchOutsideScope = false, false, ""
 			d.expandedAnswer, d.memoryUI.meetingDetail = false, false
 			d.expandedSourceID, d.status = "", ""
 			d.askSourcesExpanded = false
@@ -2583,6 +2584,7 @@ func (d *desktop) runSearch() {
 				d.searchSummaries, d.searchTerms = page.Summaries, page.terms
 				d.searchIndexingPending = page.IndexingPending
 				d.searchCoverageLimited = page.CoverageLimited
+				d.searchOutsideScope = page.OutsideScope
 				d.searchComplete, d.searchFailed = true, err != nil
 				if err != nil {
 					d.status = friendlyError(err)
@@ -3831,7 +3833,7 @@ func (d *desktop) invalidateMemoryViews() {
 	d.chronicleSourcesLoading = false
 	d.clearKnowledgeSuggestions()
 	d.searchHits, d.searchSummaries = nil, nil
-	d.searchComplete, d.searchFailed, d.searchCoverageLimited = false, false, false
+	d.searchComplete, d.searchFailed, d.searchCoverageLimited, d.searchOutsideScope = false, false, false, ""
 	d.expandedSourceID = ""
 	d.library = knowledge.Page{}
 	d.libraryBrowser.matchingFacts = nil

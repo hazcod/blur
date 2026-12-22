@@ -102,6 +102,9 @@ func (d *desktop) memoryResultViews() []ui.View {
 		var rows []ui.View
 		if len(d.searchHits) > 0 {
 			rows = append(rows, wrapLabel("Matching sources").Style(styleSectionTitle))
+			if note := searchOutsideScopeNote(d.searchOutsideScope); note != "" && d.searchComplete {
+				rows = append(rows, wrapLabel(note).Style(styleMeta))
+			}
 		}
 		closest := false
 		for _, hit := range d.searchHits {

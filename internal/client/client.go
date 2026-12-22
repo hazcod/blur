@@ -1525,7 +1525,11 @@ type MemorySearchPage struct {
 	HasMore         bool
 	// Relaxed reports that some hits have only partial lexical support.
 	Relaxed bool
-	terms   []string
+	// OutsideScope names the period the query asked for ("on Saturday 14
+	// November", "yesterday") when nothing in it matched and the hits come
+	// from any time instead. Empty when the period was honoured.
+	OutsideScope string
+	terms        []string
 }
 
 func (c *Client) searchMemoryContext(ctx context.Context, query string, limit int) ([]SearchHit, error) {
@@ -1559,15 +1563,57 @@ func (c *Client) searchMemoryPageContext(ctx context.Context, query string, limi
 // Each caller holds one Client lifetime operation through its whole response;
 // this helper must not add nested admission or reset their timing budgets.
 func (c *Client) memorySearchPage(ctx context.Context, query string, limit int) (MemorySearchPage, error) {
+	page, plan, err := c.memorySearchPass(ctx, query, limit, searchAsAsked)
+	if err != nil || len(page.Hits)+len(page.Summaries) > 0 || !plan.Scope.Explicit || plan.Scope.IsZero() || len(plan.Terms) == 0 {
+		return page, err
+	}
+	// Nothing in the named period matches. A day in a search is as often part
+	// of what was said ("dinner saturday") as when it was seen, so the words
+	// are looked for in all of memory before the search is called empty, and
+	// the page says that its rows are not from that period.
+	for _, widening := range []searchWidening{searchWordsAnyTime, searchTopicAnyTime} {
+		wider, _, err := c.memorySearchPass(ctx, query, limit, widening)
+		if ctx.Err() != nil {
+			return MemorySearchPage{}, ctx.Err()
+		}
+		if err != nil {
+			// The honest empty page stands; it only cannot claim to be complete.
+			page.CoverageLimited = true
+			return page, nil
+		}
+		if len(wider.Hits) > 0 {
+			wider.OutsideScope = searchScopePhrase(plan.Scope)
+			return wider, nil
+		}
+	}
+	return page, nil
+}
+
+// searchScopePhrase names a period the way a sentence can carry it: "on
+// Saturday 14 November", "yesterday", "last week". A bare weekday gets its
+// date, because "on Saturday" does not say which one was meant.
+func searchScopePhrase(scope assistant.Scope) string {
+	if strings.HasPrefix(scope.Label, "on ") && !scope.Start.IsZero() {
+		return "on " + scope.Start.Format("Monday 2 January")
+	}
+	if scope.Label == "" {
+		return "in that period"
+	}
+	return scope.Label
+}
+
+// memorySearchPass is one complete search: plan, ranked rows, tasks and
+// summaries, validated against the memory it read.
+func (c *Client) memorySearchPass(ctx context.Context, query string, limit int, widening searchWidening) (MemorySearchPage, assistant.Plan, error) {
 	if c == nil || ctx == nil || limit < 1 || limit > MaxSearchResults {
-		return MemorySearchPage{}, ErrInvalidRequest
+		return MemorySearchPage{}, assistant.Plan{}, ErrInvalidRequest
 	}
 	c.aiPolicyMu.RLock()
 	policyEpoch := c.aiPolicyEpoch
 	c.aiPolicyMu.RUnlock()
 	epoch, stable := c.BeginMemoryRead()
 	if !stable {
-		return MemorySearchPage{}, ErrMemoryChanging
+		return MemorySearchPage{}, assistant.Plan{}, ErrMemoryChanging
 	}
 	// A split scope spans separate storage transactions. Capture the durable
 	// commit epoch before any planning/read, then validate the entire hydrated
@@ -1578,9 +1624,9 @@ func (c *Client) memorySearchPage(ctx context.Context, query string, limit int) 
 	if hasPublication {
 		publicationEpoch, publicationStable = publication.BeginPublicationRead()
 	}
-	page, plan, err := c.naturalSearchPage(ctx, query, limit)
+	page, plan, err := c.naturalSearchPage(ctx, query, limit, widening)
 	if err != nil {
-		return MemorySearchPage{}, err
+		return MemorySearchPage{}, assistant.Plan{}, err
 	}
 	if len(page.Hits) > limit {
 		page.HasMore = true
@@ -1589,7 +1635,7 @@ func (c *Client) memorySearchPage(ctx context.Context, query string, limit int) 
 	page.ExactPage = boundSearchHydration(page.ExactPage)
 	hits, err := c.hydrateSearchPage(ctx, page.ExactPage)
 	if err != nil {
-		return MemorySearchPage{}, err
+		return MemorySearchPage{}, assistant.Plan{}, err
 	}
 	terms := plan.Terms
 	// A capture may spell a compound of the query another way; its preview is
@@ -1603,7 +1649,7 @@ func (c *Client) memorySearchPage(ctx context.Context, query string, limit int) 
 	}
 	taskPage, err := c.naturalTaskSearch(ctx, taskPlan, limit)
 	if err != nil {
-		return MemorySearchPage{}, err
+		return MemorySearchPage{}, assistant.Plan{}, err
 	}
 	for i := range hits {
 		hits[i].Relaxed, hits[i].Semantic = page.relaxed[hits[i].SourceID], page.semantic[hits[i].SourceID]
@@ -1620,7 +1666,7 @@ func (c *Client) memorySearchPage(ctx context.Context, query string, limit int) 
 	summaries, summaryErr := c.searchSummaries(ctx, plan, terms)
 	if summaryErr != nil {
 		if ctx.Err() != nil {
-			return MemorySearchPage{}, ctx.Err()
+			return MemorySearchPage{}, assistant.Plan{}, ctx.Err()
 		}
 		summaries = nil
 	}
@@ -1631,21 +1677,21 @@ func (c *Client) memorySearchPage(ctx context.Context, query string, limit int) 
 	c.aiPolicyMu.RLock()
 	defer c.aiPolicyMu.RUnlock()
 	if c.aiPolicyEpoch != policyEpoch {
-		return MemorySearchPage{}, context.Canceled
+		return MemorySearchPage{}, assistant.Plan{}, context.Canceled
 	}
 	if err := ctx.Err(); err != nil {
-		return MemorySearchPage{}, err
+		return MemorySearchPage{}, assistant.Plan{}, err
 	}
 	if !c.MemoryReadCurrent(epoch) {
-		return MemorySearchPage{}, ErrMemoryChanging
+		return MemorySearchPage{}, assistant.Plan{}, ErrMemoryChanging
 	}
 	result := MemorySearchPage{Hits: hits, Summaries: summaries, IndexingPending: page.IndexingPending, CoverageLimited: page.CoverageLimited || taskPage.historyIncomplete || taskPage.semanticIssue != "" || summaryErr != nil || summaryLimited, HasMore: page.HasMore || taskMore, Relaxed: relaxed, terms: located}
 	if plan.Scope.End.Sub(plan.Scope.Start) > searchWindowSpan || plan.Scope.IsZero() && len(plan.Terms) == 0 {
 		if !hasPublication || !publicationStable || !publication.PublishRead(publicationEpoch, func() {}) {
-			return MemorySearchPage{}, ErrMemoryChanging
+			return MemorySearchPage{}, assistant.Plan{}, ErrMemoryChanging
 		}
 	}
-	return result, nil
+	return result, plan, nil
 }
 
 // fillSearchPresentation sets the preview, matched terms and emphasised span

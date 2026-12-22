@@ -42,6 +42,9 @@ type mcpSearchResponse struct {
 	Truncated       bool               `json:"truncated"`
 	IndexingPending bool               `json:"indexing_pending,omitempty"`
 	CoverageLimited bool               `json:"coverage_limited,omitempty"`
+	// OutsideScope names the period the query asked for when nothing in it
+	// matched; the results are then from any time.
+	OutsideScope string `json:"outside_time_scope,omitempty"`
 }
 
 // searchMCPMemory answers search_memory from the shared search core. The
@@ -92,7 +95,7 @@ func (c *Client) searchMCPMemory(ctx context.Context, epoch uint64, params mcpSe
 		return nil, ctx.Err()
 	}
 	build := func(excerptBytes int) mcpSearchResponse {
-		response := mcpSearchResponse{Results: make([]mcpSearchItem, 0, len(rows)), Relaxed: page.Relaxed, Truncated: truncated, IndexingPending: page.IndexingPending, CoverageLimited: page.CoverageLimited}
+		response := mcpSearchResponse{Results: make([]mcpSearchItem, 0, len(rows)), Relaxed: page.Relaxed, Truncated: truncated, IndexingPending: page.IndexingPending, CoverageLimited: page.CoverageLimited, OutsideScope: page.OutsideScope}
 		for _, r := range rows {
 			response.Results = append(response.Results, mcpSearchItem{
 				SourceID: r.hit.SourceID, AppID: r.hit.AppID, WindowTitle: r.hit.WindowTitle, Domain: r.hit.Domain,

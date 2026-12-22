@@ -162,6 +162,15 @@ func excerptView(excerpt string, terms []string) ui.View {
 	return ui.HWrap(views...).CrossAlign(layout.CrossStart)
 }
 
+// searchOutsideScopeNote says that the rows are not from the period the search
+// named, so a row from another day is never read as an answer about that day.
+func searchOutsideScopeNote(period string) string {
+	if period == "" {
+		return ""
+	}
+	return "Nothing saved " + period + " matches. Showing matches from any time instead."
+}
+
 // searchDivider is the thin marker before the closest (partial) matches.
 func searchDivider() ui.View {
 	return ui.VBox(hairline(), wrapLabel("Closest matches").Style(styleMeta)).Spacing(6).CrossAlign(layout.CrossStretch)

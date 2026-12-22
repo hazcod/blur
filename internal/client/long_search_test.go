@@ -260,7 +260,7 @@ func TestLongSearchUsesResolvedZoneAfterProcessClockWasCached(t *testing.T) {
 	c, _, _ := longSearchFixture(t)
 	t.Setenv("TZ", zone)
 	c.askNow = nil
-	_, plan, err := c.naturalSearchPage(context.Background(), `find "orchid invoice" in Mail in 2024`, 8)
+	_, plan, err := c.naturalSearchPage(context.Background(), `find "orchid invoice" in Mail in 2024`, 8, searchAsAsked)
 	if err != nil {
 		t.Fatal(err)
 	}

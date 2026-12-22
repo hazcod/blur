@@ -32,6 +32,9 @@ type searchScenario struct {
 	// scopeOnly marks a query with no terms (a time scope only), so rows carry
 	// no matched terms.
 	scopeOnly bool
+	// outside is the period the query named when nothing in it matched and the
+	// rows come from any time instead; empty when the period was honoured.
+	outside string
 	// knownGap marks a confirmed, currently failing case; gapProblem must appear
 	// in the joined problems so a gap cannot hide a different failure.
 	knownGap, gapProblem string
@@ -51,6 +54,16 @@ func searchScenarios() []searchScenario {
 		{name: "pentest", query: "pentest", present: []string{"notion-pentest-plan"}, within: 5, topGlob: "slack-dima-*", topN: 5, minTop: 1, absent: []string{"blur-self"}},
 		{name: "saturday-summary", query: "saturday", summary: "chronicle:day:2026-11-14", scopeOnly: true, present: []string{"slack-dima-2"}},
 		{name: "buildwise-packet", query: "buildwise packet url", first: "note-buildwise"},
+		// A day in a search is as often part of what was said as when it was
+		// seen. Nothing about dinner was on screen last Saturday; the message
+		// about the dinner on Saturday is what the words mean.
+		{name: "dinner-saturday", query: "dinner saturday", first: "wa-mama-dinner", outside: "on Saturday 14 November"},
+		{name: "dinner-on-saturday", query: "dinner on saturday", first: "wa-mama-dinner", outside: "on Saturday 14 November"},
+		{name: "plumber-friday", query: "plumber friday", first: "wa-lotte-plumber", outside: "on Friday 13 November"},
+		// No page holds both words, so the topic alone is looked for.
+		{name: "dinner-yesterday", query: "dinner yesterday", first: "wa-mama-dinner", outside: "yesterday"},
+		// A period that has a match is honoured.
+		{name: "invoice-last-week", query: "invoice last week", first: "mail-inbox"},
 	}
 }
 
@@ -109,6 +122,9 @@ func TestSearchScenario(t *testing.T) {
 				}
 			}
 			t.Logf("SEARCH %s: native=%v summaries=%v | mcp=%v summaries=%v relaxed=%t bytes=%d", s.name, native, nativeSummaries, mcp, mcpSummaries, response.Relaxed, len(wire))
+			if page.OutsideScope != s.outside || response.OutsideScope != s.outside {
+				problems = append(problems, fmt.Sprintf("rows from outside the named period: native %q, mcp %q, want %q", page.OutsideScope, response.OutsideScope, s.outside))
+			}
 
 			for surface, got := range map[string][]string{"native": native, "mcp": mcp} {
 				summaries := map[string][]string{"native": nativeSummaries, "mcp": mcpSummaries}[surface]

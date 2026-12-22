@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/golang-gui/goui/ui"
 )
 
 func TestSearchStatusLineCountsResultsSummariesAndClosestMatches(t *testing.T) {
@@ -154,5 +156,37 @@ func TestExcerptRunsClipUnbrokenTokensSoTheRowCannotStretch(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(joined, " "), "retest") || !strings.Contains(strings.Join(joined, " "), "https://evidence") {
 		t.Fatalf("clipping lost the surrounding words: %v", joined)
+	}
+}
+
+// A search that names a day and finds nothing on it shows what the words match
+// on other days, and says so above the rows: a row from another day is never
+// read as something from the day that was asked for.
+func TestSearchSaysWhenItsRowsAreNotFromTheNamedDay(t *testing.T) {
+	corpus := newScenarioCorpus(t)
+	const note = "Nothing saved on Saturday 14 November matches. Showing matches from any time instead."
+	for _, test := range []struct {
+		query string
+		want  bool
+	}{
+		{"dinner saturday", true},
+		{"dinner", false},
+		{"invoice last week", false},
+	} {
+		page, err := corpus.client.SearchMemoryPageContext(t.Context(), test.query)
+		if err != nil || len(page.Hits) == 0 {
+			t.Fatalf("%q: hits %d, err %v", test.query, len(page.Hits), err)
+		}
+		d := &desktop{app: &quickDashboardApp{}, client: corpus.client, page: "Ask", askQuestion: test.query, query: test.query,
+			searchHits: page.Hits, searchComplete: true, searchOutsideScope: page.OutsideScope}
+		text := mountedLibraryText(t, ui.VBox(d.memoryResultViews()...))
+		if strings.Contains(text, note) != test.want {
+			t.Errorf("%q: note shown = %v, want %v:\n%s", test.query, !test.want, test.want, text)
+		}
+	}
+	// With no rows there is nothing to qualify.
+	d := &desktop{app: &quickDashboardApp{}, client: corpus.client, page: "Ask", askQuestion: "x", query: "x", searchComplete: true, searchOutsideScope: "on Saturday 14 November"}
+	if text := mountedLibraryText(t, ui.VBox(d.memoryResultViews()...)); strings.Contains(text, "Showing matches") {
+		t.Errorf("note shown with no rows:\n%s", text)
 	}
 }

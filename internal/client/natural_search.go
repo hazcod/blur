@@ -15,7 +15,20 @@ import (
 	"github.com/hazcod/blur/internal/storage"
 )
 
-func (c *Client) naturalSearchPage(ctx context.Context, question string, limit int) (naturalPage, assistant.Plan, error) {
+// searchWidening says how a search is tried again after nothing in the period
+// its query named matched.
+type searchWidening int
+
+const (
+	searchAsAsked searchWidening = iota
+	// searchWordsAnyTime reads the period's words as text, in all of memory:
+	// "dinner saturday" finds the message about a dinner on Saturday.
+	searchWordsAnyTime
+	// searchTopicAnyTime keeps the topic and looks in all of memory.
+	searchTopicAnyTime
+)
+
+func (c *Client) naturalSearchPage(ctx context.Context, question string, limit int, widening searchWidening) (naturalPage, assistant.Plan, error) {
 	if c == nil || c.data == nil || ctx == nil || limit < 1 || limit > MaxSearchResults || len(question) > MaxQueryBytes || !utf8.ValidString(question) || strings.ContainsRune(question, 0) || strings.TrimSpace(question) == "" {
 		return naturalPage{}, assistant.Plan{}, ErrInvalidRequest
 	}
@@ -40,6 +53,21 @@ func (c *Client) naturalSearchPage(ctx context.Context, question string, limit i
 		if err != nil || len(plan.Terms) == 0 {
 			return naturalPage{}, plan, ErrInvalidRequest
 		}
+	}
+	switch widening {
+	case searchWordsAnyTime:
+		topic, err := assistant.QuestionSearchQuery(question)
+		if err != nil {
+			return naturalPage{}, plan, nil
+		}
+		words, err := search.NormalizeTokens(topic, search.MaxTerms)
+		if err != nil || len(words) <= len(plan.Terms) {
+			return naturalPage{}, plan, nil // the period added no word to look for
+		}
+		// Literal: every word must be there, with no closest matches.
+		plan.Scope, plan.Terms, plan.Literal = assistant.Scope{}, words, true
+	case searchTopicAnyTime:
+		plan.Scope = assistant.Scope{}
 	}
 	bounded := !plan.Scope.IsZero()
 	var segments []activity.Segment

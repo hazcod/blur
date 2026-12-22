@@ -53,6 +53,7 @@ type searchMemoryInput struct {
 type searchMemoryOutput struct {
 	IndexingPending bool               `json:"indexing_pending,omitempty"`
 	CoverageLimited bool               `json:"coverage_limited,omitempty"`
+	OutsideScope    string             `json:"outside_time_scope,omitempty"`
 	Relaxed         bool               `json:"relaxed,omitempty"`
 	Results         []searchMemoryHit  `json:"results"`
 	Summaries       []searchMemorySumm `json:"summaries,omitempty"`
@@ -88,7 +89,7 @@ type searchMemorySumm struct {
 
 const searchInputSchema = `{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1,"maxLength":512,"description":"A natural-language memory query; app, website, and time phrases narrow results. Quote text or code for literal matches."},"limit":{"type":"integer","minimum":1,"maximum":30,"description":"Maximum capture rows to return; defaults to 20. Summary rows are extra."}},"required":["query"]}`
 
-const searchOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"results":{"type":"array","maxItems":30,"items":{"type":"object","additionalProperties":false,"properties":{"source_id":{"type":"string","maxLength":64},"app_id":{"type":"string","maxLength":128},"window_title":{"type":"string","maxLength":256},"domain":{"type":"string","maxLength":253},"captured_at":{"type":"string","maxLength":40,"format":"date-time"},"last_seen_at":{"type":"string","maxLength":40,"format":"date-time"},"sighting_count":{"type":"integer","minimum":0},"excerpt":{"type":"string","maxLength":240},"matched_terms":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":64}},"partial_match":{"type":"boolean"},"partial_capture":{"type":"boolean"},"capture_time_unknown":{"type":"boolean"}},"required":["source_id","app_id","excerpt"]}},"summaries":{"type":"array","maxItems":5,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"level":{"type":"string","enum":["hour","day","week","month","year"]},"period":{"type":"string","maxLength":18},"start":{"type":"string","format":"date-time"},"end":{"type":"string","format":"date-time"},"excerpt":{"type":"string","maxLength":240},"source_ids":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":64}},"dirty":{"type":"boolean"},"coverage_limited":{"type":"boolean"}},"required":["id","level","period","start","end","excerpt","source_ids"]}},"relaxed":{"type":"boolean"},"truncated":{"type":"boolean"},"indexing_pending":{"type":"boolean"},"coverage_limited":{"type":"boolean"}},"required":["results","truncated"]}`
+const searchOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"results":{"type":"array","maxItems":30,"items":{"type":"object","additionalProperties":false,"properties":{"source_id":{"type":"string","maxLength":64},"app_id":{"type":"string","maxLength":128},"window_title":{"type":"string","maxLength":256},"domain":{"type":"string","maxLength":253},"captured_at":{"type":"string","maxLength":40,"format":"date-time"},"last_seen_at":{"type":"string","maxLength":40,"format":"date-time"},"sighting_count":{"type":"integer","minimum":0},"excerpt":{"type":"string","maxLength":240},"matched_terms":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":64}},"partial_match":{"type":"boolean"},"partial_capture":{"type":"boolean"},"capture_time_unknown":{"type":"boolean"}},"required":["source_id","app_id","excerpt"]}},"summaries":{"type":"array","maxItems":5,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"level":{"type":"string","enum":["hour","day","week","month","year"]},"period":{"type":"string","maxLength":18},"start":{"type":"string","format":"date-time"},"end":{"type":"string","format":"date-time"},"excerpt":{"type":"string","maxLength":240},"source_ids":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":64}},"dirty":{"type":"boolean"},"coverage_limited":{"type":"boolean"}},"required":["id","level","period","start","end","excerpt","source_ids"]}},"relaxed":{"type":"boolean"},"truncated":{"type":"boolean"},"indexing_pending":{"type":"boolean"},"coverage_limited":{"type":"boolean"},"outside_time_scope":{"type":"string","maxLength":64}},"required":["results","truncated"]}`
 
 const snapshotInputSchema = `{"type":"object","additionalProperties":false,"properties":{"source_ids":{"type":"array","items":{"type":"string","pattern":"^[0-9a-f]{64}$"},"minItems":1,"maxItems":3,"uniqueItems":true,"description":"Source IDs from search_memory results."},"offsets":{"type":"object","additionalProperties":{"type":"integer","minimum":0},"description":"Optional byte offset for each source_id, using next_offset_bytes from the prior response."},"max_bytes_per_source":{"type":"integer","minimum":4,"maximum":4096,"default":4096}},"required":["source_ids"]}`
 
@@ -211,7 +212,7 @@ func New(reader RPCReader) *mcp.Server {
 	server.AddTool(&mcp.Tool{
 		Name:         "search_memory",
 		Title:        "Search Blur memory",
-		Description:  "Search locally saved captures, notes, tasks and reminders by topic, app, website or time. Keywords are ANDed; when too few captures match every keyword, the closest matches (some keywords only) are appended and flagged partial_match. Quoted text and code stay literal. Each excerpt is a short preview, not the capture: open get_snapshots with the source_id before quoting exact wording, numbers or times. Summary rows are indexes over recaps, not evidence: read one with get_chronicle using its level and period. For questions about what happened in a time range, prefer get_recent_activity, get_working_memory or get_chronicle. Results are returned to the MCP host and may be sent to its configured model provider.",
+		Description:  "Search locally saved captures, notes, tasks and reminders by topic, app, website or time. Keywords are ANDed; when too few captures match every keyword, the closest matches (some keywords only) are appended and flagged partial_match. Quoted text and code stay literal. When the query names a time and nothing saved in that period matches, results from any time are returned and outside_time_scope names the period that had no match. Each excerpt is a short preview, not the capture: open get_snapshots with the source_id before quoting exact wording, numbers or times. Summary rows are indexes over recaps, not evidence: read one with get_chronicle using its level and period. For questions about what happened in a time range, prefer get_recent_activity, get_working_memory or get_chronicle. Results are returned to the MCP host and may be sent to its configured model provider.",
 		InputSchema:  json.RawMessage(searchInputSchema),
 		OutputSchema: json.RawMessage(searchOutputSchema),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &openWorld},
@@ -1370,6 +1371,9 @@ func searchMemory(ctx context.Context, reader RPCReader, request *mcp.CallToolRe
 	if len(output.Summaries) > 0 {
 		summary += " " + strconv.Itoa(len(output.Summaries)) + " recap summaries are indexes: read them with get_chronicle."
 	}
+	if output.OutsideScope != "" {
+		summary += " Nothing matched " + output.OutsideScope + "; these results are from any time."
+	}
 	if output.Relaxed {
 		summary += " Closest matches that lack some keywords are included and flagged partial_match."
 	}
@@ -1420,7 +1424,11 @@ func decodeJSON(data []byte, target any) error {
 }
 
 func boundSearchOutput(input searchMemoryOutput, limit int) (searchMemoryOutput, bool) {
-	output := searchMemoryOutput{Results: make([]searchMemoryHit, 0, min(len(input.Results), limit)), Truncated: input.Truncated, IndexingPending: input.IndexingPending, CoverageLimited: input.CoverageLimited, Relaxed: input.Relaxed}
+	// Rows without their period would read as rows from the day asked for.
+	if input.OutsideScope != "" && (!validOutputText(input.OutsideScope, 64) || strings.ContainsAny(input.OutsideScope, "\r\n")) {
+		return searchMemoryOutput{}, false
+	}
+	output := searchMemoryOutput{Results: make([]searchMemoryHit, 0, min(len(input.Results), limit)), Truncated: input.Truncated, IndexingPending: input.IndexingPending, CoverageLimited: input.CoverageLimited, Relaxed: input.Relaxed, OutsideScope: input.OutsideScope}
 	for _, hit := range input.Results {
 		if len(output.Results) >= limit {
 			output.Truncated = true
