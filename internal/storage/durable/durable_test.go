@@ -1158,12 +1158,19 @@ func writeSchemaVersionFixture(t *testing.T, path string, key securestore.Key, v
 			t.Fatal(err)
 		}
 	}
-	err = store.state.db.Update(context.Background(), func(writer bolt.Writer) error {
+	downgradeSchemaStore(t, store, version, 64)
+}
+
+// downgradeSchemaStore rewrites a small open store as a writer of an earlier
+// schema would have left it, then closes it.
+func downgradeSchemaStore(t *testing.T, store *Store, version uint32, rows int) {
+	t.Helper()
+	err := store.state.db.Update(context.Background(), func(writer bolt.Writer) error {
 		tx := &Tx{store: store, writer: writer, active: true}
 		if err := tx.loadManifestLocked(); err != nil {
 			return err
 		}
-		entries, more, err := writer.Scan(nil, nil, 64, bolt.MaxTransactionBytes-bolt.MaxKeyBytes)
+		entries, more, err := writer.Scan(nil, nil, rows, bolt.MaxTransactionBytes-bolt.MaxKeyBytes)
 		if err != nil {
 			return err
 		}

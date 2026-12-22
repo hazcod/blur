@@ -20,7 +20,7 @@ type captureRangeWork struct {
 }
 
 func (w captureRangeWork) valid(parts int64) bool {
-	return w.CoreTerms >= 0 && w.CoreTerms <= captureRangeQueueMax && w.Stage >= 0 && w.Stage <= 3 && w.Start >= 0 && w.FirstPart >= 0 && w.FirstPart < parts && w.Metadata >= 0 && w.Metadata <= 128+253 && (w.Stage == 0 && w.Offset >= w.Start && w.Part >= w.FirstPart && w.Part < parts || w.Stage > 0 && w.End > w.Start && w.LastPart >= w.FirstPart && w.LastPart < parts) && (w.Stream == nil || w.Stage == 2 && w.Stream.Valid())
+	return w.CoreTerms >= 0 && w.CoreTerms <= captureRangeQueueMax && w.Stage >= 0 && w.Stage <= 3 && w.Start >= 0 && w.FirstPart >= 0 && w.FirstPart < parts && w.Metadata >= 0 && w.Metadata <= captureMetadataBytes && (w.Stage == 0 && w.Offset >= w.Start && w.Part >= w.FirstPart && w.Part < parts || w.Stage > 0 && w.End > w.Start && w.LastPart >= w.FirstPart && w.LastPart < parts) && (w.Stream == nil || w.Stage == 2 && w.Stream.Valid())
 }
 
 func captureIdentifierRune(r rune) bool {
@@ -162,7 +162,7 @@ func (tx *Tx) advanceCaptureRangeWork(id string, edition *captureEditionRecord, 
 		if err != nil {
 			return err
 		}
-		metadata, err := searchFieldTermsLimit("", summary.Header().AppID(), summary.Header().Domain(), "", 128+253)
+		metadata, err := captureMetadataTerms(summary.Header())
 		if err != nil {
 			return err
 		}
@@ -190,7 +190,7 @@ func (tx *Tx) advanceCaptureRangeWork(id string, edition *captureEditionRecord, 
 		}
 		return nil
 	}
-	metadata, err := searchFieldTermsLimit("", summary.Header().AppID(), summary.Header().Domain(), "", 128+253)
+	metadata, err := captureMetadataTerms(summary.Header())
 	if err != nil {
 		return err
 	}

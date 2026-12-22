@@ -138,6 +138,16 @@ func feedCaptureIndexTokens(stream *search.CaptureTokenStream, text string, offs
 	return used, out, nil
 }
 
+// captureMetadataBytes bounds the app, domain and window title of a capture,
+// and so also the number of distinct terms they can yield.
+const captureMetadataBytes = 128 + 253 + capture.MaxTitleBytes
+
+// captureMetadataTerms are the terms every part and range of a capture carries
+// from its header.
+func captureMetadataTerms(header capture.CaptureHeader) (map[string]byte, error) {
+	return searchFieldTermsLimit("", header.AppID(), header.Domain(), header.Title(), captureMetadataBytes)
+}
+
 func (tx *Tx) prepareCaptureStreamPart(id string, r captureEditionRecord, summary capture.CaptureSummary, part capture.CapturePart) (int, error) {
 	sourceID := capturePartSourceID(id, r.Publication, part.Index())
 	mapping, found, err := tx.store.captureIndexPartReader(tx.writer, sourceID)
@@ -159,7 +169,7 @@ func (tx *Tx) prepareCaptureStreamPart(id string, r captureEditionRecord, summar
 			return 0, err
 		}
 	}
-	metadata, err := searchFieldTermsLimit("", summary.Header().AppID(), summary.Header().Domain(), "", 128+253)
+	metadata, err := captureMetadataTerms(summary.Header())
 	if err != nil {
 		return 0, err
 	}
@@ -171,7 +181,7 @@ func (tx *Tx) prepareCaptureStreamPart(id string, r captureEditionRecord, summar
 		return exactIndexBatchTerms, nil
 	}
 	// Preserve exact metadata/text scoring before streaming text admission.
-	raw, err := searchFieldTermsLimit(part.Text(), summary.Header().AppID(), summary.Header().Domain(), "", capture.MaxCapturePartTextBytes+128+253)
+	raw, err := searchFieldTermsLimit(part.Text(), summary.Header().AppID(), summary.Header().Domain(), summary.Header().Title(), capture.MaxCapturePartTextBytes+captureMetadataBytes)
 	if err != nil {
 		return 0, err
 	}

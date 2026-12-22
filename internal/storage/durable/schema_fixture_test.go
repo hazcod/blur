@@ -50,7 +50,7 @@ func schemaFixtureRecordAtVersion(t *testing.T, s *Store, entry bolt.Entry, vers
 	for _, namespace := range []string{"search-index-tree-v4", "search-index-reverse-v4", "search-index-state-v1", "search-pending-v1", "search-proof-v1", "search-source-page-v1"} {
 		namespaces = append(namespaces, namespace, "capture-part."+namespace)
 	}
-	for _, namespace := range []string{captureTimeMigrationNamespace, projectionIndexNamespace, observationTimelineNS, observationTimelineSourceNS, captureHourNS, captureHourSourceNS, erasureNamespace, captureNS, deletionCutoffNS, deletionChangeNS, observationSightingNS, importedNS, tombstoneNS} {
+	for _, namespace := range []string{captureTimeMigrationNamespace, projectionIndexNamespace, observationTimelineNS, observationTimelineSourceNS, captureHourNS, captureHourSourceNS, erasureNamespace, captureNS, "capture-part-time", "capture-part-time-ref", deletionCutoffNS, deletionChangeNS, observationSightingNS, importedNS, tombstoneNS} {
 		namespaces = append(namespaces, "index:"+namespace)
 	}
 	for _, namespace := range namespaces {
@@ -62,6 +62,6 @@ func schemaFixtureRecordAtVersion(t *testing.T, s *Store, entry bolt.Entry, vers
 		clear(plain)
 		return replacement, err
 	}
-	t.Fatal("schema fixture contains an unrecognised authenticated namespace")
+	t.Fatalf("schema fixture contains an unrecognised authenticated namespace for key %x", entry.Key)
 	return nil, ErrCorrupt
 }

@@ -33,10 +33,10 @@ import (
 )
 
 const (
-	// Schema 23 adds restartable note-work retirement. Older readers
-	// cannot erase or process those records and must reject the store.
-	// Existing primary and derivative payload ciphertext remains unchanged.
-	OpenSchemaVersion = 23
+	// Schema 24 adds version-2 capture headers, which carry the window title
+	// and focused-element breadcrumb. Older readers reject those headers and
+	// must refuse the store. Existing records are not rewritten.
+	OpenSchemaVersion = 24
 	valueVersion      = 1
 	recordRevision    = 1
 	storedValueHeader = 1 + 4
@@ -425,7 +425,7 @@ func (s *Store) validateAndMigrate(ctx context.Context, migrationHook func() err
 	}
 	for version < OpenSchemaVersion {
 		switch version {
-		case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22:
+		case 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23:
 			if err := s.migrateSchema(ctx, version, OpenSchemaVersion, migrationHook); err != nil {
 				return err
 			}

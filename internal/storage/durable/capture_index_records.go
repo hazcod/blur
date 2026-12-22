@@ -84,7 +84,7 @@ func (s *Store) captureIndexPartReader(reader bolt.Reader, id string) (captureIn
 	if err != nil || !found {
 		return r, found, err
 	}
-	if r.Version != captureIndexVersion || !validHash(r.EditionID) || !validHash(r.Publication) || r.Index < 0 || r.Bytes < 1 || r.MetadataIndexed < 0 || r.MetadataIndexed > 128+253 || r.MetadataIndexed != 0 && r.Format != captureIndexContentFormat || !validCaptureIndexFormat(r.Format) || r.sourceID() != id || r.Range && (r.Start < 0 || r.End <= r.Start || r.End-r.Start != int64(r.Bytes) || r.LastPart <= r.Index || !captureOptionalID(r.Next) || r.Next == id || r.Format != captureIndexContentFormat) || !r.Range && (r.Bytes > 32<<10 || r.Start != 0 || r.End != 0 || r.LastPart != 0 || r.Next != "") {
+	if r.Version != captureIndexVersion || !validHash(r.EditionID) || !validHash(r.Publication) || r.Index < 0 || r.Bytes < 1 || r.MetadataIndexed < 0 || r.MetadataIndexed > captureMetadataBytes || r.MetadataIndexed != 0 && r.Format != captureIndexContentFormat || !validCaptureIndexFormat(r.Format) || r.sourceID() != id || r.Range && (r.Start < 0 || r.End <= r.Start || r.End-r.Start != int64(r.Bytes) || r.LastPart <= r.Index || !captureOptionalID(r.Next) || r.Next == id || r.Format != captureIndexContentFormat) || !r.Range && (r.Bytes > 32<<10 || r.Start != 0 || r.End != 0 || r.LastPart != 0 || r.Next != "") {
 		return r, false, ErrCorrupt
 	}
 	return r, true, nil
