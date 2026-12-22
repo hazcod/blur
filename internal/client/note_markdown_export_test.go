@@ -28,7 +28,7 @@ func TestMarkdownExportKeepsExactTextAndAtomicallyReplacesDestination(t *testing
 		t.Fatal("Markdown was altered or not exported", err)
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || !unixModeIs(info, 0o600) {
 		t.Fatal("export permissions are not private", err)
 	}
 	if err := writeMarkdownExport(path, "bad\x00input"); err == nil {
@@ -185,7 +185,7 @@ func TestSavedMemoryExportsAllNotesFromItsMarkdownAction(t *testing.T) {
 		t.Fatal("archive was not committed", err)
 	}
 	info, err := os.Stat(destination)
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || !unixModeIs(info, 0o600) {
 		t.Fatalf("archive permissions are not private: info=%v err=%v", info, err)
 	}
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))

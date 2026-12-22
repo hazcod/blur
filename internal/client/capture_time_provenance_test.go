@@ -28,9 +28,7 @@ func legacyRecallClient(t *testing.T) (*Client, *durable.Store, time.Time, strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, fixture, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testdir.WriteFile(t, path, fixture)
 	s, err := durable.OpenDurable(path, key, durable.OpenExisting)
 	if err != nil {
 		t.Fatal(err)

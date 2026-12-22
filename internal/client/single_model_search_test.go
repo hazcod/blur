@@ -914,9 +914,7 @@ func TestSingleModelBootstrapLeavesLegacyEmbeddingSettingsUntouched(t *testing.T
 	dir := testdir.Private(t)
 	path := filepath.Join(dir, "memory-index.json")
 	saved := []byte(`{"enabled":true,"endpoint":"http://127.0.0.1:11434","model":"embeddinggemma","dimensions":768}`)
-	if err := os.WriteFile(path, saved, 0600); err != nil {
-		t.Fatal(err)
-	}
+	testdir.WriteFile(t, path, saved)
 	app, err := openLocalAppAt(context.Background(), dir, &bootstrapSecrets{values: make(map[string][]byte)}, rand.Reader)
 	if err != nil {
 		t.Fatal(err)

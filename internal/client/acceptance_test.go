@@ -38,7 +38,7 @@ func TestAcceptancePreferencesStartPausedAndPreserveFixtureChanges(t *testing.T)
 		t.Fatal("relaunch replaced fixture preferences", again, err)
 	}
 	info, err := os.Stat(config.DataDirectory())
-	if err != nil || info.Mode().Perm() != 0o700 {
+	if err != nil || !unixModeIs(info, 0o700) {
 		t.Fatal("fixture data is not private", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -53,11 +54,14 @@ func TestMemorySearchSettingsRejectRemoteAndUnsafeFiles(t *testing.T) {
 	if err := writeMemoryIndexSettings(path, settings); err == nil {
 		t.Fatal("remote embedding endpoint accepted")
 	}
-	if err := os.Chmod(path, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readMemoryIndexSettings(path); err == nil {
-		t.Fatal("publicly readable search settings accepted")
+	// Windows has no permission bits to loosen.
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readMemoryIndexSettings(path); err == nil {
+			t.Fatal("publicly readable search settings accepted")
+		}
 	}
 }
 

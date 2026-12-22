@@ -180,9 +180,7 @@ func TestOpenDurableWrongKeyAndCorruptFilesDoNotChangeBytes(t *testing.T) {
 
 	corruptPath := durableTestPath(t)
 	const sentinel = "SENTINEL_MALFORMED_DURABLE_DATABASE"
-	if err := os.WriteFile(corruptPath, []byte(sentinel), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testdir.WriteFile(t, corruptPath, []byte(sentinel))
 	if _, err := OpenDurable(corruptPath, key, OpenExisting); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("OpenDurable(malformed) error = %v, want ErrCorrupt", err)
 	}

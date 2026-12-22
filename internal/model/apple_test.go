@@ -193,6 +193,7 @@ func TestAppleRequestTokenEstimateIsConservativeAndNeedsNoHelperCall(t *testing.
 }
 
 func TestAppleContextTokenLimitCachesRecentSuccessfulStatus(t *testing.T) {
+	skipWithoutUnixFileModes(t)
 	client, err := newApple(os.Args[0])
 	if err != nil {
 		t.Fatal(err)
@@ -215,6 +216,7 @@ func TestAppleContextTokenLimitCachesRecentSuccessfulStatus(t *testing.T) {
 }
 
 func TestAppleContextBudgetFailureInvalidatesCachedCapacity(t *testing.T) {
+	skipWithoutUnixFileModes(t)
 	client, err := newApple(os.Args[0])
 	if err != nil {
 		t.Fatal(err)

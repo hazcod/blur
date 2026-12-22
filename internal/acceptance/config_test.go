@@ -3,6 +3,7 @@ package acceptance
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -22,6 +23,9 @@ func fixtureConfig(t *testing.T) (string, string) {
 	return directory, nonce
 }
 func TestAcceptanceConfigBindsPrivateDirectoryAndFixtureNamespace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the acceptance fixture is recognized by its Unix permission bits, which Windows files do not have")
+	}
 	directory, nonce := fixtureConfig(t)
 	config, err := loadAt(directory, nonce)
 	if err != nil || !strings.HasSuffix(config.DataDirectory(), "/Data") || !strings.Contains(config.Domain, nonce) || !strings.Contains(config.SecretService, nonce) || config.SecretService == "sh.blur.desktop" {

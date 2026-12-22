@@ -38,11 +38,11 @@ func TestOpenLocalAppCreatesPrivateStoreAndReopensIt(t *testing.T) {
 		t.Fatalf("first close: %v", err)
 	}
 	info, err := os.Stat(dir)
-	if err != nil || info.Mode().Perm() != 0o700 {
+	if err != nil || !unixModeIs(info, 0o700) {
 		t.Fatalf("data directory mode = %v, err=%v", info, err)
 	}
 	fileInfo, err := os.Stat(filepath.Join(dir, "memory.db"))
-	if err != nil || fileInfo.Mode().Perm() != 0o600 {
+	if err != nil || !unixModeIs(fileInfo, 0o600) {
 		t.Fatalf("database mode = %v, err=%v", fileInfo, err)
 	}
 	app, err = openLocalAppAt(context.Background(), dir, secrets, rand.Reader)
@@ -100,7 +100,10 @@ func TestStartupDiagnosticIdentifiesTheFailingStorageBoundary(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "database_probe":
-				if err := os.MkdirAll(filepath.Join(dir, "memory.db"), 0o700); err != nil {
+				// The data folder itself has to pass, so that startup gets
+				// as far as the database.
+				testdir.MakePrivate(t, dir)
+				if err := os.Mkdir(filepath.Join(dir, "memory.db"), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			case "encryption_key":
@@ -131,14 +134,10 @@ func TestStartupDiagnosticIdentifiesTheFailingStorageBoundary(t *testing.T) {
 
 func TestOpenLocalAppReportsCorruptStoreWithoutRewritingIt(t *testing.T) {
 	dir := filepath.Join(testdir.Private(t), "Blur")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testdir.MakePrivate(t, dir)
 	path := filepath.Join(dir, "memory.db")
 	original := []byte("corrupt encrypted store fixture")
-	if err := os.WriteFile(path, original, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testdir.WriteFile(t, path, original)
 	secrets := &bootstrapSecrets{values: make(map[string][]byte)}
 	_, err := openLocalAppAt(context.Background(), dir, secrets, rand.Reader)
 	if !errors.Is(err, ErrEncryptedStoreCorrupt) {
