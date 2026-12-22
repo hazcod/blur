@@ -69,10 +69,20 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - name: Keep test files on the work drive
+        # Tests create thousands of small databases in the temporary folder.
+        # On the Windows runner the default one is on the system drive; the
+        # runner's own is on the work drive, next to the checkout.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Tests with cgo disabled
         # The storage tests write to disk for real, which is slow on macOS and
-        # Windows: go test's default of ten minutes per package is too short.
-        run: go test -count=1 -timeout 30m ./...
+        # slower still on Windows: go test's default of ten minutes per package
+        # is too short.
+        run: go test -count=1 -timeout ${{ runner.os == 'Windows' && '60m' || '30m' }} ./...
         env:
           CGO_ENABLED: '0'
           BLUR_REQUIRE_DBUS_FIXTURE: ${{ matrix.os == 'ubuntu-latest' && '1' || '0' }}
