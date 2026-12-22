@@ -67,6 +67,16 @@ func TestHitCaptionIsAppTitleThenTimeFallingBackToDomain(t *testing.T) {
 	if got := searchHitCaption(withTitle); got != "Slack, Dima Vermeulen, 15 Nov 2026, 14:47" {
 		t.Errorf("caption with title = %q", got)
 	}
+	// Many windows end their title with the app's own name; the row has
+	// already said it, and a title that is only the app name says nothing.
+	repeated := SearchHit{AppID: "com.tinyspeck.slackmacgap", Domain: "app.slack.com", WindowTitle: "#lantern – Fernway Studio – Slack", CapturedAt: at}
+	if got := searchHitCaption(repeated); got != "Slack, #lantern – Fernway Studio, 15 Nov 2026, 14:47" {
+		t.Errorf("caption with the app name in the title = %q", got)
+	}
+	onlyApp := SearchHit{AppID: "com.tinyspeck.slackmacgap", Domain: "app.slack.com", WindowTitle: "Slack", CapturedAt: at}
+	if got := searchHitCaption(onlyApp); got != "Slack, app.slack.com, 15 Nov 2026, 14:47" {
+		t.Errorf("caption whose title is only the app name = %q", got)
+	}
 	noTitle := SearchHit{AppID: "com.kagi.kagimacOS", Domain: "tiiny.ai", CapturedAt: at}
 	if got := searchHitCaption(noTitle); !strings.HasSuffix(got, ", tiiny.ai, 15 Nov 2026, 14:47") {
 		t.Errorf("caption without a title must show the domain: %q", got)

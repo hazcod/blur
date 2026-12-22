@@ -60,6 +60,11 @@ func passageTime(value, now time.Time) string {
 	return at.Format("Mon 2 Jan 2006, 15:04")
 }
 
+// WindowLabel is a window title as it reads next to its app's name: without
+// the app name many windows append, and cut when it is very long. It is ""
+// when the title says nothing beyond the app.
+func WindowLabel(title, app string) string { return windowLabel(title, app) }
+
 // windowLabel drops the app name that many windows append to their title, so
 // the header does not say it twice.
 func windowLabel(title, app string) string {

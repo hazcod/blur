@@ -8,6 +8,8 @@ import (
 	"github.com/golang-gui/goui/layout"
 	"github.com/golang-gui/goui/theme/modern"
 	"github.com/golang-gui/goui/ui"
+
+	"github.com/hazcod/blur/internal/assistant"
 )
 
 // searchRunWords is how many plain words one label holds. The preview wraps at
@@ -109,12 +111,19 @@ func summaryHeading(summary MemorySummaryHit) string {
 // when the capture has one, else the site.
 func searchHitCaption(hit SearchHit) string {
 	parts := make([]string, 0, 3)
+	app := ""
 	if hit.AppID != "" {
-		parts = append(parts, displayAppName(hit.AppID))
+		app = displayAppName(hit.AppID)
+		parts = append(parts, app)
+	}
+	// A title that only repeats the app, or ends in its name, is not said twice.
+	title := strings.TrimSpace(hit.WindowTitle)
+	if app != "" {
+		title = assistant.WindowLabel(title, app)
 	}
 	switch {
-	case strings.TrimSpace(hit.WindowTitle) != "":
-		parts = append(parts, strings.TrimSpace(hit.WindowTitle))
+	case title != "":
+		parts = append(parts, title)
 	case hit.Domain != "":
 		parts = append(parts, hit.Domain)
 	}

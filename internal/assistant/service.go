@@ -816,6 +816,17 @@ func EmptyAnswerText(plan Plan, d Diagnosis) string {
 	if issue != "" {
 		return "I found no saved sources for that request. " + issue
 	}
+	if d.CapturePaused && (plan.Kind == KindLookup || plan.Kind == KindEntity) {
+		// Pausing explains only what was seen since. It is not why something
+		// older is missing, and resuming would not bring that back, so the
+		// answer says what the search found and adds the pause after it.
+		searched := d
+		searched.CapturePaused = false
+		if d.PausedSince.IsZero() {
+			return EmptyAnswerText(plan, searched) + " Capture is paused, so nothing new is being saved."
+		}
+		return EmptyAnswerText(plan, searched) + " Capture has been paused since " + d.PausedSince.Format("15:04") + ", so nothing after that was saved."
+	}
 	switch {
 	case d.CapturePaused:
 		if d.PausedSince.IsZero() {
