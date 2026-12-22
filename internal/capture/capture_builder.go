@@ -34,6 +34,9 @@ type CaptureBuilder struct {
 	stream                       *privacy.MappedStream
 	state                        captureBuildState
 	closed, busy, abortRequested bool
+	// headerUsed is set once the header has left the builder or content was
+	// written: from then on it can no longer change.
+	headerUsed bool
 }
 
 func NewCaptureBuilder(appID, domain, sourceKey string, at time.Time) (*CaptureBuilder, error) {
@@ -59,7 +62,43 @@ func (b *CaptureBuilder) Header() CaptureHeader {
 	if b == nil {
 		return CaptureHeader{}
 	}
+	b.headerUsed = true
 	return b.header
+}
+
+// SetContext records where the text was seen: the window title and the focused
+// element's labels. It must precede the first use of the header. Fields are
+// sanitized as an observation's are; context never fails a capture, so what
+// cannot be made safe or stored is dropped.
+func (b *CaptureBuilder) SetContext(title, role, name, path string) error {
+	if b == nil || b.closed || b.headerUsed {
+		return ErrCaptureClosed
+	}
+	if !validAXRole(role) {
+		role = ""
+	}
+	b.header = headerWithContext(b.header, sanitizeTitle(title), role, sanitizeFocusText(name), sanitizeFocusText(path))
+	return nil
+}
+
+// headerWithContext returns h with already sanitized context, or h unchanged
+// when the result would not validate or would not fit the stored header bound.
+func headerWithContext(h CaptureHeader, title, role, name, path string) CaptureHeader {
+	out := h
+	out.title, out.focusedRole, out.focusedName, out.focusedPath = title, role, name, path
+	if _, err := MarshalAuthenticatedCaptureHeader(out); err != nil {
+		return h
+	}
+	return out
+}
+
+// readContext runs the optional native readers, each under its own budget, and
+// records what they return. browser marks a browser app, whose private-window
+// titles are never kept.
+func (b *CaptureBuilder) readContext(ctx context.Context, title func(context.Context) string, focus func(context.Context) (rawFocus, bool), browser bool) {
+	role, name, path := readFocusForCapture(ctx, focus)
+	// A refusal means the header is already in use; the capture goes on without.
+	_ = b.SetContext(readTitleForCapture(ctx, title, browser), role, name, path)
 }
 func (b *CaptureBuilder) Abort() {
 	if b == nil {
@@ -100,6 +139,7 @@ func (b *CaptureBuilder) operation(ctx context.Context, raw string, coverage Cap
 	if final && b.state.rawBytes == 0 {
 		return empty, ErrCaptureInvalid
 	}
+	b.headerUsed = true
 	b.busy = true
 	b.abortRequested = false
 	defer func() {

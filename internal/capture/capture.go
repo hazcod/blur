@@ -36,6 +36,9 @@ type CaptureHeader struct {
 	at                                            time.Time
 	admission                                     bool
 	redactionVersion                              int
+	// Optional context: where the text was seen. It is sanitized like the
+	// observation's, and no identity (family, root, part or content ID) covers it.
+	title, focusedRole, focusedName, focusedPath string
 }
 
 func (h CaptureHeader) AppID() string         { return h.appID }
@@ -45,6 +48,15 @@ func (h CaptureHeader) FamilyID() string      { return h.familyID }
 func (h CaptureHeader) CaptureID() string     { return h.captureID }
 func (h CaptureHeader) CapturedAt() time.Time { return h.at }
 func (h CaptureHeader) RedactionVersion() int { return h.redactionVersion }
+
+// Title is the sanitized window title, or "" when none was recorded.
+func (h CaptureHeader) Title() string       { return h.title }
+func (h CaptureHeader) FocusedRole() string { return h.focusedRole }
+func (h CaptureHeader) FocusedName() string { return h.focusedName }
+func (h CaptureHeader) FocusedPath() string { return h.focusedPath }
+func (h CaptureHeader) hasContext() bool {
+	return h.title != "" || h.focusedRole != "" || h.focusedName != "" || h.focusedPath != ""
+}
 func (h CaptureHeader) InitialRoot() string {
 	if h.Validate() != nil {
 		return ""
@@ -56,6 +68,9 @@ func (h CaptureHeader) InitialRoot() string {
 }
 func (h CaptureHeader) Validate() error {
 	if len(h.appID) > 128 || len(h.domain) > 253 || h.redactionVersion != privacy.StreamVersion || !captureHashID(h.sourceKey) || !captureHashID(h.captureID) || !captureHashID(h.familyID) || h.at.IsZero() || !time.Unix(0, h.at.UnixNano()).UTC().Equal(h.at) {
+		return ErrCaptureInvalid
+	}
+	if !validTitle(h.title) || !validFocusFields(h.focusedRole, h.focusedName, h.focusedPath) {
 		return ErrCaptureInvalid
 	}
 	app, appOK := normalizeAppID(h.appID)

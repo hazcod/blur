@@ -138,33 +138,33 @@ func (e Evidence) Truncated() bool {
 }
 
 // FocusedRole, FocusedName and FocusedPath expose the focused-element
-// breadcrumb of a single-observation source. Multipart captures carry none.
+// breadcrumb of the source: the observation's, or the capture header's.
 func (e Evidence) FocusedRole() string {
 	if e.kind == 1 {
 		return e.observation.FocusedRole()
 	}
-	return ""
+	return e.summary.Header().FocusedRole()
 }
 func (e Evidence) FocusedName() string {
 	if e.kind == 1 {
 		return e.observation.FocusedName()
 	}
-	return ""
+	return e.summary.Header().FocusedName()
 }
 func (e Evidence) FocusedPath() string {
 	if e.kind == 1 {
 		return e.observation.FocusedPath()
 	}
-	return ""
+	return e.summary.Header().FocusedPath()
 }
 
-// Title is the sanitized window title of a single-observation source. A
-// multipart capture carries none.
+// Title is the sanitized window title of the source, or "" when none was
+// recorded.
 func (e Evidence) Title() string {
 	if e.kind == 1 {
 		return e.observation.Title()
 	}
-	return ""
+	return e.summary.Header().Title()
 }
 
 func (e Evidence) RedactionVersion() int {

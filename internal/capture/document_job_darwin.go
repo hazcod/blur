@@ -164,6 +164,12 @@ func openPlatformDocument(ctx context.Context, p Pipeline, probe platform.Captur
 		}
 		return nil, captureError(ReadFailed, err)
 	}
+	// Context is read after the verified-target read has returned, because each
+	// reader takes that wrapper itself, and before the header is first handed out.
+	// Excluded and private targets have already returned above.
+	if document, ok := job.(*axCaptureDocumentJob); ok {
+		document.builder.readContext(ctx, darwinTitleReader(source, probe, root.element), darwinFocusReader(source, probe, root.element), appidentity.IsBrowserApp(app))
+	}
 	return job, nil
 }
 

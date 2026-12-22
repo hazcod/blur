@@ -23,6 +23,10 @@ type captureHeaderRecord struct {
 	FamilyID         string `json:"family_id"`
 	CaptureID        string `json:"capture_id"`
 	At               int64  `json:"at"`
+	Title            string `json:"title,omitempty"`
+	FocusedRole      string `json:"focused_role,omitempty"`
+	FocusedName      string `json:"focused_name,omitempty"`
+	FocusedPath      string `json:"focused_path,omitempty"`
 }
 type capturePartPayload struct {
 	Index   int64                `json:"index"`
@@ -76,11 +80,23 @@ func summaryPayload(s CaptureSummary) captureSummaryPayload {
 func captureSummaryID(s CaptureSummary) string {
 	return captureHash("blur.document.edition.v1", summaryPayload(s))
 }
+
+// A header without context is version 1, byte for byte as before context
+// existed. Version 2 is exactly a header that has some.
+func headerVersion(context bool) int {
+	if context {
+		return 2
+	}
+	return 1
+}
 func headerRecord(h CaptureHeader) captureHeaderRecord {
-	return captureHeaderRecord{1, h.redactionVersion, h.appID, h.domain, h.sourceKey, h.familyID, h.captureID, h.at.UnixNano()}
+	return captureHeaderRecord{headerVersion(h.hasContext()), h.redactionVersion, h.appID, h.domain, h.sourceKey, h.familyID, h.captureID, h.at.UnixNano(), h.title, h.focusedRole, h.focusedName, h.focusedPath}
 }
 func headerFromRecord(r captureHeaderRecord) CaptureHeader {
-	return CaptureHeader{appID: r.AppID, domain: r.Domain, sourceKey: r.SourceKey, familyID: r.FamilyID, captureID: r.CaptureID, at: time.Unix(0, r.At).UTC(), redactionVersion: r.RedactionVersion}
+	return CaptureHeader{appID: r.AppID, domain: r.Domain, sourceKey: r.SourceKey, familyID: r.FamilyID, captureID: r.CaptureID, at: time.Unix(0, r.At).UTC(), redactionVersion: r.RedactionVersion, title: r.Title, focusedRole: r.FocusedRole, focusedName: r.FocusedName, focusedPath: r.FocusedPath}
+}
+func validHeaderVersion(r captureHeaderRecord) bool {
+	return r.Version == headerVersion(headerFromRecord(r).hasContext())
 }
 func captureEncode(value any, maxBytes int) ([]byte, error) {
 	encoded, err := json.Marshal(value)
@@ -112,7 +128,7 @@ func MarshalAuthenticatedCaptureHeader(h CaptureHeader) ([]byte, error) {
 }
 func RestoreAuthenticatedCaptureHeader(encoded []byte) (CaptureHeader, error) {
 	var r captureHeaderRecord
-	if captureDecode(encoded, MaxAuthenticatedCaptureHeaderBytes, &r) != nil || r.Version != 1 {
+	if captureDecode(encoded, MaxAuthenticatedCaptureHeaderBytes, &r) != nil || !validHeaderVersion(r) {
 		return CaptureHeader{}, ErrCaptureInvalid
 	}
 	h := headerFromRecord(r)
@@ -146,7 +162,7 @@ func MarshalAuthenticatedCaptureSummary(s CaptureSummary) ([]byte, error) {
 }
 func RestoreAuthenticatedCaptureSummary(encoded []byte) (CaptureSummary, error) {
 	var r captureSummaryRecord
-	if captureDecode(encoded, MaxAuthenticatedCaptureSummaryBytes, &r) != nil || r.Version != 1 || r.Header.Version != 1 || r.Header.FamilyID != r.Payload.FamilyID || r.Header.RedactionVersion != r.Payload.RedactionVersion {
+	if captureDecode(encoded, MaxAuthenticatedCaptureSummaryBytes, &r) != nil || r.Version != 1 || !validHeaderVersion(r.Header) || r.Header.FamilyID != r.Payload.FamilyID || r.Header.RedactionVersion != r.Payload.RedactionVersion {
 		return CaptureSummary{}, ErrCaptureInvalid
 	}
 	s := CaptureSummary{header: headerFromRecord(r.Header), contentID: r.ContentID, root: r.Payload.Root, parts: r.Payload.Parts, bytes: r.Payload.Bytes, rawBytes: r.Payload.RawBytes, coverage: r.Payload.Coverage, counts: r.Payload.Counts}
