@@ -345,7 +345,7 @@ func (m *Manager) verifyID(ctx context.Context, d discovery, raw, client, nonce,
 type verifiedKeys struct{ keys jose.JSONWebKeySet }
 
 func (k *verifiedKeys) VerifySignature(ctx context.Context, raw string) ([]byte, error) {
-	signed, err := jose.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256, jose.ES256})
+	signed, err := jose.ParseSignedCompact(raw, []jose.SignatureAlgorithm{jose.RS256, jose.ES256})
 	if err != nil || len(signed.Signatures) != 1 {
 		return nil, ErrIdentity
 	}

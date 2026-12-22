@@ -275,6 +275,27 @@ func TestSignInRejectsWrongIDTokenClaimsAndSignatures(t *testing.T) {
 		})
 	}
 }
+
+// An ID token is a JWT, which only has a compact form. The same signature in
+// the JSON form is not an ID token and is refused.
+func TestIdentityKeysRefuseJSONSerializedToken(t *testing.T) {
+	f := newAuthFixture(t)
+	compact := f.jwt(nil)
+	signed, err := jose.ParseSignedCompact(compact, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := &verifiedKeys{keys: jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &f.key.PublicKey, KeyID: "fixture", Algorithm: "RS256", Use: "sig"}}}}
+	if _, err := keys.VerifySignature(context.Background(), compact); err != nil {
+		t.Fatalf("compact token refused: %v", err)
+	}
+	for _, serialized := range []string{signed.FullSerialize(), " " + signed.FullSerialize()} {
+		if payload, err := keys.VerifySignature(context.Background(), serialized); !errors.Is(err, ErrIdentity) || payload != nil {
+			t.Fatalf("JSON serialized token accepted: err=%v", err)
+		}
+	}
+}
+
 func TestSignInRejectsNonOfficialDiscoveredEndpoints(t *testing.T) {
 	f := newAuthFixture(t)
 	f.discovery["token_endpoint"] = "https://evil.test/token"
