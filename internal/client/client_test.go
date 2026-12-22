@@ -571,7 +571,9 @@ func TestTodayReturnsExplicitEmptyStateWhenNoSnapshotExists(t *testing.T) {
 }
 
 func TestTodayShowsRecentEncryptedCapturesWithoutMaterializedRecap(t *testing.T) {
-	zone, err := time.LoadLocation(localZoneName())
+	// The machine's zone is not always an IANA name (Windows reports an
+	// abbreviation with an offset), so load it the way the app does.
+	zone, err := loadZone(localZoneName())
 	if err != nil {
 		t.Fatal(err)
 	}
