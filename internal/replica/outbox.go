@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/hazcod/blur/internal/storage/durable"
 )
@@ -150,7 +151,13 @@ func readBoundedFile(path string, limit int64) ([]byte, error) {
 	return data, err
 }
 
+// syncDirectory flushes a folder so a rename into it survives a power loss.
+// Windows offers no way to flush a folder and refuses the attempt; its file
+// system journals the rename itself.
 func syncDirectory(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	directory, err := os.Open(path) //nolint:gosec // G703: the path is always one of the app's own sync folders.
 	if err != nil {
 		return err
