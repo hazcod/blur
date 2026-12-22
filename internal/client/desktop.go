@@ -2473,6 +2473,10 @@ func boundedPreview(text string, maxRunes int) (string, bool) {
 // cutAtWord shortens text to at most cut bytes, ending on a whole word. A run
 // with no space near the end, such as a long address, is cut where it is.
 func cutAtWord(text string, cut int) string {
+	if cut >= len(text) {
+		return strings.TrimRightFunc(text, unicode.IsSpace)
+	}
+	cut = max(cut, 0)
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}

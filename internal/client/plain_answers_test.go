@@ -89,3 +89,22 @@ func TestPreviewsAreCutBetweenWords(t *testing.T) {
 		t.Fatalf("quick answer ends %q", turns[0].answer[len(turns[0].answer)-12:])
 	}
 }
+
+func TestCutAtWordStaysInsideTheText(t *testing.T) {
+	for _, test := range []struct {
+		name, text string
+		cut        int
+		want       string
+	}{
+		{"cut past the end keeps everything", "short text", 40, "short text"},
+		{"cut at the end keeps everything", "short text ", 11, "short text"},
+		{"negative cut keeps nothing", "short text", -3, ""},
+		{"cut inside a letter backs up to its start", "één twee", 1, ""},
+		{"cut in a word backs up to the space", "a morning suits me best", 21, "a morning suits me"},
+		{"one long run is cut where it is", "https://example.com/a/very/long/address", 20, "https://example.com/"},
+	} {
+		if got := cutAtWord(test.text, test.cut); got != test.want {
+			t.Errorf("%s: cutAtWord(%q, %d) = %q, want %q", test.name, test.text, test.cut, got, test.want)
+		}
+	}
+}
