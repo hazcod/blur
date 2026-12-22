@@ -171,6 +171,16 @@ func (unavailableActivitySink) PutActivitySegment(context.Context, activity.Segm
 	return errors.New("storage unavailable")
 }
 
+// letTheClockAdvance returns once the clock has visibly moved on. A visit
+// has to last some time before there is activity to store, and two captures
+// in a row can read the same instant on Windows, whose clock moves in steps
+// of up to sixteen milliseconds.
+func letTheClockAdvance() {
+	for start := time.Now(); !time.Now().After(start); {
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestActivityStorageFailureStopsAdvancingBeforeAnotherCapture(t *testing.T) {
 	observation, err := capture.SanitizeObservation("reader.app", "", "Enough context to persist this foreground document.", 512)
 	if err != nil {
@@ -187,6 +197,7 @@ func TestActivityStorageFailureStopsAdvancingBeforeAnotherCapture(t *testing.T) 
 	if err := s.captureCurrent(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	letTheClockAdvance()
 	if err := s.captureCurrent(context.Background()); !errors.Is(err, ErrActivityFailed) {
 		t.Fatalf("unaccepted activity was acknowledged: %v", err)
 	}
