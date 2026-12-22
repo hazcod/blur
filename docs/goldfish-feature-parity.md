@@ -125,7 +125,7 @@ what it was given.
 | --- | --- | --- |
 | `TestRecallScenario` | 64 questions through the real Ask pipeline, in both modes | 128 of 128 pass |
 | `TestEntryRoutingScenario` | 61 lines typed into the quick panel with no model: question, note, task or reminder, in English and Dutch | 61 of 61 pass |
-| `TestSearchScenario` | 9 queries on the native Search page and MCP `search_memory` | 9 of 9 pass |
+| `TestSearchScenario` | 14 queries on the native Search page and MCP `search_memory` | 14 of 14 pass |
 | `TestRecallScenarioMCPReadTools` | 4 MCP reads over the same corpus | 4 of 4 pass |
 
 What a question does now, all without a model:
@@ -161,6 +161,13 @@ What a question does now, all without a model:
   mama in half an hour", "vergeet niet om 18:00 ..."). "Add a task to book the
   dentist", "zet melk op mijn takenlijst" and an untimed "vergeet niet ..." make
   a task.
+- **Reads a day in a search both ways.** "dinner saturday" on the Search page
+  first means pages about dinner that were on screen last Saturday. When
+  nothing from that day matches, the words are looked for in all of memory
+  (every word as text, then the topic alone), and the page says "Nothing saved
+  on Saturday 14 November matches. Showing matches from any time instead." MCP
+  `search_memory` carries the same in `outside_time_scope`. A period that has a
+  match is honoured.
 - **Answers while capture is writing.** See
   [Answering while memory is being written](goldfish-local-architecture.md#answering-while-memory-is-being-written-2026-12-21).
 
@@ -177,7 +184,10 @@ scenario.
 - **Different words than the source.** "what do I need to buy" does not find a
   note titled "Shopping list", and a Dutch question does not find English
   content ("hoeveel is mijn energiefactuur" against "energy bill"). Both need
-  search by meaning, which is optional and was not part of these runs.
+  search by meaning. In Blur that is the selected model rewording the question
+  and ranking candidates, so it only exists with a model selected, and it was
+  not part of these runs. The embedding index in the code is not started by
+  the app.
 - **A typed word that exists hides its other spellings.** When "invoice" is in
   memory, a source that only says "invoices" is not added to the answer.
 - **Recaps quote whole windows.** A recap of a day or of an app that has no
@@ -196,6 +206,157 @@ scenario.
   routed without a model.
 - **Dense background writes.** A bulk re-index, a long correction or an erasure
   can outlast the three reads an answer gets; the answer is then withheld.
+- **An empty search with no model adds a vague line.** Under "No matching saved
+  memory found" the page also says "Some matches may be missing from the memory
+  that could be searched". What it means is that only the typed words were
+  looked for, because search by meaning needs a model.
 - **Not checked by eye.** The interface was not opened or looked at in this
   pass: building the app does not include running it. Microphone capture,
   notification delivery and browser capture remain unverified, as above.
+
+## Background work and responsiveness (2026-12-22)
+
+Blur works in the background: it saves what is on screen, prepares search,
+writes recaps, fills the Library, suggests notes, transcribes voice notes,
+prunes old memory and syncs. This section records what of that a person can
+see, what the window costs while it runs, and what is still missing.
+
+### What is shown, and where
+
+- **In the rail of the main window, one muted line above the capture light,**
+  and only when there is something to say. In order of importance: "Capture
+  can't save right now" (with a Review link to Settings → Capture), "Search
+  can't update right now", "Background work needs attention" (Review opens
+  Settings → AI), "Finishing a deletion…", "Preparing search…", "Preparing note
+  suggestions…", "Writing recaps…", "Updating Library…" or "Summarizing saved
+  sources…". The line appears after the work has lasted two looks one second
+  apart, stays for at least three, and never flickers between two states. It
+  is read from memory, never from the store.
+- **While a question runs,** the Ask page and the quick panel say what is
+  happening. With no model selected that is "Searching your saved memory…" and
+  "Searching memories… Esc to stop"; a model is only named when one is asked.
+  A large page shows "Reading and understanding the full page: N of M parts".
+- **Under results and answers:** "Some saved content was still being indexed
+  when this search ran. Search again shortly for full coverage." when the index
+  is behind (`indexing_pending` in MCP).
+- **Settings → AI, "Background work":** Library, recaps and note suggestions
+  with their state (off, idle, working, waiting, held back by the power
+  setting, unavailable) and why. When only recaps are on, the row for the
+  summaries they need is labelled "Source summaries for recaps", not "Automatic
+  Library".
+- **Settings → Connections:** the sync line dates the last backup ("today at
+  10:42", "yesterday at 18:05", "on 19 December at 15:04") and says when the
+  last sync did not finish.
+- **A note that waits for suggestions** says so only when suggestions can
+  actually be made.
+
+Tests that hold this: `TestActivityLineForSaysOnlyTheMostImportantThing`,
+`TestActivityLineWaitsForSustainedWorkAndHoldsIt`,
+`TestActivityPollingRunsOnlyWithTheWindowAndUpdatesOnlyTheLine`,
+`TestRailShowsActivityOnlyWhenThereIsSomethingToSay`,
+`TestRailSaysWhenSearchIsBeingPrepared` (index loop to rail, end to end),
+`TestExactIndexActivityFollowsBatchesAndFailures`,
+`TestExactIndexActivityReportsUnfinishedDeletion`,
+`TestPendingAskWithoutAModelSaysItIsSearching` (both Ask surfaces, mounted),
+`TestAskPageDoesNotClaimAModelWhenNoneIsAsked`,
+`TestNoteProcessingStatusReportsRetainedWorkOnlyWhenItCanRun`,
+`TestSyncStatusLineDatesAndFailedPass`,
+`TestRunnerRemembersWhetherTheLastPassFailed`,
+`TestBackgroundWorkLabelsSummariesThatOnlyServeRecaps` and
+`TestBackgroundWorkPollingUpdatesOnlyItsSubtreeAndStopsOutsideSettings`.
+
+### Staying out of the way
+
+- No background job opens a window, takes focus or posts a notification. A
+  window opens from the menu, the shortcut, a click on Blur, a click on a
+  reminder, a voice note the person starts, or when their own quick note could
+  not be saved. The only notifications are reminders. This was read in the
+  code; no test asserts it.
+- The rail line and the background-work panel redraw only themselves, and they
+  poll only while the main window is open (the panel only on its Settings
+  page). The voice meter does not tick while idle, paused or hidden
+  (`TestVoiceMeterDoesNotTickWhenIdlePausedOrHidden`), and the voice-note loop
+  no longer wakes four times a second when nothing changed
+  (`TestMeetingChangesPublishOncePerBurstAndNeverWhenIdle`).
+- The quick panel closes on Escape and when it loses focus, and Escape first
+  stops what is running (`TestQuickPanelDismissesAfterLosingFocusOnlyWhenVisible`,
+  `TestEscapeCancelsPendingInterpretationBeforeClosing`).
+
+### Speed
+
+Measured headless on this Mac with scratch tests that are not in the
+repository, with no model, on the scenario corpus (about 70 sources) and with
+2,000 and 10,000 more captures built from a vocabulary of 30,000 words with
+everyday topic words at realistic rates. Twelve questions and six searches,
+three runs each.
+
+| What | 70 sources | + 2,000 | + 10,000 |
+| --- | --- | --- | --- |
+| Answer, median | 0.6 ms | 1.3 ms | 1.1 ms |
+| Answer, slowest | 3.1 ms | 4.2 ms | 6.6 ms |
+| Search page, median | 0.5 ms | 1.6 ms | 2.8 ms |
+| Search page, slowest | 1.6 ms | 3.4 ms | 7.7 ms |
+| First page of saved memory | 8.8 ms | 9.8 ms | 17.1 ms |
+| Today | 8.1 ms | 9.1 ms | 15.6 ms |
+| Saving one capture | | 14 ms | 17 ms |
+| Indexing one capture | | 2.6 ms | 2.2 ms |
+
+Typing in the quick panel decides on every keystroke whether the line is a
+question, a note, a task or a reminder: 8 µs for a typed line, 0.5 ms for 20 KB
+of pasted text. Building and laying out a page for one redraw takes 20 to 122 µs
+on the Go side (rail 45 µs, an answer with ten sources 122 µs). The rail's poll
+costs under a microsecond.
+
+One real slowdown was found and fixed. Every read of a saved page re-ran the
+whole privacy check over it, at about 7 MB a second, so each answer paid for
+all the text it touched, several times: "what did I do today" took 153 ms on 70
+sources, and a search with 50 results 165 ms at 10,000 captures. Text whose
+check was already proven in this run of the app is now remembered by its
+content hash (the hash is verified first, and the title is still checked every
+time). The same question takes 2.5 ms. Before the fix the 10,000-capture run
+gave a median answer of 7.7 ms with a slowest of 87 ms, and a median search of
+74 ms.
+
+Work that could freeze the window was moved off the interface thread: turning
+sync off (it waits for a running pass), choosing the sync folder, the capture
+sync switch, saving the quick-ask shortcut, and reloading question history
+after memory changed. The list of running apps in Settings → Capture is read at
+most every two seconds instead of twice per redraw. Held by
+`TestSyncSettingsChangesDoNotBlockUI`,
+`TestQuickAskShortcutSaveDoesNotBlockUI`,
+`TestRestoreQuickHistoryReadsOffTheUIThread`,
+`TestRestoreQuickHistoryDropsSupersededReads`,
+`TestAddAppMenuEnumeratesRunningAppsAtMostEveryTwoSeconds` and
+`TestSyncTurnedOnAfterShutdownDoesNotStartSyncing`.
+
+### Remaining gaps
+
+- **Not seen on screen.** The rail line, the new status texts and the search
+  note were mounted in headless tests and read as text. Their look (spacing,
+  wrapping in the 208-point rail, the Review link) was not checked, and the
+  timings above do not include native drawing. This needs the app to be run.
+- **The first read after launch still pays the privacy check.** The memory of
+  checked text lasts for one run of the app. A 1 MB page costs about 150 ms the
+  first time it is read after a launch; an ordinary page of a few kilobytes
+  under a millisecond.
+- **The menu bar says nothing about background work.** It shows whether capture
+  is on; the activity line exists only in the main window.
+- **Some failures are only logged.** A failed pruning run, a failed reminder
+  check, a failed read of the hour so far and a failed recovery of a closed
+  hour leave no trace in the interface. Pruning shows the time of its last
+  success only.
+- **A timed pause reads "Paused".** The rail does not say until when.
+- **Startup still reads on the interface thread:** preferences, the power
+  setting, the retention policy and, when the Claude integration is on, one
+  Keychain item. Not measured; the Keychain read can wait for the system.
+- **Timers run with every window closed:** the index loop looks for work once a
+  second, reminders once a minute, recap recovery every five minutes, sync
+  every ten. Their idle cost was not measured.
+- **Scale beyond 10,000 captures, and very long pages in bulk, were not
+  measured.** Indexing takes about 2 ms a capture here, so a backlog of 10,000
+  takes about 22 seconds; the rail says "Preparing search…" meanwhile.
+- **Goldfish's own indicators were not observed.** It was closed, so what it
+  shows while it works could not be compared.
+- **The MCP search tool and the Search page widen a named day the same way, but
+  Ask does not use this path.** A typed question goes through the Ask planner,
+  which has its own reading of event dates.
