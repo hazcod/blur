@@ -151,7 +151,7 @@ func readBoundedFile(path string, limit int64) ([]byte, error) {
 }
 
 func syncDirectory(path string) error {
-	directory, err := os.Open(path)
+	directory, err := os.Open(path) //nolint:gosec // G703: the path is always one of the app's own sync folders.
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,8 @@ func publishImmutable(dir, name string, data []byte) error {
 		return err
 	}
 	path := tmp.Name()
-	defer os.Remove(path)
+	// A failed removal is harmless: after a successful rename the file is already gone.
+	defer func() { _ = os.Remove(path) }()
 	if err = tmp.Chmod(0o600); err == nil {
 		_, err = tmp.Write(data)
 	}

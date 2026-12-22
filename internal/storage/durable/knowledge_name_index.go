@@ -28,7 +28,7 @@ const (
 	foldedInferredNameNS        = "lib-fold-name-v1"
 	kindFoldedInferredName byte = 0x09
 
-	tokenSetNameNS        = "lib-name-tokens-v2"
+	tokenSetNameNS        = "lib-name-tokens-v2" //nolint:gosec // G101: storage namespace for name words, not a credential.
 	squashedNameNS        = "lib-name-squash-v2"
 	wordNameNS            = "lib-name-word-v2"
 	kindTokenSetName byte = 0x0a
@@ -36,7 +36,7 @@ const (
 	kindWordName     byte = 0x0c
 	kindLongName     byte = 0x0d
 
-	nameTokenCursorID = "name-tokens-v2"
+	nameTokenCursorID = "name-tokens-v2" //nolint:gosec // G101: storage cursor name for name words, not a credential.
 	namePartsCursorID = "name-parts-v3"
 	foldedRetiredID   = "folded-names-v1-retired"
 

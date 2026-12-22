@@ -80,7 +80,7 @@ func TestLocalAppReopenFinishesRecapErasureWithAIDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	hour := chronicle.Summary{HourID: "hour:" + at.Format("20060102T15Z"), Start: at, End: at.Add(time.Hour), Text: "Reviewed the ownership decision.", SourceIDs: []string{o.ContentID()}}
-	if err := putTestChronicle(app.store, ctx, hour); err != nil {
+	if err := putTestChronicle(ctx, app.store, hour); err != nil {
 		t.Fatal(err)
 	}
 	// Stop immediately after committing a real recap-erasure admission.

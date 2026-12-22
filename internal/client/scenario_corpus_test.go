@@ -401,7 +401,7 @@ func newScenarioCorpusOver(t *testing.T, wrap func(*durable.Store) Data) *scenar
 		}
 		slices.Sort(ids)
 		summary := chronicle.Summary{HourID: "hour:" + start.Format("20060102T15Z"), Start: start, End: end, Text: strings.Join(bullets, "\n"), SourceIDs: ids}
-		if err := putTestChronicle(store, ctx, summary); err != nil {
+		if err := putTestChronicle(ctx, store, summary); err != nil {
 			t.Fatalf("recap %s: %v", summary.HourID, err)
 		}
 		corpus.hourText[summary.Text], corpus.hourLabels[summary.HourID] = summary.HourID, labels

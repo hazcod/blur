@@ -132,7 +132,7 @@ func TestDurableLookupAlsoFencesHotDuplicatesAndEvictedNotes(t *testing.T) {
 	if err := s.Submit(context.Background(), token, first); !errors.Is(err, ErrDeleted) {
 		t.Fatalf("hot duplicate bypassed deletion fence: %v", err)
 	}
-	s, _, sink = indexedRunning(t)
+	s, _, _ = indexedRunning(t)
 	for i := 0; i < 30; i++ {
 		if err := s.AddNote(context.Background(), ManualNoteInput{ID: fmt.Sprintf("n-%d", i), Text: "Original"}); err != nil {
 			t.Fatal(err)

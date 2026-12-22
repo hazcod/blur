@@ -116,7 +116,7 @@ func TestClosedHourRecoveryCannotRepublishEvidenceReadBeforeDeletion(t *testing.
 			}
 			id := "hour:" + start.Format("20060102T15Z")
 			row := chronicle.Summary{HourID: id, Start: start, End: start.Add(time.Hour), Text: "Original synthetic recap.", SourceIDs: []string{source.ContentID()}}
-			if err = putTestChronicle(s, ctx, row); err != nil {
+			if err = putTestChronicle(ctx, s, row); err != nil {
 				t.Fatal(err)
 			}
 			g := &recoveryEvidenceModel{}
@@ -221,7 +221,7 @@ func TestLateCaptureBusyRetryCannotAdoptDeletionEpoch(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := "hour:" + start.Format("20060102T15Z")
-			if err := putTestChronicle(s, ctx, chronicle.Summary{HourID: id, Start: start, End: start.Add(time.Hour), Text: "Original recap.", SourceIDs: []string{a.ContentID()}}); err != nil {
+			if err := putTestChronicle(ctx, s, chronicle.Summary{HourID: id, Start: start, End: start.Add(time.Hour), Text: "Original recap.", SourceIDs: []string{a.ContentID()}}); err != nil {
 				t.Fatal(err)
 			}
 			model := &captureFeedBlockingModel{entered: make(chan struct{}), release: make(chan struct{})}
@@ -334,7 +334,7 @@ func TestLateCaptureRecoveryCannotRepublishEvidenceReadBeforeDeletion(t *testing
 			}
 			id := "hour:" + start.Format("20060102T15Z")
 			row := chronicle.Summary{HourID: id, Start: start, End: start.Add(time.Hour), Text: "Original synthetic recap.", SourceIDs: []string{source.ContentID()}}
-			if err = putTestChronicle(s, ctx, row); err != nil {
+			if err = putTestChronicle(ctx, s, row); err != nil {
 				t.Fatal(err)
 			}
 			g := &recoveryEvidenceModel{}

@@ -119,7 +119,7 @@ func FuzzRecapSourceNavigation(f *testing.F) {
 				t.Fatal(err)
 			}
 			summary := chronicle.Summary{HourID: "hour:" + at.Format("20060102T15Z"), Start: at, End: at.Add(time.Hour), Text: "Reviewed saved personal and work evidence.", SourceIDs: []string{observation.ContentID()}}
-			if err := putTestChronicle(store, ctx, summary); err != nil {
+			if err := putTestChronicle(ctx, store, summary); err != nil {
 				t.Fatal(err)
 			}
 			live[slot] = observation.ContentID()
@@ -389,7 +389,7 @@ func FuzzRecapSourceNavigation(f *testing.F) {
 								t.Fatal("missing input for queued regeneration", err)
 							}
 							row.Text += fmt.Sprintf(" Reprocessed input at step %d.", step)
-							if err := putTestChronicle(store, ctx, row); err != nil {
+							if err := putTestChronicle(ctx, store, row); err != nil {
 								t.Fatal(err)
 							}
 							break

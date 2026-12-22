@@ -9,7 +9,7 @@ import (
 )
 
 // putTestChronicle creates a fixture through the production authority path.
-func putTestChronicle(s *durable.Store, ctx context.Context, row chronicle.Summary) error {
+func putTestChronicle(ctx context.Context, s *durable.Store, row chronicle.Summary) error {
 	receipt, err := s.BeginChronicleGeneration(ctx, row.HourID)
 	if err != nil {
 		return err

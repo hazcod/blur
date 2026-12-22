@@ -490,7 +490,7 @@ func (s *Service) captureCurrent(ctx context.Context) error {
 		// toward activity timing (without evidence links).
 		state = HealthEmpty
 		s.droppedShort.Add(1)
-		if err := s.recordShortVisit(ctx, observation, sourceCtx); err != nil {
+		if err := s.recordShortVisit(ctx, sourceCtx, observation); err != nil {
 			state = HealthStorageError
 			return err
 		}
@@ -722,7 +722,7 @@ func (s *Service) rejectPolicyCommit(ctx context.Context, err error, state *Heal
 	return true
 }
 
-func (s *Service) recordShortVisit(ctx context.Context, observation capture.SanitizedObservation, sourceCtx context.Context) error {
+func (s *Service) recordShortVisit(ctx, sourceCtx context.Context, observation capture.SanitizedObservation) error {
 	if s.activity == nil || ctx.Err() != nil {
 		return nil
 	}

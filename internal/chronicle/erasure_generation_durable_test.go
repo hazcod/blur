@@ -119,7 +119,7 @@ func TestSourceErasureFencesOtherEvidenceForSameHour(t *testing.T) {
 	}
 	id := "hour:" + start.Format("20060102T15Z")
 	row := chronicle.Summary{HourID: id, Start: start, End: start.Add(time.Hour), Text: "The original recap.", SourceIDs: []string{a.ContentID()}}
-	if err := putTestChronicle(s, ctx, row); err != nil {
+	if err := putTestChronicle(ctx, s, row); err != nil {
 		t.Fatal(err)
 	}
 	hour := chronicle.Hour{Start: start, End: start.Add(time.Hour), Evidence: []chronicle.Evidence{{Observation: b, At: start.Add(time.Minute), Salience: 10}}}

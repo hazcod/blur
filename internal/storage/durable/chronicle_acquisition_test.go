@@ -112,7 +112,7 @@ func TestChronicleAcquisitionSurvivesReopenAndIgnoresRollupErasure(t *testing.T)
 	}
 }
 
-func acquisitionBegin(t *testing.T, s *Store, ctx context.Context, at time.Time) (chronicle.AcquisitionReceipt, error) {
+func acquisitionBegin(ctx context.Context, t *testing.T, s *Store, at time.Time) (chronicle.AcquisitionReceipt, error) {
 	t.Helper()
 	provider, ok := any(s).(acquisitionBeginner)
 	if !ok {
@@ -126,23 +126,23 @@ func TestChronicleAcquisitionSnapshotsExplicitAndGenerationEpochs(t *testing.T) 
 	s := openReplicaTestStore(t)
 	at := time.Date(2026, 11, 29, 13, 17, 0, 123, time.FixedZone("CET", 3600))
 	hour := observationTimelineHourID(at)
-	first, err := acquisitionBegin(t, s, ctx, at)
+	first, err := acquisitionBegin(ctx, t, s, at)
 	if err != nil || first.Generation.HourID != hour || first.Generation.Store != s.state.storeID || !first.NotBefore.Equal(at) || first.ExplicitGlobal != 0 || first.ExplicitHour != 0 {
 		t.Fatalf("first receipt: %+v, %v", first, err)
 	}
 	if err := s.DeleteChronicle(ctx, hour); err != nil {
 		t.Fatal(err)
 	}
-	after, err := acquisitionBegin(t, s, ctx, at.Add(time.Minute))
+	after, err := acquisitionBegin(ctx, t, s, at.Add(time.Minute))
 	if err != nil || after.ExplicitHour != 1 || after.ExplicitGlobal != 0 || after.Generation.Hour == first.Generation.Hour {
 		t.Fatalf("receipt after hour deletion: %+v, %v", after, err)
 	}
-	other, err := acquisitionBegin(t, s, ctx, at.Add(time.Hour))
+	other, err := acquisitionBegin(ctx, t, s, at.Add(time.Hour))
 	if err != nil || other.ExplicitHour != 0 || other.Generation.HourID == hour {
 		t.Fatalf("unrelated hour: %+v, %v", other, err)
 	}
 	secondStore := openReplicaTestStore(t)
-	different, err := acquisitionBegin(t, secondStore, ctx, at)
+	different, err := acquisitionBegin(ctx, t, secondStore, at)
 	if err != nil || different.Generation.Store == first.Generation.Store {
 		t.Fatalf("store identity not bound: %+v, %v", different, err)
 	}
@@ -153,28 +153,29 @@ func TestChronicleAcquisitionRejectsPendingBulkAndInvalidInputs(t *testing.T) {
 	s := openReplicaTestStore(t)
 	at := time.Date(2026, 11, 29, 12, 17, 0, 0, time.UTC)
 	var invalid *storage.StoreError
-	if _, err := acquisitionBegin(t, s, nil, at); !errors.As(err, &invalid) || invalid.Code != storage.Invalid {
+	var missing context.Context // A caller without a context is refused.
+	if _, err := acquisitionBegin(missing, t, s, at); !errors.As(err, &invalid) || invalid.Code != storage.Invalid {
 		t.Fatalf("nil context: %v", err)
 	}
 	invalid = nil
-	if _, err := acquisitionBegin(t, s, ctx, time.Time{}); !errors.As(err, &invalid) || invalid.Code != storage.Invalid {
+	if _, err := acquisitionBegin(ctx, t, s, time.Time{}); !errors.As(err, &invalid) || invalid.Code != storage.Invalid {
 		t.Fatalf("zero time: %v", err)
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := acquisitionBegin(t, s, canceled, at); !errors.Is(err, context.Canceled) {
+	if _, err := acquisitionBegin(canceled, t, s, at); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled context: %v", err)
 	}
 	if err := s.beginChronicleErasure(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if receipt, err := acquisitionBegin(t, s, ctx, at); !errors.Is(err, chronicle.ErrGenerationSuperseded) || receipt != (chronicle.AcquisitionReceipt{}) {
+	if receipt, err := acquisitionBegin(ctx, t, s, at); !errors.Is(err, chronicle.ErrGenerationSuperseded) || receipt != (chronicle.AcquisitionReceipt{}) {
 		t.Fatalf("pending bulk erase returned receipt %+v, %v", receipt, err)
 	}
 	if err := s.DeleteAllChronicles(ctx); err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := acquisitionBegin(t, s, ctx, at)
+	receipt, err := acquisitionBegin(ctx, t, s, at)
 	if err != nil || receipt.ExplicitGlobal != 2 {
 		t.Fatalf("receipt after bulk requests: %+v, %v", receipt, err)
 	}

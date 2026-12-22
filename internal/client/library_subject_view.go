@@ -74,14 +74,15 @@ func (d *desktop) librarySubjectAccount(entity knowledge.Entity, detailed bool) 
 		rows = append(rows, wrapLabel("Some saved details could not be checked for this search.").Style(modern.MutedText))
 	}
 	if total == 0 {
-		if !detailed && d.libraryBrowser.incompleteSubjects[entity.ID] {
+		switch {
+		case !detailed && d.libraryBrowser.incompleteSubjects[entity.ID]:
 			// The warning above explains why the saved details are withheld.
-		} else if entity.FactsHasMore {
+		case entity.FactsHasMore:
 			rows = append(rows, wrapLabel("This subject and its details have not been fully checked yet.").Style(modern.MutedText))
-		} else if len(entity.ActivitySourceIDs) == 0 {
+		case len(entity.ActivitySourceIDs) == 0:
 			rows = append(rows, wrapLabel("No learned details about "+entity.Name+" yet.").Style(modern.MutedText))
 			rows = append(rows, wrapLabel("Only the subject name has been saved.").Style(styleMeta))
-		} else {
+		default:
 			rows = append(rows, wrapLabel("No learned details about "+entity.Name+" yet.").Style(modern.MutedText))
 			rows = append(rows, wrapLabel("Linked sources are saved, but no details have been extracted yet.").Style(styleMeta))
 			if d.client != nil {

@@ -59,9 +59,10 @@ func (c *Client) retrieveSources(ctx context.Context, plan assistant.Plan, ids [
 			return assistant.Retrieval{}, err
 		}
 	}
-	if recordingContext {
+	switch {
+	case recordingContext:
 		// The recording context has already selected exact current originals.
-	} else if plan.SubjectFollowup {
+	case plan.SubjectFollowup:
 		// Factual questions may need a source never cited in the preceding
 		// answer. The planner pins the named subject and current filters;
 		// MatchOnly forbids an unrelated recent-source fallback.
@@ -75,7 +76,7 @@ func (c *Client) retrieveSources(ctx context.Context, plan assistant.Plan, ids [
 			return assistant.Retrieval{}, err
 		}
 		result = fresh
-	} else if plan.Kind == assistant.KindTime {
+	case plan.Kind == assistant.KindTime:
 		direct, handled, err := c.AnswerDirect(ctx, plan)
 		if err != nil {
 			return assistant.Retrieval{}, err
@@ -85,7 +86,7 @@ func (c *Client) retrieveSources(ctx context.Context, plan assistant.Plan, ids [
 			text := "Recorded foreground activity: " + direct.Text + " This measures saved app activity, not attention or productivity. It cannot account for periods when capture was paused or unavailable."
 			result.Evidence = []assistant.Evidence{{SourceID: syntheticID("activity-followup", plan.Question, plan.Scope.Start.UTC().Format(time.RFC3339Nano), plan.Scope.End.UTC().Format(time.RFC3339Nano), direct.Text), AppID: "blur.activity", AppName: "Recorded activity", Text: text}}
 		}
-	} else if len(ids) > 0 {
+	case len(ids) > 0:
 		raw, err := c.hydrateSources(ctx, uniqueStrings(ids), nil, assistant.MaxEvidenceItems)
 		if err != nil {
 			return assistant.Retrieval{}, err

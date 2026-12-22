@@ -2,7 +2,6 @@ package durable
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -111,7 +110,7 @@ func TestRollupWorkCursorRotatesAndSurvivesDeletedCursor(t *testing.T) {
 		t.Fatalf("queue count after deletion: %+v %v", status, err)
 	}
 	if len(seen) != 90 {
-		t.Fatal(fmt.Sprintf("visited%d of90", len(seen)))
+		t.Fatalf("visited %d of 90", len(seen))
 	}
 }
 
