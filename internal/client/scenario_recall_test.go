@@ -193,7 +193,7 @@ func (s recallScenario) evaluate(c *scenarioCorpus, out scenarioOutcome) []strin
 		return append(problems, "error: "+out.err.Error())
 	}
 	// A question memory cannot answer is passed to the model when there is one.
-	if want := s.insufficient && !(s.generalWithModel && out.general); out.insufficient != want {
+	if want := s.insufficient && (!s.generalWithModel || !out.general); out.insufficient != want {
 		problems = append(problems, fmt.Sprintf("insufficient=%t, want %t", out.insufficient, want))
 	}
 	for _, pattern := range s.mustNotCite {

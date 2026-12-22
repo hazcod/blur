@@ -40,7 +40,6 @@ func TestIdleNoteWorkRetirementDoesNotOpenAWriteTransaction(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		s.state.publicationMu.RUnlock()
-		<-done
-		t.Fatal("an idle retirement drain opened a write transaction")
+		t.Fatalf("an idle retirement drain opened a write transaction (it ended with %v)", <-done)
 	}
 }

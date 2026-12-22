@@ -3,7 +3,6 @@ package durable
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -207,7 +206,7 @@ func TestSchema23StoreOpensUnderTitledCapturesWithEmptyTitles(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	if OpenSchemaVersion < 24 || s.state.schemaVer != OpenSchemaVersion {
-		t.Fatal(fmt.Sprintf("schema = %d", s.state.schemaVer))
+		t.Fatalf("schema = %d", s.state.schemaVer)
 	}
 	if err := s.readIdentityWithSchemaLimit(ctx, 23); !errors.Is(err, ErrUnsupportedSchema) {
 		t.Fatal("a schema 23 reader accepted the store", err)

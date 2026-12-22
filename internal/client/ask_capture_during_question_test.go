@@ -103,7 +103,7 @@ func TestAskSurvivesAScreenCaptureThatArrivesWhileItIsAnswered(t *testing.T) {
 					t.Errorf("capture during the question: %v", err)
 					return
 				}
-				if err := probe.Store.PutObservationAt(context.Background(), observation, time.Now().UTC()); err != nil {
+				if err := probe.PutObservationAt(context.Background(), observation, time.Now().UTC()); err != nil {
 					t.Errorf("capture during the question: %v", err)
 				}
 			})
@@ -143,7 +143,7 @@ func TestAskGivesUpWhileWhatItReadsKeepsChanging(t *testing.T) {
 				changes++
 				at := corpus.now.Add(-time.Duration(changes) * time.Minute)
 				segment := activity.Segment{ID: fmt.Sprintf("during-question-%d", changes), AppID: "com.apple.TextEdit", WallStart: at, WallEnd: at.Add(time.Second), Duration: int64(time.Second)}
-				if err := probe.Store.PutActivitySegment(context.Background(), segment); err != nil {
+				if err := probe.PutActivitySegment(context.Background(), segment); err != nil {
 					t.Errorf("activity during the question: %v", err)
 				}
 			})
@@ -177,7 +177,7 @@ func TestAnswerReadPassesNewCapturesButNotErasure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := probe.Store.PutObservationAt(ctx, observation, time.Now().UTC()); err != nil {
+	if err := probe.PutObservationAt(ctx, observation, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	if !read.publish(c, func() {}) {
@@ -193,7 +193,7 @@ func TestAnswerReadPassesNewCapturesButNotErasure(t *testing.T) {
 	if len(erasable) == 0 {
 		t.Fatal("fixture has no erasable capture")
 	}
-	if err := probe.Store.DeleteObservationRecord(ctx, erasable[0]); err != nil {
+	if err := probe.DeleteObservationRecord(ctx, erasable[0]); err != nil {
 		t.Fatal(err)
 	}
 	if read.publish(c, func() {}) {
@@ -201,7 +201,7 @@ func TestAnswerReadPassesNewCapturesButNotErasure(t *testing.T) {
 	}
 	read = begin()
 	at := corpus.now.Add(-time.Hour)
-	if err := probe.Store.PutActivitySegment(ctx, activity.Segment{ID: "after-answer-read", AppID: "com.apple.TextEdit", WallStart: at, WallEnd: at.Add(time.Second), Duration: int64(time.Second)}); err != nil {
+	if err := probe.PutActivitySegment(ctx, activity.Segment{ID: "after-answer-read", AppID: "com.apple.TextEdit", WallStart: at, WallEnd: at.Add(time.Second), Duration: int64(time.Second)}); err != nil {
 		t.Fatal(err)
 	}
 	if read.publish(c, func() {}) {
@@ -227,7 +227,7 @@ func TestAskReadsAgainAfterMemoryChangesOnce(t *testing.T) {
 		changed = true
 		// Unrelated to Slack and to yesterday: the settled answer is the same.
 		at := corpus.now.Add(-time.Minute)
-		if err := probe.Store.PutActivitySegment(context.Background(), activity.Segment{ID: "once-during-question", AppID: "com.apple.TextEdit", WallStart: at, WallEnd: at.Add(time.Second), Duration: int64(time.Second)}); err != nil {
+		if err := probe.PutActivitySegment(context.Background(), activity.Segment{ID: "once-during-question", AppID: "com.apple.TextEdit", WallStart: at, WallEnd: at.Add(time.Second), Duration: int64(time.Second)}); err != nil {
 			t.Errorf("activity during the question: %v", err)
 		}
 	})

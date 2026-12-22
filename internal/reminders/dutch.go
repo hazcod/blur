@@ -46,7 +46,7 @@ var dutchPhrases = []dutchPhrase{
 	{`om\s+(?:half|kwart)(?:\s+(?:voor|over))?(?:\s+[\pL\pN]+)?`, dutchUnclear},
 	{`(?:volgende|komende)\s+(?:week|maand)|(?:dit|volgend|komend)\s+weekend|straks|later`, dutchUnclear},
 	{`om\s+[0-9]{1,2}(?:[:.][0-9]{2})?(?:\s*(?:uur|u))?(?:\s+['’]s\s+(?:ochtends|morgens|middags|avonds))?`, dutchClock},
-	{`over\s+(?:een\s+half\s+uur(?:tje)?|een\s+kwartier(?:tje)?|anderhalf\s+uur|(?:[0-9]{1,6}|een)\s+(?:seconden?|minuten|minuut|uur|dagen|dag|weken|week))`, dutchDelay},
+	{`over\s+(?:een\s+half\s+uur(?:tje)?|een\s+kwartier(?:tje)?|anderhalf\s+uur|(?:[0-9]{1,6}|een)\s+(?:seconden?|minuten|minuut|uur|dagen|dag|weken|week))`, dutchDelay}, //nolint:misspell // "tje" is the Dutch diminutive ending, not a misspelling.
 	{`(?:op\s+)?[0-9]{1,2}\s+` + dutchMonth + `(?:\s+[0-9]{4})?`, dutchDate},
 	{`(?:(?:op|elke|iedere|volgende|aanstaande)\s+)?` + dutchWeekday, dutchDate},
 	{`elke\s+dag|iedere\s+dag|dagelijks|vandaag|overmorgen|morgenochtend|morgenmiddag|morgenavond|vanmorgen|vanochtend|vanmiddag|vanavond|morgen`, dutchDate},

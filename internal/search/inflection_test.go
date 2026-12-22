@@ -48,7 +48,7 @@ func TestInflectionVariants(t *testing.T) {
 			t.Errorf("InflectionVariants(%q) = %v, want none", term, got)
 		}
 	}
-	for term, unwanted := range map[string]string{"plan": "plant", "notes": "not", "bring": "br", "class": "clas", "open": "op"} {
+	for term, unwanted := range map[string]string{"plan": "plant", "notes": "not", "bring": "br", "class": "clas", "open": "op"} { //nolint:misspell // "clas" is a deliberately wrong stem.
 		if got := InflectionVariants(term); slices.Contains(got, unwanted) {
 			t.Errorf("InflectionVariants(%q) = %v contains %q", term, got, unwanted)
 		}
