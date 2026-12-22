@@ -56,7 +56,7 @@ func (s *deleteAfterActivityCommitSink) PutObservationAtWithChronicleOrigin(ctx 
 	if err != nil {
 		return false, err
 	}
-	return eligible, s.Store.DeleteObservationRecord(context.Background(), o.ContentID())
+	return eligible, s.DeleteObservationRecord(context.Background(), o.ContentID())
 }
 
 func TestDeletedCaptureCannotInstallActivityAfterCommit(t *testing.T) {

@@ -110,11 +110,12 @@ func (c *Client) recapRollupsForLevels(ctx context.Context, plan assistant.Plan,
 				continue
 			}
 			layer := assistant.LayerDay
-			if level == chronicle.RollupLevelWeek {
+			switch level {
+			case chronicle.RollupLevelWeek:
 				layer = assistant.LayerWeek
-			} else if level == chronicle.RollupLevelMonth {
+			case chronicle.RollupLevelMonth:
 				layer = assistant.LayerMonth
-			} else if level == chronicle.RollupLevelYear {
+			case chronicle.RollupLevelYear:
 				layer = assistant.LayerYear
 			}
 			// A rollup is its own derived source, bound to this exact text.

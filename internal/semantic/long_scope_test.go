@@ -26,7 +26,7 @@ func (s *longSemanticSightingProbe) SourceEvidenceSightingAt(ctx context.Context
 	if s.cancel != nil && s.calls == 2 {
 		s.cancel()
 	}
-	return s.Store.ObservationSightingAt(ctx, id, start, end)
+	return s.ObservationSightingAt(ctx, id, start, end)
 }
 
 func TestSemanticScopeDrainsTenYearsOfBoundedSightingReads(t *testing.T) {

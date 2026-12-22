@@ -80,7 +80,7 @@ func dutchRecallGrammar(question string, ws []word) dutchRecall {
 		hasDay = hasDay || dutchDayWord(w.s)
 	}
 	personal := hasWord(ws, "mijn", "onze", "ons", "ik", "wij", "jij") || hasWord(ws, "we") && (activity || hasDay || hasWord(ws, "vergadering", "vergaderingen", "overleg", "opname", "opnames", "spraaknotitie", "spraaknotities"))
-	if !command && !continuation && !(questionHead && personal) {
+	if !command && !continuation && (!questionHead || !personal) {
 		return dutchRecall{}
 	}
 	out := dutchRecall{active: true, memory: command || personal, scope: dutchCalendarView(ws)}

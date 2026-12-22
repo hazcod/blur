@@ -58,9 +58,7 @@ func TestPendingNotePresenceRefreshCoalescesConcurrentRequests(t *testing.T) {
 		c.refreshNoteWorkPresence()
 	}
 	// Give any incorrectly spawned reads a chance to enter the repository.
-	select {
-	case <-time.After(100 * time.Millisecond):
-	}
+	time.Sleep(100 * time.Millisecond)
 	if got := data.calls.Load(); got != 1 {
 		t.Fatalf("presence requests spawned %d concurrent reads", got)
 	}

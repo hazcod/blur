@@ -130,11 +130,12 @@ func (s *Store) appendQuestion(ctx context.Context, record storage.QuestionRecor
 	err := s.Update(ctx, func(tx *Tx) error {
 		// Update owns publicationMu through commit and epoch advancement.
 		current := s.state.publicationEpoch
-		if kind == questionReadVoice {
+		switch kind {
+		case questionReadVoice:
 			current = s.state.voicePublicationEpoch
-		} else if kind == questionReadTopic {
+		case questionReadTopic:
 			current = s.state.topicPublicationEpoch
-		} else if kind == questionReadAnswer {
+		case questionReadAnswer:
 			current = s.state.answerPublicationEpoch
 		}
 		if expected != nil && current != *expected {

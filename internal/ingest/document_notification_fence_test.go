@@ -19,7 +19,7 @@ func (*documentDeleteAfterCommit) UseSourceAcquisitionFence() {}
 func (s *documentDeleteAfterCommit) PublishDocumentCaptureWithChronicleOrigin(ctx context.Context, summary capture.CaptureSummary, origin chronicle.AcquisitionReceipt) (DocumentPublication, error) {
 	receipt, err := s.documentOriginFixtureSink.PublishDocumentCaptureWithChronicleOrigin(ctx, summary, origin)
 	if err == nil && receipt.Committed && s.erase {
-		err = s.Store.DeleteObservationRecord(context.Background(), summary.ContentID())
+		err = s.DeleteObservationRecord(context.Background(), summary.ContentID())
 	}
 	return receipt, err
 }

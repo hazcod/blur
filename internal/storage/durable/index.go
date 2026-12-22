@@ -866,7 +866,7 @@ func findSearchIndexRef(refs []searchIndexRef, kind byte, digest [sha256.Size]by
 }
 
 func (s *Store) SearchExact(ctx context.Context, query search.ExactQuery) (search.ExactPage, error) {
-	if ctx == nil || len(query.Terms) == 0 && !(query.MeetingInterval && query.MeetingIntervalOnly) || len(query.Terms) > search.MaxTerms || query.MinTermMatches < 0 || query.MinTermMatches > len(query.Terms) || query.PartialOnly && (query.MinTermMatches == 0 || query.MinTermMatches >= len(query.Terms)) || query.TopK < 0 || query.TopK > search.MaxResults || query.MaxRows < 1 || query.MaxRows > search.MaxIndexRows || query.MaxBytes < 1 || query.MaxBytes > search.MaxIndexBytes {
+	if ctx == nil || len(query.Terms) == 0 && (!query.MeetingInterval || !query.MeetingIntervalOnly) || len(query.Terms) > search.MaxTerms || query.MinTermMatches < 0 || query.MinTermMatches > len(query.Terms) || query.PartialOnly && (query.MinTermMatches == 0 || query.MinTermMatches >= len(query.Terms)) || query.TopK < 0 || query.TopK > search.MaxResults || query.MaxRows < 1 || query.MaxRows > search.MaxIndexRows || query.MaxBytes < 1 || query.MaxBytes > search.MaxIndexBytes {
 		return search.ExactPage{}, search.ErrInvalidRequest
 	}
 	if query.TopK == 0 {

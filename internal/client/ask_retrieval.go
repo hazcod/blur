@@ -552,7 +552,7 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 	var windowSegs, scoped []activity.Segment
 	// Topic retrieval streams activity membership together with its bounded
 	// source queries. A bulk preload can overflow even a short, busy scope.
-	needsActivity := plan.Kind != assistant.KindLookup && plan.Kind != assistant.KindEntity && !(plan.Kind == assistant.KindRecap && end.Sub(start) > searchWindowSpan)
+	needsActivity := plan.Kind != assistant.KindLookup && plan.Kind != assistant.KindEntity && (plan.Kind != assistant.KindRecap || end.Sub(start) <= searchWindowSpan)
 	if _, ok := c.planActivity(); ok && needsActivity {
 		var err error
 		if windowSegs, err = c.windowSegments(ctx, start, end, MaxActivityReportSegments); err != nil {
@@ -1753,11 +1753,12 @@ func (c *Client) directEntitySummary(ctx context.Context, plan assistant.Plan) (
 func directEntityEvidenceAnswer(plan assistant.Plan, evidence []assistant.Evidence, coverageLimited, indexingPending bool) assistant.DirectAnswer {
 	var answer strings.Builder
 	if len(evidence) == 1 {
-		if evidence[0].Origin == assistant.OriginUserCorrection {
+		switch evidence[0].Origin {
+		case assistant.OriginUserCorrection:
 			answer.WriteString("Your saved correction says: ")
-		} else if evidence[0].Origin == assistant.OriginInferred {
+		case assistant.OriginInferred:
 			answer.WriteString("Your Library inferred: ")
-		} else {
+		default:
 			answer.WriteString("Your saved source says: ")
 		}
 	} else {
@@ -1769,9 +1770,10 @@ func directEntityEvidenceAnswer(plan assistant.Plan, evidence []assistant.Eviden
 		}
 		if len(evidence) > 1 {
 			answer.WriteString("[" + strconv.Itoa(index+1) + "] ")
-			if item.Origin == assistant.OriginUserCorrection {
+			switch item.Origin {
+			case assistant.OriginUserCorrection:
 				answer.WriteString("Your correction: ")
-			} else if item.Origin == assistant.OriginInferred {
+			case assistant.OriginInferred:
 				answer.WriteString("Library inference: ")
 			}
 		}

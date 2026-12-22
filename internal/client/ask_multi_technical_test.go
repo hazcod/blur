@@ -33,9 +33,10 @@ func multiTechnicalFixture(t *testing.T) (*Client, *durable.Store, []string, map
 		subjects = append(subjects, subject)
 		line := fmt.Sprintf("/root/%s finished verified change %02d.\n", subject, i)
 		text := line + filler + filler
-		if i%3 == 1 {
+		switch i % 3 {
+		case 1:
 			text = filler + line + filler
-		} else if i%3 == 2 {
+		case 2:
 			text = filler + filler + line
 		}
 		o, err := capture.SanitizeObservation("com.apple.terminal", "", text, 16384)

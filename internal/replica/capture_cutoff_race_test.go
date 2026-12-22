@@ -27,10 +27,10 @@ func (s *deletedReplicaDuringAdmission) ApplyReplicaCapturePart(ctx context.Cont
 			sourceID = strings.Repeat("b", 64)
 		}
 	}
-	if err := s.Store.RecordTombstone(ctx, durable.Tombstone{SourceID: sourceID, At: cutoff}); err != nil {
+	if err := s.RecordTombstone(ctx, durable.Tombstone{SourceID: sourceID, At: cutoff}); err != nil {
 		return err
 	}
-	if _, err := s.Store.DeleteSourceRecordBeforeWithPrepare(ctx, sourceID, cutoff, true, nil); err != nil {
+	if _, err := s.DeleteSourceRecordBeforeWithPrepare(ctx, sourceID, cutoff, true, nil); err != nil {
 		return err
 	}
 	return durable.ErrSourceDeleted

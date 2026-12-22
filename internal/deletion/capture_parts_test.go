@@ -150,7 +150,7 @@ func TestCapturePartDeletionExportsParentTombstoneFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(changes.Changes) != 2 || changes.Changes[0].Tombstone.SourceID != parent || changes.Changes[1].Tombstone.SourceID != ids[0] {
+	if len(changes.Changes) != 2 || changes.Changes[0].SourceID != parent || changes.Changes[1].SourceID != ids[0] {
 		t.Fatalf("unexpected order: %+v", changes.Changes)
 	}
 }

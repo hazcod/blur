@@ -14,7 +14,7 @@ import (
 type documentOriginFixtureSink struct{ *documentFixtureSink }
 
 func (s *documentOriginFixtureSink) PublishDocumentCaptureWithChronicleOrigin(ctx context.Context, summary capture.CaptureSummary, origin chronicle.AcquisitionReceipt) (DocumentPublication, error) {
-	result, err := s.Store.PublishCaptureWithChronicleOrigin(ctx, summary, origin)
+	result, err := s.PublishCaptureWithChronicleOrigin(ctx, summary, origin)
 	return DocumentPublication{Committed: result.Committed, New: result.New, SourceID: result.SourceID, OriginEligible: result.OriginEligible}, err
 }
 

@@ -123,7 +123,7 @@ func TestLongTimeNativeAskCountsOriginalSessions(t *testing.T) {
 	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	direct, handled, err := c.AnswerDirect(context.Background(), assistant.Plan{Kind: assistant.KindTime, Scope: assistant.Scope{Start: start, End: end, Label: "in 2024"}, AppIDs: []string{"com.apple.mail"}, Domains: []string{"finance.example"}})
-	if err != nil || !handled || !strings.Contains(direct.Answer.Text, "23m") || !strings.Contains(direct.Answer.Text, "4 sessions") {
+	if err != nil || !handled || !strings.Contains(direct.Text, "23m") || !strings.Contains(direct.Text, "4 sessions") {
 		t.Fatalf("qualifiers/sessions: %+v %v %v", direct, handled, err)
 	}
 }

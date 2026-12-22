@@ -128,12 +128,13 @@ func TestDeletionPreparationFailureAndCancellationDoNotCommitErasure(t *testing.
 				} else {
 					summary := publishIndexedFixture(t, s, strings.Repeat(" ", capture.MaxCapturePartTextBytes)+"Original capture remains", at)
 					sourceID = capturePartSourceID(summary.ContentID(), capturePublicationFixture(t, s, summary.ContentID()), 0)
-					if kind == "family" {
+					switch kind {
+					case "family":
 						cutoff := at.Add(time.Hour)
 						_, err = s.ForgetCaptureFamily(ctx, summary.Header().FamilyID(), cutoff, prepare)
-					} else if kind == "conditional" {
+					case "conditional":
 						_, err = s.DeleteSourceRecordBeforeWithPrepare(ctx, summary.ContentID(), at.Add(time.Hour), true, prepare)
-					} else {
+					default:
 						err = s.DeleteSourceRecordWithPrepare(ctx, summary.ContentID(), prepare)
 					}
 				}

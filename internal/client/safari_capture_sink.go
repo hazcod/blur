@@ -38,7 +38,7 @@ func (s *safariCaptureSink) PutObservationAt(ctx context.Context, observation ca
 	}); ok {
 		return timed.PutObservationAt(ctx, observation, at)
 	}
-	return s.EncryptedStore.PutObservation(ctx, observation)
+	return s.PutObservation(ctx, observation)
 }
 func (s *safariCaptureSink) RecordObservationSighting(ctx context.Context, observation capture.SanitizedObservation, at time.Time) error {
 	if visits, ok := s.EncryptedStore.(storage.ObservationSightings); ok {

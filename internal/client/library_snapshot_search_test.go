@@ -110,7 +110,7 @@ func TestLibrarySnapshotSearchOmitsKnownStaleWindow(t *testing.T) {
 	fact := knowledge.Fact{ID: "fact", Text: "Atlas uses Go", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
 	c, data, entity := snapshotSearchFixture(t, map[string]enrich.FactSnapshotPage{"": snapshotPage([]knowledge.Fact{fact}, "next")}, nil)
 	entity.Facts = []knowledge.Fact{fact}
-	data.libraryInferredReadData.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
+	data.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
 		return knowledge.Page{Entities: []knowledge.Entity{entity}}, nil
 	}
 	data.staleAt = "next"
@@ -124,7 +124,7 @@ func TestLibrarySnapshotSearchReportsUncheckedOpenLoops(t *testing.T) {
 	fact := knowledge.Fact{ID: "fact", Text: "Atlas uses Go", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}}
 	c, data, entity := snapshotSearchFixture(t, map[string]enrich.FactSnapshotPage{"": snapshotPage([]knowledge.Fact{fact}, "")}, nil)
 	entity.OpenLoops = []knowledge.OpenLoop{{ID: "loop", Text: "Resolve nebula issue", State: knowledge.Proposed, Sources: []knowledge.Source{{UserAuthored: true}}}}
-	data.libraryInferredReadData.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
+	data.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
 		return knowledge.Page{Entities: []knowledge.Entity{entity}}, nil
 	}
 	page, err := c.libraryDirectoryPage(context.Background(), "nebula", knowledge.Project, 0)
@@ -139,7 +139,7 @@ func TestLibrarySnapshotSearchChecksInitiallyMatchingFacts(t *testing.T) {
 	correction := knowledge.Fact{ID: "new", Text: "Atlas uses Rust", State: knowledge.Confirmed, Sources: []knowledge.Source{{UserAuthored: true}}, Supersedes: []string{source}}
 	c, data, entity := snapshotSearchFixture(t, map[string]enrich.FactSnapshotPage{"": snapshotPage([]knowledge.Fact{old}, "next"), "next": snapshotPage([]knowledge.Fact{correction}, "")}, nil)
 	entity.Facts = []knowledge.Fact{old}
-	data.libraryInferredReadData.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
+	data.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
 		return knowledge.Page{Entities: []knowledge.Entity{entity}}, nil
 	}
 	page, err := c.libraryDirectoryPage(context.Background(), "Go", knowledge.Project, 0)
@@ -351,7 +351,7 @@ func TestLibrarySnapshotSearchDoesNotPreviewNameOnlyMatches(t *testing.T) {
 	entity.Facts = []knowledge.Fact{fact}
 	entity.FactsHasMore = false
 	entity.FactsNext = ""
-	data.libraryInferredReadData.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
+	data.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
 		return knowledge.Page{Entities: []knowledge.Entity{entity}}, nil
 	}
 	page, err := c.libraryDirectoryPage(context.Background(), "Atlas", knowledge.Project, 0)
@@ -371,7 +371,7 @@ func TestLibrarySnapshotSearchCompleteWindowShowsMatchBeyondMCPFacts(t *testing.
 	}
 	c, data, entity := snapshotSearchFixture(t, map[string]enrich.FactSnapshotPage{"": snapshotPage(facts, "")}, nil)
 	entity.Facts, entity.FactsHasMore, entity.FactsNext = facts, false, ""
-	data.libraryInferredReadData.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
+	data.readInferred = func(context.Context, enrich.PageRequest) (knowledge.Page, error) {
 		return knowledge.Page{Entities: []knowledge.Entity{entity}}, nil
 	}
 	epoch, _ := c.BeginMemoryRead()

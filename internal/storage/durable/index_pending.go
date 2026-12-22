@@ -380,7 +380,7 @@ func (s *Store) readSearchTermProof(reader bolt.Reader, sourceID string, digest 
 	}
 	plain, err := s.open(key, s.exactNamespace("search-proof-v1"), encoded)
 	defer clear(plain)
-	if err != nil || !(len(plain) == 2 && plain[0] == 1 || s.captureSearch && len(plain) == 6 && plain[0] == 2) || plain[1] == 0 || plain[1]&^searchFieldMask != 0 {
+	if err != nil || ((len(plain) != 2 || plain[0] != 1) && (!s.captureSearch || len(plain) != 6 || plain[0] != 2)) || plain[1] == 0 || plain[1]&^searchFieldMask != 0 {
 		return searchIndexRef{}, false, used, false, ErrCorrupt
 	}
 	return searchIndexRef{kind: searchIndexTerm, digest: digest, fields: plain[1]}, true, used, false, nil

@@ -211,10 +211,10 @@ func (s *deleteAfterPendingPeekSink) PeekPendingActivity(ctx context.Context) (a
 		return segment, found, err
 	}
 	s.deleted = true
-	if err := s.Store.DeleteObservationRecord(ctx, s.source.ContentID()); err != nil {
+	if err := s.DeleteObservationRecord(ctx, s.source.ContentID()); err != nil {
 		return activity.Segment{}, false, err
 	}
-	if err := s.Store.PutObservationAt(ctx, s.source, s.at.Add(time.Hour)); err != nil {
+	if err := s.PutObservationAt(ctx, s.source, s.at.Add(time.Hour)); err != nil {
 		return activity.Segment{}, false, err
 	}
 	return segment, found, nil

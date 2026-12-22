@@ -236,7 +236,7 @@ func (g *compactingTestGenerator) GenerateCompacted(ctx context.Context, in []de
 	if outputTokens < 1 {
 		return nil, "", errors.New("no output admission")
 	}
-	_, _ = g.allCaptureGenerator.Generate(ctx, in)
+	_, _ = g.Generate(ctx, in)
 	summary := fmt.Sprintf("Read %d spans for this source.", len(g.inputs[id]))
 	g.last[id] = summary
 	return nil, summary, nil

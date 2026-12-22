@@ -175,7 +175,7 @@ func voiceRecallTitleMatch(title string, topics map[string]bool) bool {
 }
 
 func asksRecordedContent(plan assistant.Plan) bool {
-	if plan.Kind != assistant.KindLookup && plan.Kind != assistant.KindRecap && !(plan.Kind == assistant.KindCapture && savedVoiceNoteReference(plan.Question)) {
+	if plan.Kind != assistant.KindLookup && plan.Kind != assistant.KindRecap && (plan.Kind != assistant.KindCapture || !savedVoiceNoteReference(plan.Question)) {
 		return false
 	}
 	media, content := false, false
@@ -551,7 +551,7 @@ func (c *Client) titledMeetingEvidence(ctx context.Context, plan assistant.Plan,
 			seenManual = seenManual || source.manual && source.meetingID == meetingID
 			seenMeeting = seenMeeting || source.meetingID == meetingID
 		}
-		if !(manual && !seenManual) && seenMeeting {
+		if (!manual || seenManual) && seenMeeting {
 			return
 		}
 		// Retain distinct recordings and an annotation from each when a long
@@ -754,11 +754,12 @@ func (c *Client) indexedMeetingTopicEvidence(ctx context.Context, plan assistant
 			if err == nil {
 				var crossing search.ExactPage
 				crossing, err = c.searchExactWindows(ctx, search.ExactQuery{AppID: "sh.blur.meetings", TopK: planEvidenceItems, MaxRows: min(search.MaxIndexRows, planEvidenceItems*16), MaxBytes: search.MaxIndexBytes, MeetingInterval: true, MeetingIntervalOnly: true}, windows)
-				if err == search.ErrIndexBudget || err == search.ErrIndexUnavailable {
+				switch err {
+				case search.ErrIndexBudget, search.ErrIndexUnavailable:
 					// A bounded supplemental scan could not prove its prefix.
 					// Keep the ordinary browse while disclosing incomplete coverage.
 					page.CoverageLimited, page.HasMore, err = true, true, nil
-				} else if err == nil {
+				case nil:
 					page = mergeMeetingIntervalHits(page, crossing, planEvidenceItems)
 				}
 			}

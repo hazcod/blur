@@ -109,9 +109,7 @@ func nameFormsOf(name string) (nameForms, error) {
 	}
 	forms := nameForms{TokenSet: joinTokens(set, " "), Squashed: joinTokens(ordered, ""), Distinct: len(set)}
 	if len(set) <= maxWordPostingTokens {
-		for _, token := range set {
-			forms.Words = append(forms.Words, token)
-		}
+		forms.Words = append(forms.Words, set...)
 	}
 	return forms, nil
 }
@@ -715,7 +713,7 @@ func (s *Store) findInferredKnowledgeByNamePartsDetailedInScope(ctx context.Cont
 				}
 			}
 			factsMore = factsMore || record.factWindowMore
-			if len(record.Entity.Facts) == 0 && !record.factWindowMore && !(strict && len(record.Muted) > 0) {
+			if len(record.Entity.Facts) == 0 && !record.factWindowMore && (!strict || len(record.Muted) <= 0) {
 				continue
 			}
 			if len(record.Entity.Facts) == 0 {

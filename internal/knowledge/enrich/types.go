@@ -205,7 +205,7 @@ func ValidProgress(progress Progress) bool {
 	if progress.CompactionParts < 0 || progress.CompactionSlots < progress.CompactionParts || progress.CompactionSlots > capture.MaxObservationTextBytes {
 		return false
 	}
-	if !(progress.CompactionVersion == 1 && progress.CompactionParts > 0 && progress.Compaction == "") && !ValidCompaction(progress.CompactionVersion, progress.Compaction) {
+	if (progress.CompactionVersion != 1 || progress.CompactionParts <= 0 || progress.Compaction != "") && !ValidCompaction(progress.CompactionVersion, progress.Compaction) {
 		return false
 	}
 	if !ValidHash(progress.SourceID) || !ValidHash(progress.ModelKey) || progress.Next < 0 || progress.Next > capture.MaxObservationTextBytes || len(progress.Entities) > MaxSourceEntities || progress.Declined && progress.Complete || progress.FailureCode != "" && (!progress.Declined || progress.FailureCode != FailureInvalidOutput) {

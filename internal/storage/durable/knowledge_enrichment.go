@@ -1633,7 +1633,7 @@ func (s *Store) findInferredKnowledgeByNamesDetailedInScope(ctx context.Context,
 			// Later pages may contain current evidence or a correction even
 			// when this bounded window is empty after note filtering.
 			factsMore = factsMore || record.factWindowMore
-			if len(record.Entity.Facts) == 0 && !record.factWindowMore && !(strict && len(record.Muted) > 0) {
+			if len(record.Entity.Facts) == 0 && !record.factWindowMore && (!strict || len(record.Muted) <= 0) {
 				return false, nil
 			}
 			if len(record.Entity.Facts) == 0 {

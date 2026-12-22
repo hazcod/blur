@@ -847,9 +847,7 @@ func TestBackgroundNoteWorkFailureDoesNotStarveOtherSources(t *testing.T) {
 	if page, err := store.PendingNoteWork(context.Background(), "", 1); err != nil || len(page.Items) != 1 || page.Items[0].SourceID != bad.SourceID {
 		t.Fatalf("failed work was discarded: %+v %v", page, err)
 	}
-	select {
-	case <-time.After(200 * time.Millisecond):
-	}
+	time.Sleep(200 * time.Millisecond)
 	if extractor.badCalls.Load() != 1 {
 		t.Fatalf("failed work spun without a retry trigger: %d", extractor.badCalls.Load())
 	}

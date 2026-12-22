@@ -99,13 +99,13 @@ func TestTopicAskFindsCurrentNoteBeyondObsoleteConfirmedFacts(t *testing.T) {
 	incomplete := NewClient(incompleteDetailedNameStore{s})
 	defer incomplete.Close()
 	uncertain, handled, err := incomplete.AnswerDirect(ctx, assistant.Plan{Kind: assistant.KindEntity, Entity: "Atlas", Question: "What do you remember about Atlas?"})
-	if err != nil || !handled || !uncertain.Answer.InsufficientEvidence || !uncertain.CoverageLimited || len(uncertain.Sources) != 0 {
+	if err != nil || !handled || !uncertain.InsufficientEvidence || !uncertain.CoverageLimited || len(uncertain.Sources) != 0 {
 		t.Fatalf("incomplete candidate search was treated as authoritative: %+v handled=%t err=%v", uncertain, handled, err)
 	}
 	unknown := NewClient(unknownRejectionStateStore{s})
 	defer unknown.Close()
 	unverified, handled, err := unknown.AnswerDirect(ctx, assistant.Plan{Kind: assistant.KindEntity, Entity: "Atlas", Question: "What do you remember about Atlas?"})
-	if err != nil || !handled || !unverified.Answer.InsufficientEvidence || !unverified.CoverageLimited || len(unverified.Sources) != 0 {
+	if err != nil || !handled || !unverified.InsufficientEvidence || !unverified.CoverageLimited || len(unverified.Sources) != 0 {
 		t.Fatalf("unknown rejection state was treated as authoritative: %+v handled=%t err=%v", unverified, handled, err)
 	}
 	if identity.Publication == nil || !identity.Publication.Publish(func() {}) {

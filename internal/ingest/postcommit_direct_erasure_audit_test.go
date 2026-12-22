@@ -18,7 +18,7 @@ func (s *directEraseAfterCommit) PutObservationAtWithChronicleOrigin(ctx context
 	if err != nil {
 		return false, err
 	}
-	if err = s.Store.DeleteObservationRecord(context.Background(), o.ContentID()); err != nil {
+	if err = s.DeleteObservationRecord(context.Background(), o.ContentID()); err != nil {
 		return false, err
 	}
 	return eligible, nil

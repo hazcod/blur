@@ -427,11 +427,12 @@ func (c *Client) searchSummaries(ctx context.Context, plan assistant.Plan, terms
 		}
 		// A period that starts before the scope can still reach into it.
 		widen := 2 * 24 * time.Hour
-		if level == chronicle.RollupLevelWeek {
+		switch level {
+		case chronicle.RollupLevelWeek:
 			widen = 8 * 24 * time.Hour
-		} else if level == chronicle.RollupLevelMonth {
+		case chronicle.RollupLevelMonth:
 			widen = 32 * 24 * time.Hour
-		} else if level == chronicle.RollupLevelYear {
+		case chronicle.RollupLevelYear:
 			widen = 367 * 24 * time.Hour
 		}
 		rows, _, err := c.chronicles.ListChronicleRollups(ctx, level, start.Add(-widen), end, "", room)

@@ -406,13 +406,13 @@ func TestDirectEntityBudgetFallbackWithUnreadCorrectionDoesNotAssertStaleFacts(t
 		t.Fatalf("first scope did not yield a hit: %+v %v", matched, err)
 	}
 	got, handled, err := multi.directEntitySummary(ctx, plan)
-	if err != nil || !handled || !got.CoverageLimited || got.Answer.InsufficientEvidence || len(got.Sources) != 1 || got.Sources[0].Origin != assistant.OriginUserCorrection || !strings.Contains(got.Answer.Text, "Mira no longer owns the project.") || strings.Contains(got.Answer.Text, "earlier project") {
+	if err != nil || !handled || !got.CoverageLimited || got.InsufficientEvidence || len(got.Sources) != 1 || got.Sources[0].Origin != assistant.OriginUserCorrection || !strings.Contains(got.Text, "Mira no longer owns the project.") || strings.Contains(got.Text, "earlier project") {
 		t.Fatalf("prior scope hit escaped correction authority or correction was lost: %+v handled=%t err=%v", got, handled, err)
 	}
 	successful := NewClient(directSecondScopeEmptyStore{store})
 	defer successful.Close()
 	got, handled, err = successful.directEntitySummary(ctx, plan)
-	if err != nil || !handled || !got.CoverageLimited || got.Answer.InsufficientEvidence || len(got.Sources) != 1 || got.Sources[0].Origin != assistant.OriginUserCorrection || !strings.Contains(got.Answer.Text, "Mira no longer owns the project.") || strings.Contains(got.Answer.Text, "earlier project") {
+	if err != nil || !handled || !got.CoverageLimited || got.InsufficientEvidence || len(got.Sources) != 1 || got.Sources[0].Origin != assistant.OriginUserCorrection || !strings.Contains(got.Text, "Mira no longer owns the project.") || strings.Contains(got.Text, "earlier project") {
 		t.Fatalf("search escaped correction authority or correction was lost: %+v handled=%t err=%v", got, handled, err)
 	}
 	client := NewClient(directAlwaysBudgetStore{store})

@@ -71,7 +71,7 @@ func (s CaptureTokenStream) Valid() bool {
 			return false
 		}
 	}
-	return s.Next >= 0 && s.BufferStart >= 0 && s.BufferStart <= s.Next && len(s.Buffer) <= 4*norm.MaxSegmentSize && utf8.ValidString(s.Buffer) && s.BufferPart >= 0 && s.Start >= 0 && s.End >= s.Start && s.End <= s.Next && s.FirstPart >= 0 && s.LastPart >= s.FirstPart && (!s.Apostrophe && !s.PossessiveS || s.Word) && !(s.Apostrophe && s.PossessiveS) && (!s.Complete || s.Buffer == "" && !s.Word)
+	return s.Next >= 0 && s.BufferStart >= 0 && s.BufferStart <= s.Next && len(s.Buffer) <= 4*norm.MaxSegmentSize && utf8.ValidString(s.Buffer) && s.BufferPart >= 0 && s.Start >= 0 && s.End >= s.Start && s.End <= s.Next && s.FirstPart >= 0 && s.LastPart >= s.FirstPart && (!s.Apostrophe && !s.PossessiveS || s.Word) && (!s.Apostrophe || !s.PossessiveS) && (!s.Complete || s.Buffer == "" && !s.Word)
 }
 
 // Feed consumes a bounded prefix and emits at most maxTokens complete tokens.

@@ -199,7 +199,7 @@ type admissionEntry struct {
 }
 
 func (r *chronicleAdmissionReader) Get(key []byte) ([]byte, bool, error) {
-	if len(key) < 2 || !(key[0] == groupOrder && key[1] == kindObservation || key[0] == groupRecord && key[1] == kindIndex) {
+	if len(key) < 2 || ((key[0] != groupOrder || key[1] != kindObservation) && (key[0] != groupRecord || key[1] != kindIndex)) {
 		return r.Reader.Get(key)
 	}
 	if entry, ok := r.entries[string(key)]; ok {
