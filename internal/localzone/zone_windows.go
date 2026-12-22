@@ -43,11 +43,10 @@ type dynamicTimeZoneInformation struct {
 // while the app runs is followed.
 //
 // It returns "" when Windows cannot say, and also when the named zone would
-// put the clock somewhere else than Windows has it now, which happens when
-// automatic daylight saving adjustment is switched off. The caller then keeps
-// the fixed offset it already had.
+// put the clock somewhere else than Windows has it. The caller then keeps the
+// fixed offset it already had.
 func systemName(now time.Time) string {
-	if procGetDynamicTimeZoneInformation.Find() != nil || procGetTimeZoneIDForWindowsID.Find() != nil {
+	if procGetDynamicTimeZoneInformation.Find() != nil {
 		return ""
 	}
 	var info dynamicTimeZoneInformation
@@ -55,64 +54,102 @@ func systemName(now time.Time) string {
 	if uint32(state) == timeZoneIDInvalid {
 		return ""
 	}
-	keyLength := 0
-	for keyLength < len(info.TimeZoneKeyName) && info.TimeZoneKeyName[keyLength] != 0 {
-		keyLength++
-	}
-	if keyLength == 0 {
+	id := ianaZone(windows.UTF16ToString(info.TimeZoneKeyName[:]), userCountry())
+	if id == "" {
 		return ""
 	}
-	// Without a country the table gives its default city for the zone.
+	zone, err := time.LoadLocation(id)
+	if err != nil {
+		return ""
+	}
+	offset := -currentBias(uint32(state), &info) * 60
+	if !keepsTheClock(zone, now, offset, info.DynamicDaylightTimeDisabled != 0) {
+		return ""
+	}
+	return id
+}
+
+// ianaZone asks the system's ICU which IANA zone a Windows zone name stands
+// for in a country: "Romance Standard Time" is Europe/Brussels in Belgium and
+// Europe/Paris in France. Without a country, or for one the zone does not
+// cover, ICU gives the zone's main city. The answer is "" for a name ICU does
+// not know.
+func ianaZone(windowsZone, country string) string {
+	if windowsZone == "" || procGetTimeZoneIDForWindowsID.Find() != nil {
+		return ""
+	}
+	zone, err := windows.UTF16FromString(windowsZone)
+	if err != nil {
+		return ""
+	}
+	// ICU takes the country as a C string, and no country as a null pointer.
 	var region unsafe.Pointer
-	if country := userCountry(); country != nil {
-		region = unsafe.Pointer(&country[0])
+	if country != "" {
+		code, err := windows.BytePtrFromString(country)
+		if err != nil {
+			return ""
+		}
+		region = unsafe.Pointer(code)
 	}
 	var name [128]uint16
 	var status int32 // UErrorCode: zero or a warning below it, an error above it.
 	length, _, _ := procGetTimeZoneIDForWindowsID.Call(
-		uintptr(unsafe.Pointer(&info.TimeZoneKeyName[0])), uintptr(keyLength),
+		uintptr(unsafe.Pointer(&zone[0])), uintptr(len(zone)-1),
 		uintptr(region),
 		uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)),
 		uintptr(unsafe.Pointer(&status)))
 	if status > 0 || int32(length) <= 0 || int(int32(length)) > len(name) {
 		return ""
 	}
-	id := windows.UTF16ToString(name[:int32(length)])
-	zone, err := time.LoadLocation(id)
-	if err != nil {
-		return ""
-	}
+	return windows.UTF16ToString(name[:int32(length)])
+}
+
+// currentBias is how many minutes Windows has local time behind UTC now: the
+// zone's bias, plus that of the season the machine is in.
+func currentBias(state uint32, info *dynamicTimeZoneInformation) int {
 	bias := info.Bias
-	switch uint32(state) {
+	switch state {
 	case windows.TIME_ZONE_ID_STANDARD:
 		bias += info.StandardBias
 	case windows.TIME_ZONE_ID_DAYLIGHT:
 		bias += info.DaylightBias
 	}
-	if _, offset := now.In(zone).Zone(); offset != -int(bias)*60 {
-		return ""
-	}
-	return id
+	return int(bias)
 }
 
-// userCountry returns the user's two-letter country code, ending in a zero
-// byte, or nil when Windows gives a wider region or none.
-func userCountry() []byte {
+// keepsTheClock reports whether a zone has the clock where the machine has it:
+// offset seconds ahead of UTC now. A machine that never changes its clock
+// (automatic daylight saving adjustment is switched off) is only in a zone
+// that stays there for the year ahead as well.
+func keepsTheClock(zone *time.Location, now time.Time, offset int, neverChanges bool) bool {
+	weeks := 0
+	if neverChanges {
+		weeks = 53
+	}
+	for week := 0; week <= weeks; week++ {
+		if _, got := now.Add(time.Duration(week) * 7 * 24 * time.Hour).In(zone).Zone(); got != offset {
+			return false
+		}
+	}
+	return true
+}
+
+// userCountry returns the two-letter code of the country the user has set, or
+// "" when Windows gives a wider region or none.
+func userCountry() string {
 	if procGetUserDefaultGeoName.Find() != nil {
-		return nil
+		return ""
 	}
 	var name [16]uint16
 	// The count includes the terminating zero.
 	count, _, _ := procGetUserDefaultGeoName.Call(uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
 	if count != 3 {
-		return nil
+		return ""
 	}
-	country := make([]byte, 3)
-	for i := range 2 {
-		if name[i] < 'A' || name[i] > 'Z' {
-			return nil
+	for _, letter := range name[:2] {
+		if letter < 'A' || letter > 'Z' {
+			return ""
 		}
-		country[i] = byte(name[i])
 	}
-	return country
+	return string([]byte{byte(name[0]), byte(name[1])})
 }
