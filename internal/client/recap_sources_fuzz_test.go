@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -181,7 +182,11 @@ func FuzzRecapSourceNavigation(f *testing.F) {
 			}
 			var searchGot []string
 			if seed[20]&1 == 0 {
-				page, err := c.SearchMemoryPageContext(ctx, query)
+				var page MemorySearchPage
+				err := whileMemorySettles(func() (err error) {
+					page, err = c.SearchMemoryPageContext(ctx, query)
+					return err
+				})
 				if err != nil {
 					t.Fatalf("native long Search %x trace%v: %v", data, trace, err)
 				}
@@ -193,7 +198,11 @@ func FuzzRecapSourceNavigation(f *testing.F) {
 				}
 			} else {
 				raw, _ := json.Marshal(mcpSearchParams{Query: query, Limit: 8})
-				wire, err := c.HandleMCPRead(ctx, localapi.RPCSearchMemory, raw)
+				var wire json.RawMessage
+				err := whileMemorySettles(func() (err error) {
+					wire, err = c.HandleMCPRead(ctx, localapi.RPCSearchMemory, raw)
+					return err
+				})
 				if err != nil {
 					t.Fatalf("MCP long Search %x trace%v: %v", data, trace, err)
 				}
@@ -408,4 +417,19 @@ func FuzzRecapSourceNavigation(f *testing.F) {
 			anchor, available = current()
 		}
 	})
+}
+
+// whileMemorySettles repeats a read that was told memory is changing. A read
+// that meets background writes is refused and the caller asks again; on a
+// machine with one core the recap work an answer starts can still be writing
+// when the next read begins. Any other outcome is returned at once.
+func whileMemorySettles(read func() error) error {
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		err := read()
+		if !errors.Is(err, ErrMemoryChanging) || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
