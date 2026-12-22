@@ -20,6 +20,9 @@ import (
 // The deterministic provider checks storage/queue coverage at scale, rather
 // than making a claim about the quality or speed of a model's generated prose.
 func TestCompactionMegabyteCaptureVisitsEverySpanAcrossRestart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("megabyte scale evidence is covered by the explicit long test run")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	path, key := filepath.Join(testdir.Private(t), "memory.db"), securestore.OfflineFixtureKey()
