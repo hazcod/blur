@@ -1,6 +1,9 @@
 package capture
 
-import "sync"
+import (
+	"sync"
+	"unicode/utf8"
+)
 
 // redactionChecked remembers content whose redaction was already proven in
 // this process. Validate runs on every read at the storage boundary and the
@@ -58,4 +61,36 @@ func (c *checkedContent) size() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.recent) + len(c.old)
+}
+
+// contextChecked remembers capture header contexts whose redaction was already
+// proven. A header is validated by every read of its parts, so without this a
+// titled capture would be redacted again each time it was read. The key covers
+// the exact values, and only a context that passed is remembered.
+var contextChecked = newCheckedContent(8192)
+
+// checkContextRedaction is the whole check of a header context: bounds, shape
+// and redaction. Tests replace it to count how often it runs.
+var checkContextRedaction = func(title, role, name, path string) bool {
+	return validTitle(title) && validFocusFields(role, name, path)
+}
+
+func validCaptureContext(title, role, name, path string) bool {
+	// Refuse oversized fields before hashing them.
+	if len(title) > MaxTitleBytes || len(role) > maxProfileRoleLen || len(name) > MaxFocusFieldBytes || len(path) > MaxFocusFieldBytes {
+		return false
+	}
+	// JSON encoding would map distinct invalid UTF-8 onto one key.
+	if !utf8.ValidString(title) || !utf8.ValidString(role) || !utf8.ValidString(name) || !utf8.ValidString(path) {
+		return false
+	}
+	key := captureHash("blur.capture.context-check.v1", [4]string{title, role, name, path})
+	if contextChecked.has(key) {
+		return true
+	}
+	if !checkContextRedaction(title, role, name, path) {
+		return false
+	}
+	contextChecked.add(key)
+	return true
 }

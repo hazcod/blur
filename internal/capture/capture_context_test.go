@@ -203,3 +203,53 @@ func TestCaptureBuilderReadsContextThroughBoundedReaders(t *testing.T) {
 		t.Fatal("failed reader affected the capture")
 	}
 }
+
+// countContextChecks gives one test its own memo and counts how often the
+// redactor is run over a header context.
+func countContextChecks(t *testing.T) *int {
+	t.Helper()
+	count := new(int)
+	previousCheck, previousMemo := checkContextRedaction, contextChecked
+	contextChecked = newCheckedContent(16)
+	checkContextRedaction = func(title, role, name, path string) bool {
+		*count++
+		return previousCheck(title, role, name, path)
+	}
+	t.Cleanup(func() { checkContextRedaction, contextChecked = previousCheck, previousMemo })
+	return count
+}
+
+// A titled summary is restored by every read of its parts. Its context is
+// redacted once, when it first enters the process.
+func TestCaptureContextRedactionIsCheckedOncePerContext(t *testing.T) {
+	parts, s := fixedContextCapture(t, setTestContext(t))
+	encoded, err := MarshalAuthenticatedCaptureSummary(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := countContextChecks(t)
+	for range 5 {
+		restored, err := RestoreAuthenticatedCaptureSummary(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		evidence, err := CapturePartEvidence(restored, parts[0], strings.Repeat("a", 64))
+		if err != nil || evidence.Validate() != nil || restored.Header().Validate() != nil {
+			t.Fatal("restored summary rejected", err)
+		}
+	}
+	if *count != 1 {
+		t.Fatalf("redactor ran %d times for one context", *count)
+	}
+	// A context that fails is rejected every time and never remembered, and a
+	// remembered context does not vouch for another one.
+	forged := []byte(strings.Replace(string(encoded), "Release plan - Editor", "password: hunter2hunter2", 1))
+	for range 2 {
+		if _, err := RestoreAuthenticatedCaptureSummary(forged); err == nil {
+			t.Fatal("unredacted title restored")
+		}
+	}
+	if *count != 3 {
+		t.Fatalf("a failing context was remembered: %d checks", *count)
+	}
+}

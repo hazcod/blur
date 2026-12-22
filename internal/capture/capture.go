@@ -70,7 +70,7 @@ func (h CaptureHeader) Validate() error {
 	if len(h.appID) > 128 || len(h.domain) > 253 || h.redactionVersion != privacy.StreamVersion || !captureHashID(h.sourceKey) || !captureHashID(h.captureID) || !captureHashID(h.familyID) || h.at.IsZero() || !time.Unix(0, h.at.UnixNano()).UTC().Equal(h.at) {
 		return ErrCaptureInvalid
 	}
-	if !validTitle(h.title) || !validFocusFields(h.focusedRole, h.focusedName, h.focusedPath) {
+	if h.hasContext() && !validCaptureContext(h.title, h.focusedRole, h.focusedName, h.focusedPath) {
 		return ErrCaptureInvalid
 	}
 	app, appOK := normalizeAppID(h.appID)
