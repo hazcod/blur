@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -211,11 +210,7 @@ func waitForRPCListener(t *testing.T, transport LocalTransport, endpoint Endpoin
 		cancel()
 		if err == nil {
 			_ = conn.Close()
-			if _, unixTransport := transport.(*UnixTransport); !unixTransport {
-				return
-			}
-			info, statErr := os.Lstat(endpoint.Address)
-			if statErr == nil && info.Mode()&os.ModeSocket != 0 && info.Mode().Perm() == 0o600 {
+			if rpcEndpointSettled(transport, endpoint) {
 				return
 			}
 		}

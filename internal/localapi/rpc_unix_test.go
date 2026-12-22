@@ -87,3 +87,14 @@ func TestRPCUsesPrivateUnixSocketAndRejectsForeignGrant(t *testing.T) {
 		t.Fatalf("socket remains after server close: %v", err)
 	}
 }
+
+// rpcEndpointSettled reports whether a listener that already answered is ready
+// for callers. A Unix socket also has to be owner-only by then; other
+// transports have nothing more to wait for.
+func rpcEndpointSettled(transport LocalTransport, endpoint EndpointDescriptor) bool {
+	if _, unixTransport := transport.(*UnixTransport); !unixTransport {
+		return true
+	}
+	info, err := os.Lstat(endpoint.Address)
+	return err == nil && info.Mode()&os.ModeSocket != 0 && info.Mode().Perm() == 0o600
+}
