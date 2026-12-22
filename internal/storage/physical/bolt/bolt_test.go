@@ -29,6 +29,26 @@ func databasePath(t *testing.T) string {
 	return filepath.Join(directory, "store.db")
 }
 
+// plantDatabaseFile writes data where a database would be, with the access the
+// store requires of its own file. A file written any other way is refused on
+// Windows for its access rules before the store looks at what it holds.
+func plantDatabaseFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	directory, err := openSecureDirectory(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(close func() error) { _ = close() }(directory.Close)
+	file, err := directory.OpenFile(filepath.Base(path), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func openTestDB(t *testing.T) (*DB, string) {
 	t.Helper()
 	path := databasePath(t)
@@ -59,7 +79,7 @@ func TestOpenCreatesPrivateRegularFile(t *testing.T) {
 
 func TestExplicitOpenModesDoNotCreateOrOverwrite(t *testing.T) {
 	t.Run("open existing missing", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "missing.db")
+		path := databasePath(t)
 		if _, err := OpenExisting(path); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("OpenExisting(missing) error = %v, want ErrNotFound", err)
 		}
@@ -936,9 +956,7 @@ func TestCorruptDatabaseIsRejectedWithoutContentfulErrors(t *testing.T) {
 	path := databasePath(t)
 	const sentinel = "SENTINEL_CORRUPT_DATABASE_7103"
 	original := []byte(sentinel)
-	if err := os.WriteFile(path, original, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	plantDatabaseFile(t, path, original)
 	_, err := Open(path)
 	if !errors.Is(err, ErrCorrupt) || strings.Contains(fmt.Sprint(err), sentinel) {
 		t.Fatalf("Open(corrupt database) error = %v, want content-free ErrCorrupt", err)
