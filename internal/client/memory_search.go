@@ -87,7 +87,7 @@ func searchRowBudget(limit int) int { return min(search.MaxIndexRows, limit*sear
 // optional meaning step; (4) a cut to limit. Blur's own interface is excluded
 // at the index. Sign-in pages are not demoted: search is a search, not an
 // answer.
-func (c *Client) rankedSearchPage(ctx context.Context, question string, plan assistant.Plan, bounded bool, segments []activity.Segment, limit int) (naturalPage, error) {
+func (c *Client) rankedSearchPage(ctx context.Context, question string, plan assistant.Plan, bounded bool, segments []activity.Segment, limit int, newestFirst ...bool) (naturalPage, error) {
 	terms := plan.Terms
 	if len(terms) > search.MaxTerms {
 		terms = terms[:search.MaxTerms]
@@ -105,6 +105,12 @@ func (c *Client) rankedSearchPage(ctx context.Context, question string, plan ass
 		start, end, _, _ = c.planWindow(plan)
 	}
 	rows, pool := searchRowBudget(limit), searchPoolSize(limit)
+	newest := len(newestFirst) > 0 && newestFirst[0]
+	if newest {
+		// The index keeps its strongest matches, so ordering by time looks at
+		// as many of them as it can return.
+		rows, pool = search.MaxIndexRows, search.MaxResults
+	}
 	query := func(f memoryFilter, minMatches int, partialOnly bool, topK int) search.ExactQuery {
 		return search.ExactQuery{Terms: terms, AppID: f.app, Domain: f.domain, ExcludeAppIDs: []string{appidentity.BundleID}, CapturedStart: start, CapturedEnd: end, MinTermMatches: minMatches, PartialOnly: partialOnly, TopK: topK, MaxRows: rows, MaxBytes: search.MaxIndexBytes}
 	}
@@ -128,7 +134,8 @@ func (c *Client) rankedSearchPage(ctx context.Context, question string, plan ass
 		merged.Nodes += page.Nodes
 		merged.HasMore = merged.HasMore || page.HasMore
 		merged.IndexingPending = merged.IndexingPending || page.IndexingPending
-		merged.CoverageLimited = merged.CoverageLimited || page.CoverageLimited
+		// Matches beyond the pool may be newer than the ones ordered.
+		merged.CoverageLimited = merged.CoverageLimited || page.CoverageLimited || newest && page.HasMore
 		for _, hit := range page.Hits {
 			if prev, ok := exactBest[hit.SourceID]; !ok || hit.Score > prev.Score {
 				exactBest[hit.SourceID] = hit
@@ -220,6 +227,13 @@ func (c *Client) rankedSearchPage(ctx context.Context, question string, plan ass
 	for _, hit := range partial {
 		relaxed[hit.SourceID] = true
 	}
+	if newest {
+		for _, group := range [][]search.IndexHit{exact, partial} {
+			if err := c.sortNewestHits(ctx, group); err != nil {
+				return naturalPage{}, err
+			}
+		}
+	}
 	core := append(append(make([]search.IndexHit, 0, len(exact)+len(partial)), exact...), partial...)
 	merged.Hits = core
 	merged.Bytes = 0
@@ -255,6 +269,12 @@ func (c *Client) rankedSearchPage(ctx context.Context, question string, plan ass
 			known[hit.SourceID] = true
 			merged.Hits = append(merged.Hits, hit)
 			relaxed[hit.SourceID], semanticAdded[hit.SourceID] = true, true
+		}
+		// Meaning matches join the closest matches and are ordered with them.
+		if newest {
+			if err := c.sortNewestHits(ctx, merged.Hits[len(exact):]); err != nil {
+				return naturalPage{}, err
+			}
 		}
 	}
 	if len(merged.Hits) > limit {
@@ -358,7 +378,7 @@ func reorderByCloseness(hits []SearchHit, page naturalPage, terms []string) {
 // query matches every intersecting summary. Reads are bounded to 64 rollups and
 // 32 recap pages; rows without source IDs are never returned, they are capped
 // at five, newest first, and they never count against the capture limit.
-func (c *Client) searchSummaries(ctx context.Context, plan assistant.Plan, terms []string) ([]MemorySummaryHit, error) {
+func (c *Client) searchSummaries(ctx context.Context, plan assistant.Plan, terms []string, filters ...searchFilter) ([]MemorySummaryHit, error) {
 	if c.chronicles == nil || len(plan.AppIDs)+len(plan.Domains) > 0 {
 		return nil, nil
 	}
@@ -388,7 +408,15 @@ func (c *Client) searchSummaries(ctx context.Context, plan assistant.Plan, terms
 	matches := func(text string) bool {
 		return len(terms) == 0 || len(matchedQueryTerms(text, "", terms, 0)) >= minMatches
 	}
-	intersects := func(from, to time.Time) bool { return from.Before(end) && to.After(start) }
+	// A stated period is strict: a recap reaching outside it may tell of things
+	// outside it, so only recaps wholly inside are listed.
+	var filter searchFilter
+	if len(filters) > 0 {
+		filter = filters[0]
+	}
+	intersects := func(from, to time.Time) bool {
+		return from.Before(end) && to.After(start) && (filter.from.IsZero() || !from.Before(filter.from)) && (filter.to.IsZero() || !to.After(filter.to))
+	}
 	var found []MemorySummaryHit
 
 	examined := 0

@@ -28,7 +28,7 @@ const (
 	searchTopicAnyTime
 )
 
-func (c *Client) naturalSearchPage(ctx context.Context, question string, limit int, widening searchWidening) (naturalPage, assistant.Plan, error) {
+func (c *Client) naturalSearchPage(ctx context.Context, question string, limit int, widening searchWidening, filters ...searchFilter) (naturalPage, assistant.Plan, error) {
 	if c == nil || c.data == nil || ctx == nil || limit < 1 || limit > MaxSearchResults || len(question) > MaxQueryBytes || !utf8.ValidString(question) || strings.ContainsRune(question, 0) || strings.TrimSpace(question) == "" {
 		return naturalPage{}, assistant.Plan{}, ErrInvalidRequest
 	}
@@ -69,6 +69,11 @@ func (c *Client) naturalSearchPage(ctx context.Context, question string, limit i
 	case searchTopicAnyTime:
 		plan.Scope = assistant.Scope{}
 	}
+	var filter searchFilter
+	if len(filters) > 0 {
+		filter = filters[0]
+	}
+	filter.apply(&plan)
 	bounded := !plan.Scope.IsZero()
 	var segments []activity.Segment
 	if bounded {
@@ -81,7 +86,7 @@ func (c *Client) naturalSearchPage(ctx context.Context, question string, limit i
 		}
 	}
 	if len(plan.Terms) > 0 {
-		page, err := c.rankedSearchPage(ctx, question, plan, bounded, segments, limit)
+		page, err := c.rankedSearchPage(ctx, question, plan, bounded, segments, limit, filter.newest)
 		return page, plan, err
 	}
 	page, err := c.browseSearchScope(ctx, plan, limit)
@@ -219,7 +224,7 @@ func searchSemanticScope(plan assistant.Plan) semantic.Query {
 
 // Search keeps task-owned calendar/history constraints separate from capture
 // time. Reminder due dates are not source visit timestamps.
-func (c *Client) naturalTaskSearch(ctx context.Context, plan assistant.Plan, limit int) (taskSearchPage, error) {
+func (c *Client) naturalTaskSearch(ctx context.Context, plan assistant.Plan, limit int, statedPeriod bool) (taskSearchPage, error) {
 	filterPlan := plan
 	filterPlan.Question = plan.FilterQuestion
 	query, ok := resolvedTaskQuery(filterPlan, c.askClock())
@@ -227,6 +232,9 @@ func (c *Client) naturalTaskSearch(ctx context.Context, plan assistant.Plan, lim
 		filterPlan.Question = "show " + filterPlan.Question
 		query, ok = resolvedTaskQuery(filterPlan, c.askClock())
 	}
+	// A stated period replaces the dates a task question would read from its
+	// words; tasks are then matched by their title and last change.
+	ok = ok && !statedPeriod
 	scope := searchSemanticScope(plan)
 	terms := taskTopicTerms(plan.Terms)
 	if ok {

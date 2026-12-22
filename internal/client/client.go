@@ -1558,15 +1558,17 @@ func (c *Client) searchMemoryPageContext(ctx context.Context, query string, limi
 		return MemorySearchPage{}, err
 	}
 	defer done()
-	return c.memorySearchPage(operation, query, limit)
+	return c.memorySearchPage(operation, query, limit, searchFilter{})
 }
 
 // memorySearchPage is shared by the public Search and MCP operation owners.
 // Each caller holds one Client lifetime operation through its whole response;
 // this helper must not add nested admission or reset their timing budgets.
-func (c *Client) memorySearchPage(ctx context.Context, query string, limit int) (MemorySearchPage, error) {
-	page, plan, err := c.memorySearchPass(ctx, query, limit, searchAsAsked)
-	if err != nil || len(page.Hits)+len(page.Summaries) > 0 || !plan.Scope.Explicit || plan.Scope.IsZero() || len(plan.Terms) == 0 {
+func (c *Client) memorySearchPage(ctx context.Context, query string, limit int, filter searchFilter) (MemorySearchPage, error) {
+	page, plan, err := c.memorySearchPass(ctx, query, limit, searchAsAsked, filter)
+	// A period the caller stated is never widened; only one read from the
+	// query's words is.
+	if err != nil || len(page.Hits)+len(page.Summaries) > 0 || filter.dated() || !plan.Scope.Explicit || plan.Scope.IsZero() || len(plan.Terms) == 0 {
 		return page, err
 	}
 	// Nothing in the named period matches. A day in a search is as often part
@@ -1574,7 +1576,7 @@ func (c *Client) memorySearchPage(ctx context.Context, query string, limit int) 
 	// are looked for in all of memory before the search is called empty, and
 	// the page says that its rows are not from that period.
 	for _, widening := range []searchWidening{searchWordsAnyTime, searchTopicAnyTime} {
-		wider, _, err := c.memorySearchPass(ctx, query, limit, widening)
+		wider, _, err := c.memorySearchPass(ctx, query, limit, widening, filter)
 		if ctx.Err() != nil {
 			return MemorySearchPage{}, ctx.Err()
 		}
@@ -1593,9 +1595,12 @@ func (c *Client) memorySearchPage(ctx context.Context, query string, limit int) 
 
 // memorySearchPass is one complete search: plan, ranked rows, tasks and
 // summaries, validated against the memory it read.
-func (c *Client) memorySearchPass(ctx context.Context, query string, limit int, widening searchWidening) (MemorySearchPage, assistant.Plan, error) {
+func (c *Client) memorySearchPass(ctx context.Context, query string, limit int, widening searchWidening, filter searchFilter) (MemorySearchPage, assistant.Plan, error) {
 	if c == nil || ctx == nil || limit < 1 || limit > MaxSearchResults {
 		return MemorySearchPage{}, assistant.Plan{}, ErrInvalidRequest
+	}
+	if filter.none {
+		return MemorySearchPage{}, assistant.Plan{}, nil
 	}
 	c.aiPolicyMu.RLock()
 	policyEpoch := c.aiPolicyEpoch
@@ -1613,7 +1618,7 @@ func (c *Client) memorySearchPass(ctx context.Context, query string, limit int, 
 	if hasPublication {
 		publicationEpoch, publicationStable = publication.BeginPublicationRead()
 	}
-	page, plan, err := c.naturalSearchPage(ctx, query, limit, widening)
+	page, plan, err := c.naturalSearchPage(ctx, query, limit, widening, filter)
 	if err != nil {
 		return MemorySearchPage{}, assistant.Plan{}, err
 	}
@@ -1636,15 +1641,22 @@ func (c *Client) memorySearchPass(ctx context.Context, query string, limit int, 
 	if len(hits) > 0 && c.localAI != nil {
 		taskPlan.Literal = true
 	}
-	taskPage, err := c.naturalTaskSearch(ctx, taskPlan, limit)
+	taskPage, err := c.naturalTaskSearch(ctx, taskPlan, limit, filter.dated())
 	if err != nil {
 		return MemorySearchPage{}, assistant.Plan{}, err
 	}
 	for i := range hits {
 		hits[i].Relaxed, hits[i].Semantic = page.relaxed[hits[i].SourceID], page.semantic[hits[i].SourceID]
 	}
-	reorderByCloseness(hits, page, plan.Terms)
+	if !filter.newest {
+		reorderByCloseness(hits, page, plan.Terms)
+	}
 	hits, taskMore := mergeTaskSearchHits(hits, taskPage, limit)
+	if filter.newest {
+		if err := c.sortNewestRows(ctx, hits); err != nil {
+			return MemorySearchPage{}, assistant.Plan{}, err
+		}
+	}
 	relaxed := false
 	for i := range hits {
 		relaxed = relaxed || hits[i].Relaxed
@@ -1652,7 +1664,7 @@ func (c *Client) memorySearchPass(ctx context.Context, query string, limit int, 
 	}
 	// Summaries are an optional index over derived recaps; a failure reading
 	// them must not hide capture matches, only mark the page incomplete.
-	summaries, summaryErr := c.searchSummaries(ctx, plan, terms)
+	summaries, summaryErr := c.searchSummaries(ctx, plan, terms, filter)
 	if summaryErr != nil {
 		if ctx.Err() != nil {
 			return MemorySearchPage{}, assistant.Plan{}, ctx.Err()

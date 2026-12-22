@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hazcod/blur/internal/assistant"
+	"github.com/hazcod/blur/internal/localapi"
 )
 
 const (
@@ -16,7 +17,15 @@ const (
 type mcpSearchParams struct {
 	Query string `json:"query"`
 	Limit int    `json:"limit"`
+	// Optional filters, see localapi.SearchMemoryParams.
+	App    string `json:"app,omitempty"`
+	Domain string `json:"domain,omitempty"`
+	From   string `json:"from,omitempty"`
+	To     string `json:"to,omitempty"`
+	Sort   string `json:"sort,omitempty"`
 }
+
+func (p mcpSearchParams) wire() localapi.SearchMemoryParams { return localapi.SearchMemoryParams(p) }
 
 // mcpSearchItem is one capture row. Excerpt is a preview: the full text is
 // read through get_snapshots, and a row names only what the index matched.
@@ -45,14 +54,32 @@ type mcpSearchResponse struct {
 	// OutsideScope names the period the query asked for when nothing in it
 	// matched; the results are then from any time.
 	OutsideScope string `json:"outside_time_scope,omitempty"`
+	// Hint says why an empty filtered search is empty.
+	Hint string `json:"hint,omitempty"`
 }
 
 // searchMCPMemory answers search_memory from the shared search core. The
 // response is previews and index rows, sized to the MCP byte budget.
 func (c *Client) searchMCPMemory(ctx context.Context, epoch uint64, params mcpSearchParams) (json.RawMessage, error) {
-	page, err := c.memorySearchPage(ctx, params.Query, params.Limit)
+	filter, err := c.searchFilterFor(ctx, params)
 	if err != nil {
 		return nil, err
+	}
+	page, err := c.memorySearchPage(ctx, params.Query, params.Limit, filter)
+	if err != nil {
+		return nil, err
+	}
+	hint := ""
+	if len(page.Hits)+len(page.Summaries) == 0 && len(filter.kinds()) > 0 {
+		// One more search, without the filters, tells an empty memory apart
+		// from a filter that left everything out. It only informs the hint.
+		unfiltered, err := c.memorySearchPage(ctx, params.Query, 1, searchFilter{})
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil && len(unfiltered.Hits)+len(unfiltered.Summaries) > 0 {
+			hint = filter.hint()
+		}
 	}
 	type row struct {
 		hit        SearchHit
@@ -95,7 +122,7 @@ func (c *Client) searchMCPMemory(ctx context.Context, epoch uint64, params mcpSe
 		return nil, ctx.Err()
 	}
 	build := func(excerptBytes int) mcpSearchResponse {
-		response := mcpSearchResponse{Results: make([]mcpSearchItem, 0, len(rows)), Relaxed: page.Relaxed, Truncated: truncated, IndexingPending: page.IndexingPending, CoverageLimited: page.CoverageLimited, OutsideScope: page.OutsideScope}
+		response := mcpSearchResponse{Results: make([]mcpSearchItem, 0, len(rows)), Relaxed: page.Relaxed, Truncated: truncated, IndexingPending: page.IndexingPending, CoverageLimited: page.CoverageLimited, OutsideScope: page.OutsideScope, Hint: hint}
 		for _, r := range rows {
 			response.Results = append(response.Results, mcpSearchItem{
 				SourceID: r.hit.SourceID, AppID: r.hit.AppID, WindowTitle: r.hit.WindowTitle, Domain: r.hit.Domain,

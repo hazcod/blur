@@ -43,6 +43,12 @@ const (
 type SearchMemoryParams struct {
 	Query string `json:"query"`
 	Limit int    `json:"limit"`
+	// The optional filters; Filters checks them.
+	App    string `json:"app,omitempty"`
+	Domain string `json:"domain,omitempty"`
+	From   string `json:"from,omitempty"`
+	To     string `json:"to,omitempty"`
+	Sort   string `json:"sort,omitempty"`
 }
 
 // GetSnapshotsParams reads bounded UTF-8 chunks from source IDs returned by

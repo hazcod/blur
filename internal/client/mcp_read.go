@@ -333,6 +333,9 @@ func (c *Client) HandleMCPRead(ctx context.Context, method string, raw json.RawM
 		if err != nil || searchParams.Limit < 1 || searchParams.Limit > maxMCPSearchResults || len(searchParams.Query) > MaxQueryBytes || !utf8.ValidString(searchParams.Query) || strings.IndexByte(searchParams.Query, 0) >= 0 || strings.TrimSpace(searchParams.Query) == "" {
 			return nil, ErrInvalidRequest
 		}
+		if _, err = searchParams.wire().Filters(searchZone()); err != nil {
+			return nil, ErrInvalidRequest
+		}
 	case localapi.RPCGetSnapshots:
 		snapshotParams, err = decodeMCPSnapshotParams(raw)
 		if err != nil {

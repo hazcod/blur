@@ -469,6 +469,11 @@ summary rows from day/week rollups and hour recaps; match-centred excerpts;
 `search_memory` limits raised to Goldfish's (default 20, max 30) under the
 16 KiB budget; a second harness of search queries over both surfaces.
 
+MCP `search_memory` also takes optional `app`, `domain`, `from`, `to` and
+`sort` (`relevance` or `newest`) inputs. They replace the same kind of phrase in
+the query, are never widened, and `hint` says when they alone left the answer
+empty. A `to` without `from` looks back to the start of 2020.
+
 Upgrade note: the first launch of this build re-indexes existing captures in
 the background (search reports "indexing pending" until it finishes, roughly
 0.7 s of queueing per 1,000 captures at open plus the background pass).

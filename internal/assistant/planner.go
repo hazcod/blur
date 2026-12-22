@@ -244,9 +244,32 @@ func appKeys(app KnownApp) []string {
 	return keys
 }
 
-// matchApps finds apps and sites named by single words, two- and three-word
-// phrases. consumed collects the words used so they are not topic terms.
-func matchApps(q string, ws []word, apps []KnownApp) (ids, names, domains []string, consumed map[string]struct{}) {
+// ResolveAppFilter reads an app name a caller states outright with the names a
+// question may use: apps seen before, then the built-in ones. A name that means
+// a website yields a domain, as it would in a question. A bundle identifier is
+// taken as written. Both results are empty for a name Blur does not know.
+func ResolveAppFilter(name string, apps []KnownApp) (appIDs, domains []string) {
+	m, ok := appLookup(apps)(strings.Join(strings.Fields(search.FoldLower(name)), " "))
+	if ok && m.domain {
+		if d, err := search.CanonicalDomain(m.id); err == nil && d != "" {
+			return nil, []string{d}
+		}
+		return nil, nil
+	}
+	if !ok {
+		if !strings.Contains(name, ".") {
+			return nil, nil
+		}
+		m.id = name
+	}
+	if id, err := search.CanonicalAppID(m.id); err == nil && id != "" {
+		return []string{id}, nil
+	}
+	return nil, nil
+}
+
+// appLookup finds the app or site a lower-case phrase names.
+func appLookup(apps []KnownApp) func(string) (appMatch, bool) {
 	var known map[string]appMatch
 	if len(apps) > 0 {
 		known = make(map[string]appMatch, len(apps)*3)
@@ -262,7 +285,7 @@ func matchApps(q string, ws []word, apps []KnownApp) (ids, names, domains []stri
 			}
 		}
 	}
-	lookup := func(key string) (appMatch, bool) {
+	return func(key string) (appMatch, bool) {
 		if m, ok := known[key]; ok {
 			return m, true
 		}
@@ -271,6 +294,12 @@ func matchApps(q string, ws []word, apps []KnownApp) (ids, names, domains []stri
 		}
 		return appMatch{}, false
 	}
+}
+
+// matchApps finds apps and sites named by single words, two- and three-word
+// phrases. consumed collects the words used so they are not topic terms.
+func matchApps(q string, ws []word, apps []KnownApp) (ids, names, domains []string, consumed map[string]struct{}) {
+	lookup := appLookup(apps)
 	for i := 0; i < len(ws); i++ {
 		for n := 3; n >= 1; n-- {
 			if i+n > len(ws) {

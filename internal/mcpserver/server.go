@@ -46,8 +46,26 @@ type RPCReader interface {
 }
 
 type searchMemoryInput struct {
-	Query string `json:"query"`
-	Limit *int   `json:"limit,omitempty"`
+	Query  string  `json:"query"`
+	Limit  *int    `json:"limit,omitempty"`
+	App    *string `json:"app,omitempty"`
+	Domain *string `json:"domain,omitempty"`
+	From   *string `json:"from,omitempty"`
+	To     *string `json:"to,omitempty"`
+	Sort   *string `json:"sort,omitempty"`
+}
+
+// filters carries the optional inputs to the RPC; an absent one stays empty.
+func (input searchMemoryInput) filters(params localapi.SearchMemoryParams) localapi.SearchMemoryParams {
+	for _, field := range []struct {
+		from *string
+		to   *string
+	}{{input.App, &params.App}, {input.Domain, &params.Domain}, {input.From, &params.From}, {input.To, &params.To}, {input.Sort, &params.Sort}} {
+		if field.from != nil {
+			*field.to = *field.from
+		}
+	}
+	return params
 }
 
 type searchMemoryOutput struct {
@@ -58,6 +76,7 @@ type searchMemoryOutput struct {
 	Results         []searchMemoryHit  `json:"results"`
 	Summaries       []searchMemorySumm `json:"summaries,omitempty"`
 	Truncated       bool               `json:"truncated"`
+	Hint            string             `json:"hint,omitempty"`
 }
 
 type searchMemoryHit struct {
@@ -87,9 +106,9 @@ type searchMemorySumm struct {
 	CoverageLimited bool     `json:"coverage_limited,omitempty"`
 }
 
-const searchInputSchema = `{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1,"maxLength":512,"description":"A natural-language memory query; app, website, and time phrases narrow results. Quote text or code for literal matches."},"limit":{"type":"integer","minimum":1,"maximum":30,"description":"Maximum capture rows to return; defaults to 20. Summary rows are extra."}},"required":["query"]}`
+const searchInputSchema = `{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string","minLength":1,"maxLength":512,"description":"A natural-language memory query; app, website, and time phrases narrow results. Quote text or code for literal matches."},"limit":{"type":"integer","minimum":1,"maximum":30,"description":"Maximum capture rows to return; defaults to 20. Summary rows are extra."},"app":{"type":"string","minLength":1,"maxLength":128,"description":"Only this app: its name, such as Mail or Slack, or its bundle identifier, such as com.apple.mail. A name that means a website filters by that website."},"domain":{"type":"string","minLength":1,"maxLength":253,"description":"Only this website host, such as example.com. A leading www. and letter case are ignored; other subdomains are not included."},"from":{"type":"string","minLength":10,"maxLength":40,"description":"Only what was on screen at or after this: an RFC 3339 time, or a YYYY-MM-DD date meaning the start of that day in the person's time zone."},"to":{"type":"string","minLength":10,"maxLength":40,"description":"Only what was on screen at or before this: an RFC 3339 time, or a YYYY-MM-DD date meaning the end of that day in the person's time zone."},"sort":{"type":"string","enum":["relevance","newest"],"description":"relevance (default) ranks the best matches first. newest puts the most recently seen first, still with every-keyword matches before closest matches; with very many matches it orders the strongest ones."}},"required":["query"]}`
 
-const searchOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"results":{"type":"array","maxItems":30,"items":{"type":"object","additionalProperties":false,"properties":{"source_id":{"type":"string","maxLength":64},"app_id":{"type":"string","maxLength":128},"window_title":{"type":"string","maxLength":256},"domain":{"type":"string","maxLength":253},"captured_at":{"type":"string","maxLength":40,"format":"date-time"},"last_seen_at":{"type":"string","maxLength":40,"format":"date-time"},"sighting_count":{"type":"integer","minimum":0},"excerpt":{"type":"string","maxLength":240},"matched_terms":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":64}},"partial_match":{"type":"boolean"},"partial_capture":{"type":"boolean"},"capture_time_unknown":{"type":"boolean"}},"required":["source_id","app_id","excerpt"]}},"summaries":{"type":"array","maxItems":5,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"level":{"type":"string","enum":["hour","day","week","month","year"]},"period":{"type":"string","maxLength":18},"start":{"type":"string","format":"date-time"},"end":{"type":"string","format":"date-time"},"excerpt":{"type":"string","maxLength":240},"source_ids":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":64}},"dirty":{"type":"boolean"},"coverage_limited":{"type":"boolean"}},"required":["id","level","period","start","end","excerpt","source_ids"]}},"relaxed":{"type":"boolean"},"truncated":{"type":"boolean"},"indexing_pending":{"type":"boolean"},"coverage_limited":{"type":"boolean"},"outside_time_scope":{"type":"string","maxLength":64}},"required":["results","truncated"]}`
+const searchOutputSchema = `{"type":"object","additionalProperties":false,"properties":{"results":{"type":"array","maxItems":30,"items":{"type":"object","additionalProperties":false,"properties":{"source_id":{"type":"string","maxLength":64},"app_id":{"type":"string","maxLength":128},"window_title":{"type":"string","maxLength":256},"domain":{"type":"string","maxLength":253},"captured_at":{"type":"string","maxLength":40,"format":"date-time"},"last_seen_at":{"type":"string","maxLength":40,"format":"date-time"},"sighting_count":{"type":"integer","minimum":0},"excerpt":{"type":"string","maxLength":240},"matched_terms":{"type":"array","maxItems":16,"items":{"type":"string","maxLength":64}},"partial_match":{"type":"boolean"},"partial_capture":{"type":"boolean"},"capture_time_unknown":{"type":"boolean"}},"required":["source_id","app_id","excerpt"]}},"summaries":{"type":"array","maxItems":5,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64},"level":{"type":"string","enum":["hour","day","week","month","year"]},"period":{"type":"string","maxLength":18},"start":{"type":"string","format":"date-time"},"end":{"type":"string","format":"date-time"},"excerpt":{"type":"string","maxLength":240},"source_ids":{"type":"array","maxItems":8,"items":{"type":"string","maxLength":64}},"dirty":{"type":"boolean"},"coverage_limited":{"type":"boolean"}},"required":["id","level","period","start","end","excerpt","source_ids"]}},"relaxed":{"type":"boolean"},"truncated":{"type":"boolean"},"indexing_pending":{"type":"boolean"},"coverage_limited":{"type":"boolean"},"outside_time_scope":{"type":"string","maxLength":64},"hint":{"type":"string","maxLength":200,"description":"Present only when the app, domain or date inputs left no results although the query has matches without them."}},"required":["results","truncated"]}`
 
 const snapshotInputSchema = `{"type":"object","additionalProperties":false,"properties":{"source_ids":{"type":"array","items":{"type":"string","pattern":"^[0-9a-f]{64}$"},"minItems":1,"maxItems":3,"uniqueItems":true,"description":"Source IDs from search_memory results."},"offsets":{"type":"object","additionalProperties":{"type":"integer","minimum":0},"description":"Optional byte offset for each source_id, using next_offset_bytes from the prior response."},"max_bytes_per_source":{"type":"integer","minimum":4,"maximum":4096,"default":4096}},"required":["source_ids"]}`
 
@@ -212,7 +231,7 @@ func New(reader RPCReader) *mcp.Server {
 	server.AddTool(&mcp.Tool{
 		Name:         "search_memory",
 		Title:        "Search Blur memory",
-		Description:  "Search locally saved captures, notes, tasks and reminders by topic, app, website or time. Keywords are ANDed; when too few captures match every keyword, the closest matches (some keywords only) are appended and flagged partial_match. Quoted text and code stay literal. When the query names a time and nothing saved in that period matches, results from any time are returned and outside_time_scope names the period that had no match. Each excerpt is a short preview, not the capture: open get_snapshots with the source_id before quoting exact wording, numbers or times. Summary rows are indexes over recaps, not evidence: read one with get_chronicle using its level and period. For questions about what happened in a time range, prefer get_recent_activity, get_working_memory or get_chronicle. Results are returned to the MCP host and may be sent to its configured model provider.",
+		Description:  "Search locally saved captures, notes, tasks and reminders by topic, app, website or time. The optional app, domain, from, to inputs are exact: they replace the same kind of phrase in the query and are never widened; when they leave nothing although the query matches without them, hint says so. sort newest lists the most recently seen first. Keywords are ANDed; when too few captures match every keyword, the closest matches (some keywords only) are appended and flagged partial_match. Quoted text and code stay literal. When the query names a time and nothing saved in that period matches, results from any time are returned and outside_time_scope names the period that had no match. Each excerpt is a short preview, not the capture: open get_snapshots with the source_id before quoting exact wording, numbers or times. Summary rows are indexes over recaps, not evidence: read one with get_chronicle using its level and period. For questions about what happened in a time range, prefer get_recent_activity, get_working_memory or get_chronicle. Results are returned to the MCP host and may be sent to its configured model provider.",
 		InputSchema:  json.RawMessage(searchInputSchema),
 		OutputSchema: json.RawMessage(searchOutputSchema),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &openWorld},
@@ -1340,6 +1359,9 @@ func searchMemory(ctx context.Context, reader RPCReader, request *mcp.CallToolRe
 	if err != nil {
 		return toolError("Search needs a non-empty query of at most 512 bytes and a limit from 1 to 30."), nil
 	}
+	if problem := searchFilterProblem(input); problem != "" {
+		return toolError("Search was not run: " + problem + "."), nil
+	}
 	if reader == nil || ctx == nil || ctx.Err() != nil {
 		return toolError("Blur local memory is unavailable."), nil
 	}
@@ -1348,7 +1370,7 @@ func searchMemory(ctx context.Context, reader RPCReader, request *mcp.CallToolRe
 		limit = *input.Limit
 	}
 	query := strings.TrimSpace(input.Query)
-	params, err := json.Marshal(localapi.SearchMemoryParams{Query: query, Limit: limit})
+	params, err := json.Marshal(input.filters(localapi.SearchMemoryParams{Query: query, Limit: limit}))
 	if err != nil {
 		return toolError("Blur local memory is unavailable."), nil
 	}
@@ -1383,6 +1405,12 @@ func searchMemory(ctx context.Context, reader RPCReader, request *mcp.CallToolRe
 	}
 	if output.CoverageLimited {
 		summary += " Results may omit matches by meaning or older task changes."
+		if input.Sort != nil && *input.Sort == localapi.SearchSortNewest {
+			summary += " Some newer matches may be missing; narrow with app, domain or dates."
+		}
+	}
+	if output.Hint != "" {
+		summary += " " + output.Hint
 	}
 	for _, hit := range output.Results {
 		if hit.TimeUnknown {
@@ -1410,6 +1438,23 @@ func decodeSearchInput(request *mcp.CallToolRequest) (searchMemoryInput, error) 
 	return input, nil
 }
 
+// searchFilterProblem says in plain words what is wrong with the optional
+// inputs, or nothing when they are usable.
+func searchFilterProblem(input searchMemoryInput) string {
+	for _, field := range []struct {
+		value *string
+		name  string
+	}{{input.App, "app"}, {input.Domain, "domain"}, {input.From, "from"}, {input.To, "to"}, {input.Sort, "sort"}} {
+		if field.value != nil && *field.value == "" {
+			return field.name + " must be left out or given a value, not an empty string"
+		}
+	}
+	if _, err := input.filters(localapi.SearchMemoryParams{}).Filters(time.Local); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
 func decodeJSON(data []byte, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -1428,7 +1473,10 @@ func boundSearchOutput(input searchMemoryOutput, limit int) (searchMemoryOutput,
 	if input.OutsideScope != "" && (!validOutputText(input.OutsideScope, 64) || strings.ContainsAny(input.OutsideScope, "\r\n")) {
 		return searchMemoryOutput{}, false
 	}
-	output := searchMemoryOutput{Results: make([]searchMemoryHit, 0, min(len(input.Results), limit)), Truncated: input.Truncated, IndexingPending: input.IndexingPending, CoverageLimited: input.CoverageLimited, Relaxed: input.Relaxed, OutsideScope: input.OutsideScope}
+	if input.Hint != "" && (!validOutputText(input.Hint, 200) || strings.ContainsAny(input.Hint, "\r\n")) {
+		return searchMemoryOutput{}, false
+	}
+	output := searchMemoryOutput{Hint: input.Hint, Results: make([]searchMemoryHit, 0, min(len(input.Results), limit)), Truncated: input.Truncated, IndexingPending: input.IndexingPending, CoverageLimited: input.CoverageLimited, Relaxed: input.Relaxed, OutsideScope: input.OutsideScope}
 	for _, hit := range input.Results {
 		if len(output.Results) >= limit {
 			output.Truncated = true
