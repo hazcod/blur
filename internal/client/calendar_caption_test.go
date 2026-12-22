@@ -14,8 +14,8 @@ func TestCalendarSummaryHeadingsAndAskCaptionsKeepTheirPeriodAndProvenance(t *te
 		level, period, want string
 		layer               assistant.Layer
 	}{
-		{"month", "2024-02", "Month summary · Feb 2024", assistant.LayerMonth},
-		{"year", "2024", "Year summary · 2024", assistant.LayerYear},
+		{"month", "2024-02", "Month summary, Feb 2024", assistant.LayerMonth},
+		{"year", "2024", "Year summary, 2024", assistant.LayerYear},
 	} {
 		if got := summaryHeading(MemorySummaryHit{Level: tc.level, Period: tc.period, Start: start}); got != tc.want {
 			t.Errorf("calendar summary mislabeled as another period: %q want%q", got, tc.want)

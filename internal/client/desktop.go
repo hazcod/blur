@@ -2736,7 +2736,7 @@ func (d *desktop) knowledgeEntityCard(entity knowledge.Entity) ui.View {
 	if enrich.IsEntityID(entity.ID) {
 		return d.inferredEntityCard(entity)
 	}
-	parts := []ui.View{wrapLabel(entity.Name).Style(styleSectionTitle), wrapLabel(string(entity.Kind) + ", " + string(entity.State)).Style(styleMeta)}
+	parts := []ui.View{wrapLabel(entity.Name).Style(styleSectionTitle), wrapLabel(sentenceCase(string(entity.Kind)) + ", " + string(entity.State)).Style(styleMeta)}
 	parts = append(parts, d.librarySubjectAccount(entity, false)...)
 	if d != nil && d.client != nil && d.client.CanDeleteKnowledge() {
 		if canUnmergeKnowledgeEntry(entity) {
@@ -3300,7 +3300,9 @@ func (d *desktop) captureSettingsView() ui.View {
 		rows = append(rows, wrapLabel(capturePauseUnsavedCopy).Style(modern.MutedText), secondaryButton("Save pause").Enabled(!d.loading).OnClick(d.saveCapturePause))
 	}
 	if supportsSafariPageCaptureSetting() {
-		safariStatus := "Safari page capture is not configured in this build. It requires a signed build with Safari App Group and Keychain entitlements."
+		// Not configured means the build is unsigned or lacks the Safari App
+		// Group and Keychain entitlements.
+		safariStatus := "Safari page capture is not available in this version of Blur."
 		if safariPageCaptureBuildConfigured() {
 			safariStatus = "Optional: capture text from the active Safari tab only. Safari may request permission for individual websites. Private windows and browsing history are excluded."
 			if d.preferences.SafariPageCaptureEnabled {
@@ -3318,10 +3320,11 @@ func (d *desktop) captureSettingsView() ui.View {
 		if d.preferences.SafariPageCaptureEnabled {
 			safariLabel = "Disable Safari page capture"
 		}
-		rows = append(rows,
-			wrapLabel(safariStatus).Style(modern.MutedText),
-			flushButton(safariLabel).Enabled(!d.loading && safariPageCaptureToggleAllowed(d.preferences.SafariPageCaptureEnabled, safariPageCaptureBuildConfigured())).OnClick(d.toggleSafariPageCapture),
-		)
+		rows = append(rows, wrapLabel(safariStatus).Style(modern.MutedText))
+		// No button that could not be pressed.
+		if safariPageCaptureToggleAllowed(d.preferences.SafariPageCaptureEnabled, safariPageCaptureBuildConfigured()) {
+			rows = append(rows, flushButton(safariLabel).Enabled(!d.loading).OnClick(d.toggleSafariPageCapture))
+		}
 	}
 	if d.captureStarting {
 		rows = append(rows, wrapLabel("Starting capture…").Style(modern.MutedText))

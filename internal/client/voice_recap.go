@@ -172,7 +172,7 @@ func (d *desktop) runFinishedVoiceRecap(ctx context.Context, id string, read mem
 				}
 				u.processed += count
 				u.partial = u.partial || part.result.CoverageLimited || unusable
-				u.status = fmt.Sprintf("Recapping saved passages · %d of %d read", u.processed, max(u.processed, u.total))
+				u.status = fmt.Sprintf("Recapping saved passages, %d of %d read", u.processed, max(u.processed, u.total))
 				if !more {
 					u.loading, u.complete, u.cancel = false, len(u.parts) > 0, nil
 					u.status = ""

@@ -727,15 +727,15 @@ func meetingStateCopy(state string) string {
 	case "pausing":
 		return "Pausing…"
 	case "paused":
-		return "Paused · audio is off"
+		return "Paused, audio is off"
 	case "stopping":
 		return "Finishing the last words…"
 	case "completed":
-		return "Finished · saved locally"
+		return "Finished, saved locally"
 	case "failed":
 		return "Transcription stopped"
 	case "ready":
-		return "Notes only · audio is off"
+		return "Notes only, audio is off"
 	default:
 		return "Audio is off"
 	}
@@ -787,16 +787,16 @@ func (d *desktop) meetingTranscriptView() ui.View {
 			if row.Record.Kind == meetings.UserNote {
 				text, label, at = row.Record.Note.Text, "Your note", row.Record.Note.At
 			}
-			when := fmt.Sprintf("%02d:%02d · %s", int(at/time.Minute), int(at/time.Second)%60, label)
+			when := fmt.Sprintf("%02d:%02d, %s", int(at/time.Minute), int(at/time.Second)%60, strings.ToLower(label))
 			if row.Record.Kind == meetings.UserNote && !row.Record.Note.RecordedAt.IsZero() {
-				when = darwin.LocalizedDateTime(row.Record.Note.RecordedAt, localZoneName()) + " · Your note"
+				when = darwin.LocalizedDateTime(row.Record.Note.RecordedAt, localZoneName()) + ", your note"
 			}
 			rows = append(rows, wrapLabel(when).Style(styleMeta), wrapLabel(text))
 		}
 		if live {
 			for _, track := range []string{"microphone", "system"} {
 				if text := u.live.Preview[track]; text != "" {
-					rows = append(rows, wrapLabel(audioLabel(track)+" · live preview").Style(styleMeta), wrapLabel(text).Style(modern.MutedText))
+					rows = append(rows, wrapLabel(audioLabel(track)+", live preview").Style(styleMeta), wrapLabel(text).Style(modern.MutedText))
 				}
 			}
 			rows = append(rows, flatButton("Read saved transcript from the beginning").Enabled(!u.reading).OnClick(func() { u.browseSaved = true; d.loadMeetingTranscript(0) }))

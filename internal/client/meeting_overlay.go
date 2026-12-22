@@ -97,7 +97,7 @@ func (d *desktop) meetingOverlayWindow() ui.WindowView {
 	// GoUI rejects changes to Size on a mounted window and stops the entire
 	// desktop runtime. Keep creation geometry constant; resizeMeetingOverlay
 	// applies changing content/notch geometry to the mounted native window.
-	window := ui.Window("meeting").Title("Blur · Voice notes").
+	window := ui.Window("meeting").Title("Blur, voice notes").
 		Size(meetingOverlayWidth, meetingOverlayInitialHeight).MinSize(meetingOverlayWidth, 64).
 		Chrome(ui.WindowChromeNone).Content(transientMount(pageScroll(d.meetingOverlay()).Style(styleQuickBackground), func() {
 		_ = resizeMeetingOverlay(d.app, float64(d.meetingOverlayHeight()))

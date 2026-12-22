@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/golang-gui/goui/theme/modern"
 	"github.com/golang-gui/goui/ui"
@@ -69,13 +71,13 @@ func (d *desktop) librarySettingsView() ui.View {
 	rows = append(rows, wrapLabel(libraryStatusCopy(status, effectiveProvider(d.client.LocalAISettings()))).Style(modern.MutedText), wrapLabel("Build people, projects, topics, places, and workflows from your saved captures and notes. Captured text goes only to the saved local answer model. Memories and their sources stay encrypted. Entries from different apps or sites are kept separate.").Style(modern.MutedText))
 	if saved.AutomaticLibrary {
 		action, retry := libraryRetryAction(status)
-		rows = append(rows, flatButton(action).Enabled(!d.loading).OnClick(func() {
+		rows = append(rows, ui.HBox(flatButton(action).Enabled(!d.loading).OnClick(func() {
 			if retry {
 				d.client.localAI.RetryLibrary()
 			} else {
 				d.client.localAI.WakeLibrary()
 			}
-		}), flatButton("Pause automatic Library").Enabled(!d.loading).OnClick(func() { d.configureAutomaticLibrary(false) }))
+		}), flatButton("Pause automatic Library").Enabled(!d.loading).OnClick(func() { d.configureAutomaticLibrary(false) })).Spacing(8))
 	} else {
 		ready := saved.Enabled && isLocalCompletionProvider(effectiveProvider(saved)) && !d.aiNeedsRepair
 		if !ready {
@@ -116,7 +118,7 @@ func inferredContext(entity knowledge.Entity) string {
 	if entity.Inference.AppID == "sh.blur.meetings" {
 		text := "Inferred from voice notes"
 		if at := darwin.LocalizedDateTime(entity.Inference.SourceTime, localZoneName()); at != "" {
-			text += " · " + at
+			text += ", " + at
 		}
 		return text
 	}
@@ -128,6 +130,24 @@ func inferredContext(entity knowledge.Entity) string {
 		context += " / " + entity.Inference.Domain
 	}
 	return "Inferred from " + context
+}
+
+// sentenceCase and lowerFirst change the first letter of a stored word or
+// phrase to fit its place in a line.
+func sentenceCase(text string) string {
+	first, size := utf8.DecodeRuneInString(text)
+	if size == 0 {
+		return text
+	}
+	return string(unicode.ToUpper(first)) + text[size:]
+}
+
+func lowerFirst(text string) string {
+	first, size := utf8.DecodeRuneInString(text)
+	if size == 0 {
+		return text
+	}
+	return string(unicode.ToLower(first)) + text[size:]
 }
 
 func libraryContextAction(entity knowledge.Entity) string {
@@ -145,7 +165,7 @@ func libraryContextAction(entity knowledge.Entity) string {
 		context = displayAppName(entity.Inference.AppID)
 	}
 	if entity.Inference.Domain != "" {
-		context += " · " + entity.Inference.Domain
+		context += ", " + entity.Inference.Domain
 	}
 	return "Review " + context
 }
@@ -155,7 +175,7 @@ func librarySourceContext(source SearchHit) string {
 		text := "Voice note"
 		if !source.TimeUnknown {
 			if at := darwin.LocalizedDateTime(source.CapturedAt, localZoneName()); at != "" {
-				text += " · " + at
+				text += ", " + at
 			}
 		}
 		return text
@@ -164,7 +184,7 @@ func librarySourceContext(source SearchHit) string {
 }
 
 func (d *desktop) inferredEntityCard(entity knowledge.Entity) ui.View {
-	rows := []ui.View{wrapLabel(entity.Name).Style(styleSectionTitle), wrapLabel(string(entity.Kind) + " · " + inferredContext(entity)).Style(styleMeta)}
+	rows := []ui.View{wrapLabel(entity.Name).Style(styleSectionTitle), wrapLabel(sentenceCase(string(entity.Kind)) + ", " + lowerFirst(inferredContext(entity))).Style(styleMeta)}
 	rows = append(rows, d.librarySubjectAccount(entity, false)...)
 	rows = append(rows, flatButton("Read subject and sources").Enabled(!d.libraryInspectLoading && !d.loading).OnClick(func() { d.inspectLibraryEntity(entity.ID, 0) }))
 	return surfaceBox(14, 10, hugButtons(rows)...)
@@ -188,9 +208,13 @@ func (d *desktop) librarySubjectGroupCard(entities []knowledge.Entity) ui.View {
 		kinds = append(kinds, kind)
 	}
 	sort.Strings(kinds)
+	savedContexts := fmt.Sprintf("%d saved contexts", len(entities))
+	if len(entities) == 1 {
+		savedContexts = "1 saved context"
+	}
 	rows := []ui.View{
 		wrapLabel(first.Name).Style(styleSectionTitle),
-		wrapLabel(strings.Join(kinds, " · ") + " · " + fmt.Sprintf("%d saved contexts", len(entities))).Style(styleMeta),
+		wrapLabel(sentenceCase(strings.Join(kinds, ", ")) + ", " + savedContexts).Style(styleMeta),
 	}
 	shownFacts := 0
 	type groupFact struct {
@@ -239,7 +263,7 @@ func (d *desktop) librarySubjectGroupCard(entities []knowledge.Entity) ui.View {
 		if item.fact.State == knowledge.Proposed {
 			text += " (inferred, not confirmed)"
 		}
-		rows = append(rows, ui.VBox(wrapLabel(text), wrapLabel(strings.Join(item.contexts, " · ")).Style(styleMeta)).Spacing(3))
+		rows = append(rows, ui.VBox(wrapLabel(text), wrapLabel(strings.Join(item.contexts, ", ")).Style(styleMeta)).Spacing(3))
 		shownFacts++
 	}
 	type groupLoop struct {
@@ -285,7 +309,7 @@ func (d *desktop) librarySubjectGroupCard(entities []knowledge.Entity) ui.View {
 			if item.loop.State == knowledge.Proposed {
 				text += " (inferred, not confirmed)"
 			}
-			rows = append(rows, ui.VBox(wrapLabel(text), wrapLabel(strings.Join(item.contexts, " · ")).Style(styleMeta)).Spacing(3))
+			rows = append(rows, ui.VBox(wrapLabel(text), wrapLabel(strings.Join(item.contexts, ", ")).Style(styleMeta)).Spacing(3))
 		}
 	}
 	incomplete := slices.ContainsFunc(entities, func(entity knowledge.Entity) bool { return d.libraryBrowser.incompleteSubjects[entity.ID] })

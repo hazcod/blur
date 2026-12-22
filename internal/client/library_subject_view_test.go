@@ -96,7 +96,7 @@ func TestLibraryMountedGroupedSubjectDeduplicatesSentencePunctuationOnly(t *test
 			t.Errorf("repeated subject detail %q rendered %d times:\n%s", duplicate, count, text)
 		}
 	}
-	combinedContexts := "Inferred from Editor · Inferred from saved sources / atlas.example"
+	combinedContexts := "Inferred from Editor, Inferred from saved sources / atlas.example"
 	if !strings.Contains(text, combinedContexts) {
 		t.Errorf("grouped subject hid a supporting context %q:\n%s", combinedContexts, text)
 	}

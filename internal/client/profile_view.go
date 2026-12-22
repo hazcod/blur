@@ -44,7 +44,7 @@ func profileScopeCopy(scope profile.Scope) string {
 		}
 	}
 	if len(parts) == 0 {
-		return "All contexts"
+		return "Applies everywhere"
 	}
 	return strings.Join(parts, "; ")
 }
@@ -83,12 +83,12 @@ func (d *desktop) profileView() ui.View {
 	}
 	for _, record := range x.page.Records {
 		r := record
-		kind, state := "Preference", "Active"
+		kind, state := "Preference", "active"
 		if r.Kind == profile.WritingRule {
 			kind = "Writing rule"
 		}
 		if !r.Enabled {
-			state = "Paused"
+			state = "paused"
 		}
 		buttons := []ui.View{flatButton("Edit").Enabled(!d.loading && !x.loading).OnClick(func() {
 			copy := r
@@ -105,7 +105,7 @@ func (d *desktop) profileView() ui.View {
 		} else {
 			buttons = append(buttons, flatButton("Delete").Enabled(!d.loading && !x.loading).OnClick(func() { x.pendingDelete = r.ID; d.app.RequestUpdate() }))
 		}
-		rows = append(rows, surfaceBox(14, 8, wrapLabel(kind+"; "+state).Style(styleMeta), wrapLabel(r.Text), wrapLabel(profileScopeCopy(r.Scope)).Style(modern.MutedText), ui.HBox(buttons...).Spacing(8)))
+		rows = append(rows, surfaceBox(14, 8, wrapLabel(kind+", "+state).Style(styleMeta), wrapLabel(r.Text), wrapLabel(profileScopeCopy(r.Scope)).Style(modern.MutedText), ui.HBox(buttons...).Spacing(8)))
 	}
 	if x.loaded && !x.loading && x.loadError == "" && len(x.page.Records) == 0 {
 		if x.page.TotalRecords == 0 {
@@ -145,19 +145,36 @@ func (d *desktop) profileBrowseToolbar() ui.View {
 	).Spacing(8).CrossAlign(layout.CrossStretch)
 }
 
+// profileBrowsePager is the count of saved items, with page buttons only when
+// there is more than one page.
 func (d *desktop) profileBrowsePager() ui.View {
 	x := &d.profileUI
-	summary := fmt.Sprintf("%d saved items", x.page.TotalRecords)
-	if x.page.Total == 0 && x.page.TotalRecords > 0 {
-		summary = fmt.Sprintf("0 matches · %d saved items", x.page.TotalRecords)
-	}
-	if x.page.Total > 0 {
-		summary = fmt.Sprintf("%d–%d of %d items · Page %d of %d", x.page.Offset+1, x.page.Offset+len(x.page.Records), x.page.Total, x.page.Offset/profileDisplayPageSize+1, (x.page.Total+profileDisplayPageSize-1)/profileDisplayPageSize)
-		if x.page.Total != x.page.TotalRecords {
-			summary += fmt.Sprintf(" · %d saved in total", x.page.TotalRecords)
+	items := func(n int) string {
+		if n == 1 {
+			return "1 item"
 		}
+		return fmt.Sprintf("%d items", n)
+	}
+	summary := ""
+	switch {
+	case x.page.Total > 0:
+		summary = items(x.page.Total)
+		if x.page.Total != x.page.TotalRecords {
+			summary += fmt.Sprintf(", %d saved in total", x.page.TotalRecords)
+		}
+	case x.page.TotalRecords == 1:
+		summary = "0 matches, 1 saved item"
+	case x.page.TotalRecords > 0:
+		summary = fmt.Sprintf("0 matches, %d saved items", x.page.TotalRecords)
+	}
+	if x.page.Total <= profileDisplayPageSize && x.page.Offset == 0 {
+		if summary == "" {
+			return ui.VBox()
+		}
+		return wrapLabel(summary).Style(styleMeta)
 	}
 	return ui.HBox(wrapLabel(summary).Style(styleMeta).MainWeight(1),
+		wrapLabel(fmt.Sprintf("Page %d of %d", x.page.Offset/profileDisplayPageSize+1, max(1, (x.page.Total+profileDisplayPageSize-1)/profileDisplayPageSize))).Style(styleMeta),
 		flatButton("Previous").Enabled(!d.loading && !x.loading && x.page.Offset > 0).OnClick(func() { d.loadProfilePage(strconv.Itoa(max(0, x.page.Offset-profileDisplayPageSize))) }),
 		flatButton("Next").Enabled(!d.loading && !x.loading && x.page.Offset+len(x.page.Records) < x.page.Total).OnClick(func() { d.loadProfilePage(strconv.Itoa(x.page.Offset + profileDisplayPageSize)) }),
 	).Spacing(8).CrossAlign(layout.CrossCenter)

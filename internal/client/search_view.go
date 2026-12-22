@@ -67,12 +67,12 @@ func searchStatusLine(hits, summaries int, relaxed, more bool) string {
 		line = "1 result"
 	}
 	if summaries == 1 {
-		line += " · 1 summary"
+		line += ", 1 summary"
 	} else if summaries > 1 {
-		line += fmt.Sprintf(" · %d summaries", summaries)
+		line += fmt.Sprintf(", %d summaries", summaries)
 	}
 	if relaxed {
-		line += " · closest matches included"
+		line += ", closest matches included"
 	}
 	if more {
 		line += "; more matches are available. Narrow the search to see them."
@@ -87,25 +87,25 @@ func summaryHeading(summary MemorySummaryHit) string {
 	case "month":
 		period, err := time.Parse("2006-01", summary.Period)
 		if err == nil {
-			return "Month summary · " + period.Format("Jan 2006")
+			return "Month summary, " + period.Format("Jan 2006")
 		}
 		return "Month summary"
 	case "year":
-		return "Year summary · " + summary.Period
+		return "Year summary, " + summary.Period
 	case "day":
-		return "Day summary · " + start.Format("2 Jan")
+		return "Day summary, " + start.Format("2 Jan")
 	case "week":
 		last := end.Add(-time.Nanosecond)
 		if start.Month() == last.Month() {
-			return fmt.Sprintf("Week summary · %d–%s", start.Day(), last.Format("2 Jan"))
+			return fmt.Sprintf("Week summary, %d–%s", start.Day(), last.Format("2 Jan"))
 		}
-		return "Week summary · " + start.Format("2 Jan") + "–" + last.Format("2 Jan")
+		return "Week summary, " + start.Format("2 Jan") + "–" + last.Format("2 Jan")
 	default:
-		return "Hour summary · " + start.Format("2 Jan, 15:04")
+		return "Hour summary, " + start.Format("2 Jan, 15:04")
 	}
 }
 
-// searchHitCaption is "App · Title · date time". The window title is shown
+// searchHitCaption is "App, Title, date time". The window title is shown
 // when the capture has one, else the site.
 func searchHitCaption(hit SearchHit) string {
 	parts := make([]string, 0, 3)
@@ -124,7 +124,7 @@ func searchHitCaption(hit SearchHit) string {
 	case !hit.CapturedAt.IsZero():
 		parts = append(parts, hit.CapturedAt.In(time.Local).Format("2 Jan 2006, 15:04"))
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, ", ")
 }
 
 // usesSearchPreview reports a search row that renders as header plus preview.

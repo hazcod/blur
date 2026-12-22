@@ -17,10 +17,10 @@ func TestSearchStatusLineCountsResultsSummariesAndClosestMatches(t *testing.T) {
 		{0, 0, false, false, "0 results"},
 		{1, 0, false, false, "1 result"},
 		{12, 0, false, false, "12 results"},
-		{3, 2, false, false, "3 results · 2 summaries"},
-		{3, 1, false, false, "3 results · 1 summary"},
-		{4, 0, true, false, "4 results · closest matches included"},
-		{4, 2, true, false, "4 results · 2 summaries · closest matches included"},
+		{3, 2, false, false, "3 results, 2 summaries"},
+		{3, 1, false, false, "3 results, 1 summary"},
+		{4, 0, true, false, "4 results, closest matches included"},
+		{4, 2, true, false, "4 results, 2 summaries, closest matches included"},
 		{50, 0, false, true, "50 results; more matches are available. Narrow the search to see them."},
 	}
 	for _, c := range cases {
@@ -42,10 +42,10 @@ func TestSummaryHeadingNamesTheLevelAndPeriodInLocalTime(t *testing.T) {
 		hit  MemorySummaryHit
 		want string
 	}{
-		{MemorySummaryHit{Level: "day", Period: "2026-11-15", Start: time.Date(2026, 11, 14, 23, 0, 0, 0, time.UTC), End: time.Date(2026, 11, 15, 23, 0, 0, 0, time.UTC)}, "Day summary · 15 Nov"},
-		{MemorySummaryHit{Level: "week", Period: "2026-W46", Start: time.Date(2026, 11, 8, 23, 0, 0, 0, time.UTC), End: time.Date(2026, 11, 15, 23, 0, 0, 0, time.UTC)}, "Week summary · 9–15 Nov"},
-		{MemorySummaryHit{Level: "week", Period: "2026-W49", Start: time.Date(2026, 11, 29, 23, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 6, 23, 0, 0, 0, time.UTC)}, "Week summary · 30 Nov–6 Dec"},
-		{MemorySummaryHit{Level: "hour", Period: "hour:20261115T13Z", Start: time.Date(2026, 11, 15, 13, 0, 0, 0, time.UTC), End: time.Date(2026, 11, 15, 14, 0, 0, 0, time.UTC)}, "Hour summary · 15 Nov, 14:00"},
+		{MemorySummaryHit{Level: "day", Period: "2026-11-15", Start: time.Date(2026, 11, 14, 23, 0, 0, 0, time.UTC), End: time.Date(2026, 11, 15, 23, 0, 0, 0, time.UTC)}, "Day summary, 15 Nov"},
+		{MemorySummaryHit{Level: "week", Period: "2026-W46", Start: time.Date(2026, 11, 8, 23, 0, 0, 0, time.UTC), End: time.Date(2026, 11, 15, 23, 0, 0, 0, time.UTC)}, "Week summary, 9–15 Nov"},
+		{MemorySummaryHit{Level: "week", Period: "2026-W49", Start: time.Date(2026, 11, 29, 23, 0, 0, 0, time.UTC), End: time.Date(2026, 12, 6, 23, 0, 0, 0, time.UTC)}, "Week summary, 30 Nov–6 Dec"},
+		{MemorySummaryHit{Level: "hour", Period: "hour:20261115T13Z", Start: time.Date(2026, 11, 15, 13, 0, 0, 0, time.UTC), End: time.Date(2026, 11, 15, 14, 0, 0, 0, time.UTC)}, "Hour summary, 15 Nov, 14:00"},
 	}
 	for _, c := range cases {
 		if got := summaryHeading(c.hit); got != c.want {
@@ -64,15 +64,15 @@ func TestHitCaptionIsAppTitleThenTimeFallingBackToDomain(t *testing.T) {
 	defer func() { time.Local = old }()
 	at := time.Date(2026, 11, 15, 13, 47, 0, 0, time.UTC)
 	withTitle := SearchHit{AppID: "com.tinyspeck.slackmacgap", Domain: "app.slack.com", WindowTitle: "Dima Vermeulen", CapturedAt: at}
-	if got := searchHitCaption(withTitle); got != "Slack · Dima Vermeulen · 15 Nov 2026, 14:47" {
+	if got := searchHitCaption(withTitle); got != "Slack, Dima Vermeulen, 15 Nov 2026, 14:47" {
 		t.Errorf("caption with title = %q", got)
 	}
 	noTitle := SearchHit{AppID: "com.kagi.kagimacOS", Domain: "tiiny.ai", CapturedAt: at}
-	if got := searchHitCaption(noTitle); !strings.HasSuffix(got, "· tiiny.ai · 15 Nov 2026, 14:47") {
+	if got := searchHitCaption(noTitle); !strings.HasSuffix(got, ", tiiny.ai, 15 Nov 2026, 14:47") {
 		t.Errorf("caption without a title must show the domain: %q", got)
 	}
 	bare := SearchHit{AppID: "com.apple.Terminal", TimeUnknown: true}
-	if got := searchHitCaption(bare); !strings.Contains(got, "Capture time unavailable") || strings.Contains(got, "· ·") {
+	if got := searchHitCaption(bare); !strings.Contains(got, "Capture time unavailable") || strings.Contains(got, ", ,") {
 		t.Errorf("caption = %q", got)
 	}
 }
@@ -127,7 +127,7 @@ func TestSearchPageRendersClosestMatchesDividerSummariesAndPreviews(t *testing.T
 	}
 	d.searchSummaries = []MemorySummaryHit{{ID: "chronicle:day:2026-11-15", Level: "day", Period: "2026-11-15", Start: time.Date(2026, 11, 14, 23, 0, 0, 0, time.UTC), End: time.Date(2026, 11, 15, 23, 0, 0, 0, time.UTC), Excerpt: "- Sunday retest scoping with Dima.", SourceIDsSample: []string{"a1"}}}
 	_, _, text := memoryWidgetTree(t, d)
-	for _, want := range []string{"Matching sources", "Slack · Dima Vermeulen · 15 Nov 2026, 14:47", "retest", "Closest matches", "Day summary · 15 Nov", "Sunday"} {
+	for _, want := range []string{"Matching sources", "Slack, Dima Vermeulen, 15 Nov 2026, 14:47", "retest", "Closest matches", "Day summary, 15 Nov", "Sunday"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("rendered search page lacks %q:\n%s", want, text)
 		}

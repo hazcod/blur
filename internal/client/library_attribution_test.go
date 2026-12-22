@@ -42,7 +42,7 @@ func TestLibraryMountedVoiceAttributionUsesSavedEventTimeAndKeepsSourceLinks(t *
 	}
 	d := &desktop{client: c, libraryLoaded: true, library: library}
 	text := mountedLibraryText(t, d.libraryView())
-	for _, want := range []string{"Inferred from voice notes", wantTime, "Aurora launches after review.", "View source"} {
+	for _, want := range []string{"inferred from voice notes", wantTime, "Aurora launches after review.", "View source"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("mounted Library omits %q:\n%s", want, text)
 		}
@@ -81,7 +81,7 @@ func TestLibraryMountedVoiceAttributionUsesSavedEventTimeAndKeepsSourceLinks(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := mountedLibraryText(t, d.inferredEntityCard(undated)); strings.Contains(text, wantTime) || strings.Contains(text, source.Domain()) || !strings.Contains(text, "Inferred from voice notes") {
+	if text := mountedLibraryText(t, d.inferredEntityCard(undated)); strings.Contains(text, wantTime) || strings.Contains(text, source.Domain()) || !strings.Contains(text, "inferred from voice notes") {
 		t.Fatal("unknown source time became an invented date", text)
 	}
 }
@@ -136,7 +136,7 @@ func TestLibraryAttributionReadsOnlyVisibleSourcesOnceBeforeRendering(t *testing
 	}
 	d := &desktop{client: c, library: page.Page, libraryLoaded: true}
 	text := mountedLibraryText(t, d.libraryView())
-	if observed.reads.Load() != 1 || !strings.Contains(text, "Inferred from voice notes") {
+	if observed.reads.Load() != 1 || !strings.Contains(text, "inferred from voice notes") {
 		t.Fatal("rendering performed source reads or lost prepared attribution", observed.reads.Load(), text)
 	}
 }
@@ -145,7 +145,7 @@ func TestLibraryMountedUnknownVoiceTimeShowsSourceKindWithoutInventingDate(t *te
 	entity := knowledge.Entity{ID: "voice-topic", Name: "Aurora", Kind: knowledge.Project, State: knowledge.Proposed, Inference: &knowledge.Inference{AppID: "sh.blur.meetings", Domain: "opaque-internal-source.meeting.local"}}
 	d := &desktop{}
 	text := mountedLibraryText(t, d.inferredEntityCard(entity))
-	if !strings.Contains(text, "Inferred from voice notes") || strings.Contains(text, entity.Inference.Domain) || strings.Contains(text, "2026") || strings.Contains(text, "0001") {
+	if !strings.Contains(text, "inferred from voice notes") || strings.Contains(text, entity.Inference.Domain) || strings.Contains(text, "2026") || strings.Contains(text, "0001") {
 		t.Fatal("undated voice provenance showed an internal key or a fabricated date", text)
 	}
 }

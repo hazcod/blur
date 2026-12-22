@@ -165,7 +165,12 @@ func (d *desktop) memoryResultViews() []ui.View {
 		rows = append(rows, wrapLabel("Loading saved memory…").Style(styleMeta))
 	}
 	if len(u.page.items) == 0 && u.revealedSource == nil && u.loaded && !u.loading {
-		rows = append(rows, wrapLabel("No saved items on this page. Notes, voice notes, and captured sources appear here.").Style(modern.MutedText))
+		// Only a first page with nothing still to come means the memory is empty.
+		empty := "No saved items on this page. Notes, voice notes, and captured sources appear here."
+		if len(u.previous) == 0 && !u.page.more && !u.page.pending && !u.page.notesCatchingUp {
+			empty = "Nothing saved yet. Notes, voice notes and captures appear here."
+		}
+		rows = append(rows, wrapLabel(empty).Style(modern.MutedText))
 	}
 	for _, item := range u.page.items {
 		if u.revealedSource != nil && item.SourceID != "" && item.SourceID == u.revealedSource.SourceID {
@@ -250,7 +255,7 @@ func (d *desktop) memorySourceRow(hit SearchHit) ui.View {
 	if hit.AppID == "sh.blur.notes" {
 		if title, body, found := markdownNoteHeading(hit.Text); found {
 			noteHeading = true
-			caption = "Note · " + title
+			caption = "Note, " + title
 			previewText = body
 			if strings.TrimSpace(previewText) == "" {
 				previewText = title
@@ -278,8 +283,9 @@ func (d *desktop) memorySourceRow(hit SearchHit) ui.View {
 		caption += ", " + hit.CapturedAt.In(time.Local).Format("2 Jan 2006, 15:04")
 	}
 	rows := []ui.View{d.memorySourceHeading(hit, caption), wrapLabel(preview)}
+	var actions []ui.View
 	if hit.AppID == "sh.blur.notes" {
-		rows = append(rows, hug(flatButton("Edit note").Enabled(!d.loading && !d.askLoading).OnClick(func() { d.openNoteDocument(hit.SourceID) })))
+		actions = append(actions, flatButton("Edit note").Enabled(!d.loading && !d.askLoading).OnClick(func() { d.openNoteDocument(hit.SourceID) }))
 	}
 	if action := d.memoryVoiceSourceAction(hit.SourceID, hit.AppID); action != nil {
 		rows = append(rows, action)
@@ -301,21 +307,29 @@ func (d *desktop) memorySourceRow(hit SearchHit) ui.View {
 			d.app.RequestUpdate()
 		})))
 	}
-	return d.withSourceActions(hit, rows)
+	return d.withSourceActions(hit, rows, actions...)
 }
 
-// withSourceActions appends the delete controls every source row carries.
-func (d *desktop) withSourceActions(hit SearchHit, rows []ui.View) ui.View {
+// withSourceActions ends a source row with its actions side by side, followed
+// by the delete control every source row carries.
+func (d *desktop) withSourceActions(hit SearchHit, rows []ui.View, actions ...ui.View) ui.View {
 	if d.client != nil && d.client.CanDeleteSource() {
 		id := hit.SourceID
 		if d.pendingDelete == id {
+			if len(actions) > 0 {
+				rows = append(rows, ui.HBox(actions...).Spacing(8))
+				actions = nil
+			}
 			rows = append(rows, wrapLabel("Delete this source and its derived recap items? This cannot be undone.").Style(styleMeta), ui.HBox(
 				flatButton("Cancel").Enabled(!d.loading).OnClick(func() { d.pendingDelete = ""; d.app.RequestUpdate() }),
 				dangerButton("Delete permanently").Enabled(!d.loading).OnClick(func() { d.deleteSource(id) }),
 			).Spacing(8))
 		} else {
-			rows = append(rows, hug(flatButton("Delete from memory").Enabled(!d.loading).OnClick(func() { d.pendingDelete = id; d.app.RequestUpdate() })))
+			actions = append(actions, flatButton("Delete from memory").Enabled(!d.loading).OnClick(func() { d.pendingDelete = id; d.app.RequestUpdate() }))
 		}
+	}
+	if len(actions) > 0 {
+		rows = append(rows, ui.HBox(actions...).Spacing(8))
 	}
 	return ui.VBox(rows...).Spacing(6).CrossAlign(layout.CrossStretch)
 }
@@ -338,7 +352,7 @@ func memorySourceIcon(kind string, tokens palette) ui.View {
 	}).MinSize(18, 20).MaxSize(18, 20)
 }
 
-// searchPreviewRow is a capture search row: "App · Title · date time", the
+// searchPreviewRow is a capture search row: "App, Title, date time", the
 // preview with its matched words emphasised, and the full capture one click
 // away. The full text stays the source of truth for the detail view.
 func (d *desktop) searchPreviewRow(hit SearchHit) ui.View {

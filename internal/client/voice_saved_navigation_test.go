@@ -27,7 +27,7 @@ func TestSavedVoiceTranscriptStartsCollapsedAndKeepsOriginalPaging(t *testing.T)
 	}
 	clickMemoryButton(t, buttons, "Show transcript")
 	_, buttons, text = memoryWidgetTree(t, d)
-	if !strings.Contains(text, "Saved decision 0:") || !strings.Contains(text, "Saved decision 19:") || strings.Contains(text, "Saved decision 20:") || !strings.Contains(text, "Microphone audio") || len(buttons["Hide transcript"]) != 1 {
+	if !strings.Contains(text, "Saved decision 0:") || !strings.Contains(text, "Saved decision 19:") || strings.Contains(text, "Saved decision 20:") || !strings.Contains(text, "00:00, microphone audio") || len(buttons["Hide transcript"]) != 1 {
 		t.Fatal("expanded transcript lost the original page or honest source label", text)
 	}
 	clickMemoryButton(t, buttons, "Later")
@@ -67,7 +67,7 @@ func TestSavedVoiceTranscriptLabelsSystemAudioWithoutInventingSpeakers(t *testin
 	_, buttons, _ := memoryWidgetTree(t, d)
 	clickMemoryButton(t, buttons, "Show transcript")
 	_, _, text := memoryWidgetTree(t, d)
-	if !strings.Contains(text, "00:00 · Recorded audio") || strings.Contains(text, "· system") || strings.Contains(text, "Speaker 1") || strings.Contains(text, "Microphone audio") {
+	if !strings.Contains(text, "00:00, recorded audio") || strings.Contains(text, ", system") || strings.Contains(text, "Speaker 1") || strings.Contains(text, "icrophone audio") {
 		t.Fatal("recorded-audio transcript invented a speaker or exposed an internal track label", text)
 	}
 }

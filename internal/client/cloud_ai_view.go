@@ -448,7 +448,7 @@ func (d *desktop) cloudAISettingsView(saved LocalAISettings, rows []ui.View) ui.
 			if len(suffix) > 8 {
 				suffix = suffix[len(suffix)-8:]
 			}
-			label += " · " + suffix
+			label += ", " + suffix
 			if account.Connected && account.InferenceEnabled {
 				rows = append(rows, choiceButton(label, d.modelAccountID == account.ID).Enabled(!busy).OnClick(func() {
 					if d.selectCloudAccount(account.ID) {
@@ -474,7 +474,7 @@ func (d *desktop) cloudAISettingsView(saved LocalAISettings, rows []ui.View) ui.
 			}
 		}))
 	} else {
-		rows = append(rows, wrapLabel("Claude API connection. Claude.ai subscription sign-in is not available for third-party model backends. API usage is billed separately to the key’s workspace.").Style(modern.MutedText), wrapLabel("Claude API key").Style(styleMeta), ui.TextInput().Text(d.modelCredential).Placeholder("API key · stored in OS Keychain when you use this model").Obscured(true).OnText(func(value string) {
+		rows = append(rows, wrapLabel("Claude API connection. Claude.ai subscription sign-in is not available for third-party model backends. API usage is billed separately to the key’s workspace.").Style(modern.MutedText), wrapLabel("Claude API key").Style(styleMeta), ui.TextInput().Text(d.modelCredential).Placeholder("API key, stored in OS Keychain when you use this model").Obscured(true).OnText(func(value string) {
 			if value != d.modelCredential {
 				d.cancelCloudOperation()
 				d.remoteAskEnabled, d.remoteNotesEnabled = false, false
@@ -596,7 +596,7 @@ func (d *desktop) cloudSavedIdentity(saved LocalAISettings) string {
 			}
 		}
 		if label == "saved account" && len(saved.AccountID) >= 8 {
-			label += " · " + saved.AccountID[:8]
+			label += ", " + saved.AccountID[:8]
 		}
 		return "Using ChatGPT plan: " + label + ". Model: " + saved.Model + "."
 	}
