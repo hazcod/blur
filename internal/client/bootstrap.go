@@ -60,6 +60,8 @@ type LocalApp struct {
 	recoveryDone    chan struct{}
 	replica         *replicaService
 	releaseLock     func()
+	// stopReminderPort ends what the platform notification port started.
+	stopReminderPort func()
 }
 
 func (a *LocalApp) Close() error {
@@ -100,6 +102,11 @@ func (a *LocalApp) Close() error {
 		a.reminders.Close()
 		err = errors.Join(err, a.store.Close())
 		a.store = nil
+	}
+	// The reminder service no longer uses the port; stop its background work.
+	if a.stopReminderPort != nil {
+		a.stopReminderPort()
+		a.stopReminderPort = nil
 	}
 	if a.releaseLock != nil {
 		a.releaseLock()
@@ -220,12 +227,13 @@ func openLocalAppAt(ctx context.Context, directory string, secrets platform.Secr
 	client := NewClient(store).WithNotes(noteService).WithDeletion(deleteService).WithLocalAI(localAI).WithRetention(retentionService).WithPower(powerController).WithPreferences(preferencesStore)
 	// Pending note work cannot run until the startup retention sweep succeeds.
 	client.noteWorkStartupBlocked.Store(true)
-	reminderPort, opened := newReminderPort()
+	reminderPort, opened, stopReminderPort := newReminderPort()
 	for _, wrap := range notifications {
 		reminderPort = wrap(reminderPort)
 	}
 	reminderService, err := reminders.NewService(store, reminderPort, reminders.Options{OnChange: client.notifyTasksChanged})
 	if err != nil {
+		stopReminderPort()
 		_ = store.Close()
 		return nil, ErrNotConfigured
 	}
@@ -268,7 +276,7 @@ func openLocalAppAt(ctx context.Context, directory string, secrets platform.Secr
 		defer close(retentionDone)
 		retentionService.RunPeriodic(retentionCtx, retention.SweepInterval)
 	}()
-	app := &LocalApp{Client: client, store: store, activity: activityEngine, activityEpoch: activityEpoch, localAI: localAI, preferences: preferencesStore, mcpControl: mcpControl, replica: replicaSync, chronicleFeed: feed, retentionCancel: retentionCancel, retentionDone: retentionDone, releaseLock: releaseLock}
+	app := &LocalApp{Client: client, store: store, activity: activityEngine, activityEpoch: activityEpoch, localAI: localAI, preferences: preferencesStore, mcpControl: mcpControl, replica: replicaSync, chronicleFeed: feed, retentionCancel: retentionCancel, retentionDone: retentionDone, releaseLock: releaseLock, stopReminderPort: stopReminderPort}
 	app.reminders = reminderService
 	reminderService.Start()
 	recoveryCtx, cancelRecovery := context.WithTimeout(ctx, chronicleRecoveryTimeout)

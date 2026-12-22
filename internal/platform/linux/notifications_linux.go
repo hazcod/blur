@@ -32,11 +32,14 @@ type Notifications struct {
 	delivered []string
 	shown     map[uint32]string
 
-	wake      chan struct{}
-	opens     chan string
-	done      chan struct{}
+	wake  chan struct{}
+	opens chan string
+
+	// closing ends when Close is called; running counts what Start began.
+	closing   context.Context
+	stop      context.CancelFunc
+	running   sync.WaitGroup
 	startOnce sync.Once
-	closeOnce sync.Once
 }
 
 type scheduledNotice struct {
@@ -70,6 +73,7 @@ func NewNotifications() *Notifications {
 }
 
 func newNotifications(backend notificationBackend, now func() time.Time, maxWait time.Duration) *Notifications {
+	closing, stop := context.WithCancel(context.Background())
 	return &Notifications{
 		backend: backend,
 		now:     now,
@@ -78,7 +82,8 @@ func newNotifications(backend notificationBackend, now func() time.Time, maxWait
 		shown:   map[uint32]string{},
 		wake:    make(chan struct{}, 1),
 		opens:   make(chan string, 4),
-		done:    make(chan struct{}),
+		closing: closing,
+		stop:    stop,
 	}
 }
 
@@ -88,13 +93,17 @@ func (n *Notifications) Opened() <-chan string { return n.opens }
 // Start runs the scheduler until Close.
 func (n *Notifications) Start() {
 	n.startOnce.Do(func() {
-		go n.run()
-		go n.watchEvents()
+		n.running.Go(n.run)
+		n.running.Go(n.watchEvents)
 	})
 }
 
+// Close stops the scheduler and returns once nothing Start began is still
+// running, so no reminder is shown and no clock is read after it. A delivery
+// that the notification service has not answered yet is abandoned.
 func (n *Notifications) Close() {
-	n.closeOnce.Do(func() { close(n.done) })
+	n.stop()
+	n.running.Wait()
 }
 
 // Authorization reports whether a notification service is reachable. Linux has
@@ -235,7 +244,7 @@ func (n *Notifications) run() {
 	for {
 		timer := time.NewTimer(n.untilNextDue())
 		select {
-		case <-n.done:
+		case <-n.closing.Done():
 			timer.Stop()
 			return
 		case <-n.wake:
@@ -290,7 +299,7 @@ func (n *Notifications) deliverDue() {
 	slices.SortFunc(due, func(a, b dueNotice) int { return strings.Compare(a.id, b.id) })
 	var removed []uint32
 	for _, notice := range due {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(n.closing, 5*time.Second)
 		native, err := n.backend.show(ctx, "Reminder", notice.title)
 		cancel()
 		if err != nil {
@@ -319,7 +328,7 @@ func (n *Notifications) watchEvents() {
 	events := n.backend.events()
 	for {
 		select {
-		case <-n.done:
+		case <-n.closing.Done():
 			return
 		case event, ok := <-events:
 			if !ok {

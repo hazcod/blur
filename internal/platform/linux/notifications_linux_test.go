@@ -267,3 +267,81 @@ func TestNotificationsDoNotReportUnshownReminderAsDelivered(t *testing.T) {
 		t.Fatalf("failed reminder snapshot = %+v, want neither pending nor delivered", snapshot)
 	}
 }
+
+// A scheduler that is still running after Close returns reads the clock on
+// behalf of an owner that is gone, so Close has to wait for it.
+func TestNotificationsCloseWaitsForTheSchedulerToStop(t *testing.T) {
+	reading := make(chan struct{})
+	release := make(chan struct{})
+	var first sync.Once
+	now := func() time.Time {
+		first.Do(func() { close(reading) })
+		<-release
+		return time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	}
+	n := newNotifications(newFakeNotificationBackend(), now, time.Hour)
+	n.Start()
+	<-reading
+
+	closed := make(chan struct{})
+	go func() {
+		n.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while the scheduler was still reading the clock")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return once the scheduler could stop")
+	}
+}
+
+// A notification service that never answers must not hold up shutdown for the
+// whole delivery timeout.
+func TestNotificationsCloseAbandonsADeliveryInProgress(t *testing.T) {
+	backend := &stalledNotificationBackend{showing: make(chan struct{})}
+	clock := &fakeClock{now: time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)}
+	n := newNotifications(backend, clock.Now, time.Hour)
+	due := clock.Now().Add(10 * time.Minute)
+	if err := n.Queue(context.Background(), reminders.Notice{ID: testNoticeID(t, "1"), Title: "Call the dentist", Schedule: tasks.Reminder{DueAt: due, Timezone: "UTC"}}); err != nil {
+		t.Fatalf("Queue: %v", err)
+	}
+	clock.Advance(10 * time.Minute)
+	n.Start()
+	<-backend.showing
+
+	closed := make(chan struct{})
+	go func() {
+		n.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close waited for a notification service that never answered")
+	}
+}
+
+// stalledNotificationBackend accepts a notice and then answers only when the
+// caller gives up.
+type stalledNotificationBackend struct {
+	once    sync.Once
+	showing chan struct{}
+}
+
+func (*stalledNotificationBackend) available(context.Context) bool { return true }
+
+func (s *stalledNotificationBackend) show(ctx context.Context, _, _ string) (uint32, error) {
+	s.once.Do(func() { close(s.showing) })
+	<-ctx.Done()
+	return 0, reminders.ErrUnavailable
+}
+
+func (*stalledNotificationBackend) close(uint32) {}
+
+func (*stalledNotificationBackend) events() <-chan notificationEvent { return nil }
