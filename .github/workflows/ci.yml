@@ -70,14 +70,17 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Tests with cgo disabled
-        run: go test -count=1 ./...
+        # The storage tests write to disk for real, which is slow on macOS and
+        # Windows: go test's default of ten minutes per package is too short.
+        run: go test -count=1 -timeout 30m ./...
         env:
           CGO_ENABLED: '0'
           BLUR_REQUIRE_DBUS_FIXTURE: ${{ matrix.os == 'ubuntu-latest' && '1' || '0' }}
       - name: Race tests
         # The race detector needs a C toolchain, so it is skipped on Windows.
+        # It also makes the storage tests several times slower than above.
         if: runner.os != 'Windows'
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout 60m ./...
         env:
           BLUR_REQUIRE_DBUS_FIXTURE: ${{ matrix.os == 'ubuntu-latest' && '1' || '0' }}
       - name: Build and test Safari extension
