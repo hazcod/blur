@@ -17,6 +17,11 @@ import (
 	"github.com/hazcod/blur/internal/testdir"
 )
 
+// taskDueInstant is how a task's text states its reminder time for every
+// reader. The words next to it follow the region set on the machine ("16 Nov
+// 2026" in one place, "Nov 16, 2026" in another), so tests match the instant.
+const taskDueInstant = "[2026-11-16T12:00:00Z]"
+
 func TestSearchFindsLiveExplicitTaskAndKeepsCurrentRevision(t *testing.T) {
 	c, _, now := todayTaskClient(t)
 	ctx := context.Background()
@@ -25,7 +30,7 @@ func TestSearchFindsLiveExplicitTaskAndKeepsCurrentRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, err := c.SearchMemoryPageContext(ctx, "drycleaners")
-	if err != nil || len(page.Hits) != 1 || page.Hits[0].AppID != "blur.tasks" || !strings.Contains(page.Hits[0].Text, "Current state: open") || !strings.Contains(page.Hits[0].Text, "16 Nov 2026") {
+	if err != nil || len(page.Hits) != 1 || page.Hits[0].AppID != "blur.tasks" || !strings.Contains(page.Hits[0].Text, "Current state: open") || !strings.Contains(page.Hits[0].Text, taskDueInstant) {
 		t.Fatal("explicit saved task missing from Search", page, err)
 	}
 	oldSource := page.Hits[0].SourceID
@@ -170,7 +175,7 @@ func TestTaskMeaningRecallUsesWholePhraseAndLiveCurrentRecord(t *testing.T) {
 	}
 	question := "When do I pick up my clothes?"
 	result, err := c.AskMemory(ctx, question)
-	if err != nil || len(result.Sources) != 1 || len(result.Targets) != 1 || result.Targets[0].ID != created.Item.ID || !strings.Contains(result.Sources[0].Text, "16 Nov 2026") || e.question != question {
+	if err != nil || len(result.Sources) != 1 || len(result.Targets) != 1 || result.Targets[0].ID != created.Item.ID || !strings.Contains(result.Sources[0].Text, taskDueInstant) || e.question != question {
 		t.Fatal("Ask did not recall task through full-question semantics", result, e.question, err)
 	}
 	item := created.Item
