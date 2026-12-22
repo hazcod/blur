@@ -44,6 +44,13 @@ func AppDisplayName(appID string) string {
 	case "org.mozilla.firefox":
 		return "Firefox"
 	}
+	// Windows identifies an app by its executable, and some Linux identifiers
+	// end in ".desktop"; neither suffix says which app it is.
+	for _, suffix := range []string{".exe", ".desktop"} {
+		if cut := len(appID) - len(suffix); cut > 0 && strings.EqualFold(appID[cut:], suffix) {
+			appID = appID[:cut]
+		}
+	}
 	if index := strings.LastIndexByte(appID, '.'); index >= 0 && index+1 < len(appID) {
 		appID = appID[index+1:]
 	}

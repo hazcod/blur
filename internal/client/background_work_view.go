@@ -239,7 +239,7 @@ func backgroundRequestNoun(count int) string {
 	return "requests"
 }
 
-func backgroundWorkTime(at time.Time) string { return at.In(time.Local).Format("Jan 2 at 15:04:05") }
+func backgroundWorkTime(at time.Time) string { return at.In(time.Local).Format("2 Jan at 15:04:05") }
 
 // Only closed codes become user-facing copy. A backend error must never put a
 // prompt, captured source, URL, or arbitrary provider message into Settings.

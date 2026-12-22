@@ -1,6 +1,8 @@
 package client
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,12 +58,39 @@ func reportSelectedPreset(start, end string, now time.Time) string {
 	return ""
 }
 
-// reportZoneLine is the meta line under the Time title.
+// reportZoneLine is the meta line under the Time title. It names the city of an
+// IANA zone such as "America/New_York"; other zone names are left out.
 func reportZoneLine(zone string) string {
 	if zone == "" || zone == "Local" {
 		zone = localZoneName()
 	}
-	return "Times in " + zone
+	line := "Times are in " + yourDevice + "'s time zone"
+	if slash := strings.LastIndexByte(zone, '/'); slash >= 0 && !strings.HasPrefix(zone, "Etc/") {
+		line += " (" + strings.ReplaceAll(zone[slash+1:], "_", " ") + ")"
+	}
+	return line + "."
+}
+
+type reportApp struct {
+	name     string
+	duration int64
+}
+
+// reportAppRows names each app as people know it, longest first and then by
+// name. It runs over the whole report so that paging follows the same order.
+func reportAppRows(buckets []activity.Bucket) []reportApp {
+	rows := make([]reportApp, 0, len(buckets))
+	for _, bucket := range buckets {
+		name := "Unclassified app"
+		if bucket.Key != "" {
+			name = displayAppName(bucket.Key)
+		}
+		rows = append(rows, reportApp{name, bucket.Duration})
+	}
+	slices.SortStableFunc(rows, func(a, b reportApp) int {
+		return cmp.Or(cmp.Compare(b.duration, a.duration), cmp.Compare(strings.ToLower(a.name), strings.ToLower(b.name)))
+	})
+	return rows
 }
 
 // reportBarFill is the filled width of a per-app bar. Any non-zero duration

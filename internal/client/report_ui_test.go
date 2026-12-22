@@ -37,8 +37,15 @@ func TestReportPresets(t *testing.T) {
 			t.Errorf("%s not matched", name)
 		}
 	}
-	if got := reportZoneLine("Europe/Brussels"); got != "Times in Europe/Brussels" {
-		t.Error(got)
+	for zone, want := range map[string]string{
+		"Europe/Brussels":  "Times are in " + yourDevice + "'s time zone (Brussels).",
+		"America/New_York": "Times are in " + yourDevice + "'s time zone (New York).",
+		"UTC":              "Times are in " + yourDevice + "'s time zone.",
+		"Etc/UTC":          "Times are in " + yourDevice + "'s time zone.",
+	} {
+		if got := reportZoneLine(zone); got != want {
+			t.Errorf("reportZoneLine(%q) = %q, want %q", zone, got, want)
+		}
 	}
 	if first, rest := splitFirstSentence("A b. C d."); first != "A b." || rest != "C d." {
 		t.Error(first, rest)
@@ -75,22 +82,22 @@ func TestLongTimeNativeAppRowsPageWithoutChangingTotal(t *testing.T) {
 		d.report.Apps = append(d.report.Apps, activity.Bucket{Key: fmt.Sprintf("reader-%02d", i), Duration: int64(time.Minute)})
 	}
 	buttons, text := timeReportWidgetTree(t, d)
-	if strings.Count(text, "reader-") != 20 || !strings.Contains(text, "reader-00") || strings.Contains(text, "reader-20") || !strings.Contains(text, "45m") {
+	if strings.Count(text, "Reader-") != 20 || !strings.Contains(text, "Reader-00") || strings.Contains(text, "Reader-20") || !strings.Contains(text, "45m") {
 		t.Fatalf("unbounded first annual report page: %s", text)
 	}
 	clickMemoryButton(t, buttons, "Next apps")
 	buttons, text = timeReportWidgetTree(t, d)
-	if strings.Count(text, "reader-") != 20 || !strings.Contains(text, "reader-20") || strings.Contains(text, "reader-00") || !strings.Contains(text, "45m") {
+	if strings.Count(text, "Reader-") != 20 || !strings.Contains(text, "Reader-20") || strings.Contains(text, "Reader-00") || !strings.Contains(text, "45m") {
 		t.Fatalf("second annual report page: %s", text)
 	}
 	clickMemoryButton(t, buttons, "Next apps")
 	buttons, text = timeReportWidgetTree(t, d)
-	if strings.Count(text, "reader-") != 5 || !strings.Contains(text, "reader-44") || !strings.Contains(text, "45m") {
+	if strings.Count(text, "Reader-") != 5 || !strings.Contains(text, "Reader-44") || !strings.Contains(text, "45m") {
 		t.Fatalf("last annual report page: %s", text)
 	}
 	clickMemoryButton(t, buttons, "Previous apps")
 	_, text = timeReportWidgetTree(t, d)
-	if !strings.Contains(text, "reader-20") || strings.Contains(text, "reader-44") {
+	if !strings.Contains(text, "Reader-20") || strings.Contains(text, "Reader-44") {
 		t.Fatalf("previous annual report page: %s", text)
 	}
 }

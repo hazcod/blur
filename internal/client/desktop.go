@@ -1438,25 +1438,22 @@ func (d *desktop) timeReportView() ui.View {
 			ui.VBox(wrapLabel(formatReportDuration(d.report.Eligible)).Style(styleDayTitle), wrapLabel("tracked across the selected dates").Style(modern.MutedText)).Spacing(2).CrossAlign(layout.CrossStart),
 		)
 		var byApp []ui.View
-		if len(d.report.Apps) == 0 {
+		apps := reportAppRows(d.report.Apps)
+		if len(apps) == 0 {
 			byApp = append(byApp, wrapLabel("No activity was recorded in this date range.").Style(modern.MutedText))
 		}
 		var largest int64
-		for _, bucket := range d.report.Apps {
-			largest = max(largest, bucket.Duration)
+		if len(apps) > 0 {
+			largest = apps[0].duration
 		}
 		const appPageSize = 20
 		offset := max(0, d.reportAppOffset)
-		if offset >= len(d.report.Apps) {
+		if offset >= len(apps) {
 			offset = 0
 		}
-		end := min(len(d.report.Apps), offset+appPageSize)
-		for _, bucket := range d.report.Apps[offset:end] {
-			name := bucket.Key
-			if name == "" {
-				name = "Unclassified app"
-			}
-			byApp = append(byApp, d.reportAppRow(name, bucket.Duration, largest))
+		end := min(len(apps), offset+appPageSize)
+		for _, app := range apps[offset:end] {
+			byApp = append(byApp, d.reportAppRow(app.name, app.duration, largest))
 		}
 		if len(d.report.Apps) > appPageSize {
 			byApp = append(byApp, ui.HBox(
@@ -1692,7 +1689,7 @@ func selectedDayLabel(value string) string {
 	if err != nil {
 		return "Choose a day"
 	}
-	return date.Format("Monday, January 2")
+	return date.Format("Monday 2 January")
 }
 
 // shiftedDay returns the calendar date delta days from value.
@@ -2039,7 +2036,7 @@ func (d *desktop) hourlyChroniclesView() ui.View {
 	for _, summary := range d.hourlySummaries {
 		id := summary.HourID
 		card := []ui.View{
-			wrapLabel(summary.Start.In(time.Local).Format("3:04 PM") + " – " + summary.End.In(time.Local).Format("3:04 PM")).Style(styleMeta),
+			wrapLabel(summary.Start.In(time.Local).Format("15:04") + " – " + summary.End.In(time.Local).Format("15:04")).Style(styleMeta),
 			wrapLabel(compactPreviewText(firstRecapSentence(summary.Text), 220)),
 			hug(flatButton(chronicleSourcesLabel(len(summary.SourceIDs), d.expandedChronicleID == id, d.chronicleSourcesLoading)).Enabled(!d.chronicleSourcesLoading).OnClick(func() { d.toggleChronicleSources(id) })),
 		}

@@ -585,7 +585,7 @@ func TestSelectedDayRequiresCanonicalLocalDate(t *testing.T) {
 }
 
 func TestSelectedDayLabelUsesHumanReadableDate(t *testing.T) {
-	if got, want := selectedDayLabel("2026-11-06"), "Friday, November 6"; got != want {
+	if got, want := selectedDayLabel("2026-11-06"), "Friday 6 November"; got != want {
 		t.Fatalf("selectedDayLabel() = %q, want %q", got, want)
 	}
 	if got := selectedDayLabel("not-a-date"); got != "Choose a day" {
