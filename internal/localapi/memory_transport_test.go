@@ -397,3 +397,77 @@ func TestMemoryTransportCancelAndCloseRaceLeavesNoStalePending(t *testing.T) {
 		_ = fresh.Close()
 	}
 }
+
+// What a peer sent before it closed is still there to be read, as with a
+// socket. The RPC server answers and closes at once, and a client that has
+// not started reading by then must still get the answer.
+func TestMemoryTransportDeliversWhatWasSentBeforeThePeerClosed(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemoryTransport(2, 16)
+	e := EndpointDescriptor{Kind: EndpointUnix, Address: "/tmp/blur-user/sent-before-close"}
+	l, err := m.Listen(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(close func() error) { _ = close() }(l.Close)
+	client, err := m.Dial(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(close func() error) { _ = close() }(client.Close)
+	server, err := l.Accept(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range []string{"first", "second"} {
+		if err := server.Send(ctx, []byte(message)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"first", "second"} {
+		got, err := client.Receive(ctx)
+		if err != nil || string(got) != want {
+			t.Fatalf("after the peer closed, read %q, %v; want %q", got, err, want)
+		}
+	}
+	if _, err := client.Receive(ctx); !errors.Is(err, ErrClosed) {
+		t.Fatalf("read past what was sent: %v, want ErrClosed", err)
+	}
+	if err := client.Send(ctx, []byte("late")); !errors.Is(err, ErrClosed) {
+		t.Fatalf("send to a peer that closed: %v, want ErrClosed", err)
+	}
+}
+
+// A connection that closed its own end reads nothing more, whatever was
+// waiting for it.
+func TestMemoryTransportReadsNothingAfterItsOwnClose(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemoryTransport(2, 16)
+	e := EndpointDescriptor{Kind: EndpointUnix, Address: "/tmp/blur-user/own-close"}
+	l, err := m.Listen(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(close func() error) { _ = close() }(l.Close)
+	client, err := m.Dial(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := l.Accept(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(close func() error) { _ = close() }(server.Close)
+	if err := server.Send(ctx, []byte("unread")); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := client.Receive(ctx); !errors.Is(err, ErrClosed) {
+		t.Fatalf("read %q, %v on a connection that closed its own end; want ErrClosed", got, err)
+	}
+}

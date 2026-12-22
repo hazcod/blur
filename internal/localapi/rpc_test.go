@@ -201,6 +201,73 @@ func TestRPCServerRejectsUnauthorizedGrantBeforeCallingHandler(t *testing.T) {
 	}
 }
 
+// The server answers and closes its end at once. On a loaded machine it can
+// have done both before the client starts to read the answer, and the client
+// must still get it. Here that order is forced.
+func TestRPCClientReadsAnAnswerSentBeforeTheServerClosed(t *testing.T) {
+	transport := NewMemoryTransport(8, 32<<10)
+	endpoint := EndpointDescriptor{Kind: EndpointUnix, Address: "/tmp/blur-rpc-answer-then-close"}
+	grants, err := NewGrantStore(nil, nil, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := grants.Issue("claude.mcp", []Scope{ScopeMCPBoundedRead}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := RPCReadHandler(func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"results":[]}`), nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- ServeRPC(ctx, transport, endpoint, grants, handler) }()
+	waitForRPCListener(t, transport, endpoint)
+
+	client := NewRPCClient(&readsAfterCloseTransport{LocalTransport: transport}, endpoint, grant)
+	result, err := client.Call(context.Background(), "search_memory", json.RawMessage(`{"query":"launch"}`))
+	if err != nil || string(result) != `{"results":[]}` {
+		t.Fatalf("answer sent before the server closed: result=%s err=%v", result, err)
+	}
+	cancel()
+	select {
+	case err := <-serverDone:
+		if err != nil {
+			t.Fatalf("ServeRPC after cancellation: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ServeRPC did not stop after cancellation")
+	}
+}
+
+// readsAfterCloseTransport gives the client connections that start to read
+// the answer only once the server has closed its end.
+type readsAfterCloseTransport struct{ LocalTransport }
+
+func (t *readsAfterCloseTransport) Dial(ctx context.Context, endpoint EndpointDescriptor) (LocalConn, error) {
+	conn, err := t.LocalTransport.Dial(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	return &readsAfterCloseConn{memoryConn: conn.(*memoryConn)}, nil
+}
+
+type readsAfterCloseConn struct {
+	*memoryConn
+	reads int
+}
+
+func (c *readsAfterCloseConn) Receive(ctx context.Context) ([]byte, error) {
+	// The first read is the server's challenge, the second its answer.
+	if c.reads++; c.reads == 2 {
+		select {
+		case <-c.link.done:
+		case <-ctx.Done():
+		}
+	}
+	return c.memoryConn.Receive(ctx)
+}
+
 func waitForRPCListener(t *testing.T, transport LocalTransport, endpoint EndpointDescriptor) {
 	t.Helper()
 	deadline := time.Now().Add(time.Second)

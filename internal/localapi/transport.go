@@ -6,6 +6,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 )
@@ -126,6 +127,9 @@ type memoryConn struct {
 	slots    chan struct{}
 	peer     *memoryConn
 	maxBytes int
+	// closed is set when this end closes itself. The link's own state does
+	// not say which end closed it.
+	closed atomic.Bool
 }
 
 func contextErr(ctx context.Context) error {
@@ -363,22 +367,40 @@ func (c *memoryConn) Receive(ctx context.Context) ([]byte, error) {
 	if err := contextErr(ctx); err != nil {
 		return nil, err
 	}
-	select {
-	case <-c.link.done:
+	if c.closed.Load() {
 		return nil, ErrClosed
-	default:
 	}
 	select {
 	case <-ctx.Done():
 		return nil, ErrCanceled
-	case <-c.link.done:
-		return nil, ErrClosed
 	case message := <-c.inbound:
-		c.slots <- struct{}{}
-		return append([]byte(nil), message...), nil
+		return c.take(message), nil
+	case <-c.link.done:
+		if c.closed.Load() {
+			return nil, ErrClosed
+		}
+		// What the peer sent before it closed is still delivered, as a socket
+		// delivers what was written before its peer hung up. Send puts nothing
+		// in the queue once the link has closed, so one look is enough.
+		select {
+		case message := <-c.inbound:
+			return c.take(message), nil
+		default:
+			return nil, ErrClosed
+		}
 	}
 }
 
-func (c *memoryConn) Close() error { c.link.close(); return nil }
+// take hands a queued message to its reader and frees its place in the queue.
+func (c *memoryConn) take(message []byte) []byte {
+	c.slots <- struct{}{}
+	return append([]byte(nil), message...)
+}
+
+func (c *memoryConn) Close() error {
+	c.closed.Store(true)
+	c.link.close()
+	return nil
+}
 
 var _ LocalTransport = (*MemoryTransport)(nil)
