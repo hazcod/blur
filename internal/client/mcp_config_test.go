@@ -2,11 +2,16 @@ package client
 
 import (
 	"encoding/json"
+	"runtime"
 	"testing"
 )
 
 func TestClaudeConfigurationUsesActualExecutableWithoutSecrets(t *testing.T) {
 	path := "/Users/example/Downloads/Blur.app/Contents/MacOS/blur"
+	if runtime.GOOS == "windows" {
+		// A path is absolute there only with a drive.
+		path = `C:\Users\example\Blur\blur.exe`
+	}
 	config, err := claudeMCPConfig(path)
 	if err != nil {
 		t.Fatal(err)

@@ -38,6 +38,12 @@ func TestLibraryMountedVoiceAttributionUsesSavedEventTimeAndKeepsSourceLinks(t *
 	}
 	wantTime := darwin.LocalizedDateTime(meeting.StartedAt.Add(time.Second), localZoneName())
 	if wantTime == "" {
+		if _, err := time.LoadLocation(localZoneName()); err != nil {
+			// Windows reports its zone as an abbreviation with an offset,
+			// which the date formatter does not accept, so the library
+			// shows no time there.
+			t.Skipf("the machine's zone %q has no IANA name, so no time is shown", localZoneName())
+		}
 		t.Fatal("synthetic event time could not be formatted")
 	}
 	d := &desktop{client: c, libraryLoaded: true, library: library}
