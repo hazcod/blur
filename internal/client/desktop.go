@@ -2140,7 +2140,7 @@ func (d *desktop) chronicleKnowledgeSuggestionsView(hourID string) ui.View {
 			sourceLabel := "Cited source"
 			for _, source := range d.chronicleSources {
 				if source.SourceID == item.SourceID {
-					sourceLabel = strings.Trim(strings.Join([]string{source.AppID, source.Domain}, ", "), ", ")
+					sourceLabel = sourceOriginLabel(source)
 					if sourceLabel == "" {
 						sourceLabel = "Cited source"
 					}
@@ -2322,6 +2322,18 @@ func (d *desktop) loadChronicleSourcesPage(id, after string, appendPage bool) {
 	}()
 }
 
+// libraryStateCopy says how sure a Library entry is in everyday words. The
+// stored state names (deterministic, proposed) are the store's vocabulary.
+func libraryStateCopy(state knowledge.State) string {
+	switch state {
+	case knowledge.Deterministic:
+		return "added automatically"
+	case knowledge.Proposed:
+		return "suggested"
+	}
+	return string(state)
+}
+
 func (d *desktop) chronicleSourceList() ui.View {
 	rows := make([]ui.View, 0, len(d.chronicleSources))
 	for _, source := range d.chronicleSources {
@@ -2330,7 +2342,7 @@ func (d *desktop) chronicleSourceList() ui.View {
 		if d.expandedSourceID == source.SourceID {
 			content = source.Text
 		}
-		item := []ui.View{wrapLabel(content), wrapLabel(strings.Trim(strings.Join([]string{source.AppID, source.Domain}, ", "), ", ")).Style(modern.MutedText)}
+		item := []ui.View{wrapLabel(content), wrapLabel(sourceOriginLabel(source)).Style(modern.MutedText)}
 		if truncated || source.Truncated {
 			id := source.SourceID
 			label := "Show full source"
@@ -2740,7 +2752,7 @@ func (d *desktop) knowledgeEntityCard(entity knowledge.Entity) ui.View {
 	if enrich.IsEntityID(entity.ID) {
 		return d.inferredEntityCard(entity)
 	}
-	parts := []ui.View{wrapLabel(entity.Name).Style(styleSectionTitle), wrapLabel(sentenceCase(string(entity.Kind)) + ", " + string(entity.State)).Style(styleMeta)}
+	parts := []ui.View{wrapLabel(entity.Name).Style(styleSectionTitle), wrapLabel(sentenceCase(string(entity.Kind)) + ", " + libraryStateCopy(entity.State)).Style(styleMeta)}
 	parts = append(parts, d.librarySubjectAccount(entity, false)...)
 	if d != nil && d.client != nil && d.client.CanDeleteKnowledge() {
 		if canUnmergeKnowledgeEntry(entity) {

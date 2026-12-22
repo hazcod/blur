@@ -242,6 +242,24 @@ func (c *Client) browseSavedMemory(ctx context.Context, after memoryBrowseCursor
 	return page, nil
 }
 
+// sourceOriginLabel names where a saved source came from in words a person
+// knows: "Mail", "Safari, trains.example", "Note". It never shows an app's
+// internal identifier.
+func sourceOriginLabel(hit SearchHit) string {
+	switch kind := sourceKind(hit); kind {
+	case "Voice note", "Note", "Task":
+		return kind
+	}
+	var parts []string
+	if hit.AppID != "" {
+		parts = append(parts, displayAppName(hit.AppID))
+	}
+	if hit.Domain != "" {
+		parts = append(parts, hit.Domain)
+	}
+	return strings.Join(parts, ", ")
+}
+
 func sourceKind(hit SearchHit) string {
 	switch {
 	case hit.AppID == "sh.blur.meetings":
