@@ -124,12 +124,10 @@ func (r *Receiver) persistDocument(ctx context.Context, page Snapshot, selector 
 			return work, err
 		}
 		// The page title labels the capture as it does a single snapshot, and a
-		// private-window title is never kept.
+		// private-window title is never kept. A title is optional context: one
+		// that cannot be recorded leaves the capture without it.
 		if title := strings.TrimSpace(page.Title); title != "" && !browserprivacy.IsPrivateWindowTitle(title) {
-			if err := builder.SetContext(title, "", "", ""); err != nil {
-				builder.Abort()
-				return work, err
-			}
+			_ = builder.SetContext(title, "", "", "")
 		}
 		if err := sink.BeginCapture(ctx, builder.Header()); err != nil {
 			builder.Abort()

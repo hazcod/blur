@@ -133,13 +133,21 @@ func TestCaptureContextNeverFailsACapture(t *testing.T) {
 		t.Fatalf("invalid fields kept: %q %q %q %q", h.Title(), h.FocusedRole(), h.FocusedName(), h.FocusedPath())
 	}
 	_, s = fixedContextCapture(t, func(b *CaptureBuilder) {
-		if err := b.SetContext(strings.Repeat("<", 4096)+" password: hunter2hunter2", "AXTextArea", strings.Repeat("&", 4096), strings.Repeat(">", 4096)); err != nil {
+		if err := b.SetContext(strings.Repeat("t", 4096)+" password: hunter2hunter2", "AXTextArea", strings.Repeat("n", 4096), strings.Repeat("p", 4096)); err != nil {
 			t.Fatal(err)
 		}
 	})
 	encoded, err := MarshalAuthenticatedCaptureSummary(s)
 	if err != nil || len(s.Header().Title()) != MaxTitleBytes || strings.Contains(string(encoded), "hunter2") {
-		t.Fatalf("escaped context: %v %d", err, len(s.Header().Title()))
+		t.Fatalf("over-long context: %v %d", err, len(s.Header().Title()))
+	}
+	_, s = fixedContextCapture(t, func(b *CaptureBuilder) {
+		if err := b.SetContext("Notes password: hunter2hunter2", "AXTextArea", "Body", ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if encoded, err = MarshalAuthenticatedCaptureSummary(s); err != nil || strings.Contains(string(encoded), "hunter2") {
+		t.Fatalf("secret in a title was stored: %v %s", err, encoded)
 	}
 	// A context that would leave the header invalid is dropped as a whole.
 	plain := s.Header()
@@ -251,5 +259,38 @@ func TestCaptureContextRedactionIsCheckedOncePerContext(t *testing.T) {
 	}
 	if *count != 3 {
 		t.Fatalf("a failing context was remembered: %d checks", *count)
+	}
+}
+
+// Escaping can make a title several times longer once it is stored. Such a
+// context is dropped as a whole, so the records that embed the header keep
+// their headroom and the capture is saved as if no title had been read.
+func TestCaptureContextThatEscapingInflatesIsDropped(t *testing.T) {
+	_, plain := fixedContextCapture(t, nil)
+	_, inflated := fixedContextCapture(t, func(b *CaptureBuilder) {
+		if err := b.SetContext(strings.Repeat("<", 4096), "AXTextArea", strings.Repeat("&", 4096), strings.Repeat(">", 4096)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	h := inflated.Header()
+	if h.Title() != "" || h.FocusedRole() != "" || h.FocusedName() != "" || h.FocusedPath() != "" {
+		t.Fatalf("inflating context was kept: title %d bytes, role %q, name %d bytes, path %d bytes", len(h.Title()), h.FocusedRole(), len(h.FocusedName()), len(h.FocusedPath()))
+	}
+	want, err := MarshalAuthenticatedCaptureSummary(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := MarshalAuthenticatedCaptureSummary(inflated)
+	if err != nil || string(got) != string(want) {
+		t.Fatalf("summary differs from a capture without context: %v\n%s\n%s", err, got, want)
+	}
+	// An ordinary title with a few escaped characters stays.
+	_, ordinary := fixedContextCapture(t, func(b *CaptureBuilder) {
+		if err := b.SetContext("Q&A <draft> - Editor", "AXTextArea", "Body", "Compose > Message"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if ordinary.Header().Title() != "Q&A <draft> - Editor" || ordinary.Header().FocusedPath() != "Compose > Message" {
+		t.Fatalf("ordinary context lost: %q %q", ordinary.Header().Title(), ordinary.Header().FocusedPath())
 	}
 }

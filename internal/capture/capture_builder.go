@@ -81,12 +81,26 @@ func (b *CaptureBuilder) SetContext(title, role, name, path string) error {
 	return nil
 }
 
+// maxEncodedContextBytes bounds what context may add to a stored header.
+// Escaping can make a title several times longer in its stored form, and the
+// header is embedded in larger bounded records. Sanitized context of ordinary
+// text is at most about 600 bytes with its field names.
+const maxEncodedContextBytes = 1024
+
 // headerWithContext returns h with already sanitized context, or h unchanged
-// when the result would not validate or would not fit the stored header bound.
+// when the result would not validate, would not fit the stored header bound,
+// or would add more than maxEncodedContextBytes to it.
 func headerWithContext(h CaptureHeader, title, role, name, path string) CaptureHeader {
-	out := h
+	plain := h
+	plain.title, plain.focusedRole, plain.focusedName, plain.focusedPath = "", "", "", ""
+	out := plain
 	out.title, out.focusedRole, out.focusedName, out.focusedPath = title, role, name, path
-	if _, err := MarshalAuthenticatedCaptureHeader(out); err != nil {
+	without, err := MarshalAuthenticatedCaptureHeader(plain)
+	if err != nil {
+		return h
+	}
+	with, err := MarshalAuthenticatedCaptureHeader(out)
+	if err != nil || len(with)-len(without) > maxEncodedContextBytes {
 		return h
 	}
 	return out
