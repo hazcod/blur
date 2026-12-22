@@ -320,16 +320,19 @@ Measured headless on this Mac with scratch tests that are not in the
 repository, with no model, on the scenario corpus (about 70 sources) and with
 2,000 and 10,000 more captures built from a vocabulary of 30,000 words with
 everyday topic words at realistic rates. Twelve questions and six searches,
-three runs each.
+three runs each. The answer, search and page rows were measured again on the
+final tree, after the last changes to Ask; one run differs from the next by a
+few milliseconds (an earlier run gave 2.8 ms for the median search and 17 ms
+for the first page at 10,000 captures).
 
 | What | 70 sources | + 2,000 | + 10,000 |
 | --- | --- | --- | --- |
-| Answer, median | 0.6 ms | 1.3 ms | 1.1 ms |
-| Answer, slowest | 3.1 ms | 4.2 ms | 6.6 ms |
-| Search page, median | 0.5 ms | 1.6 ms | 2.8 ms |
-| Search page, slowest | 1.6 ms | 3.4 ms | 7.7 ms |
-| First page of saved memory | 8.8 ms | 9.8 ms | 17.1 ms |
-| Today | 8.1 ms | 9.1 ms | 15.6 ms |
+| Answer, median | 0.8 ms | 1.3 ms | 1.3 ms |
+| Answer, slowest | 5.2 ms | 4.5 ms | 6.2 ms |
+| Search page, median | 0.7 ms | 2.4 ms | 4.6 ms |
+| Search page, slowest | 2.2 ms | 3.6 ms | 7.2 ms |
+| First page of saved memory | 8.9 ms | 10.1 ms | 12 ms |
+| Today | 9.0 ms | 9.0 ms | 9.7 ms |
 | Saving one capture | | 14 ms | 17 ms |
 | Indexing one capture | | 2.6 ms | 2.2 ms |
 
