@@ -15,6 +15,7 @@ import (
 
 type documentFixtureCapturer struct {
 	raw    string
+	title  string
 	legacy int
 	opened []*documentFixtureJob
 }
@@ -27,6 +28,11 @@ func (c *documentFixtureCapturer) OpenDocument(_ context.Context, at time.Time) 
 	builder, err := capture.NewCaptureBuilder("org.example.editor", "", strings.Repeat("b", 64), at)
 	if err != nil {
 		return nil, err
+	}
+	if c.title != "" {
+		if err := builder.SetContext(c.title, "", "", ""); err != nil {
+			return nil, err
+		}
 	}
 	job := &documentFixtureJob{builder: builder, raw: c.raw}
 	c.opened = append(c.opened, job)
@@ -227,5 +233,28 @@ func TestDocumentIngestionFreshFallbackPreservesVisualRouteAndBlocksPolicyFailur
 				t.Fatal("failed job retained native lease")
 			}
 		})
+	}
+}
+
+func TestDocumentIngestionDeliversTheCapturersWindowTitle(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store := openTestStore(t)
+	source := &eventSource{probe: platform.CaptureProbe{TargetID: "fixture", AppID: "org.example.editor"}, events: make(chan platform.CaptureEvent, 1)}
+	sink := &documentFixtureSink{Store: store}
+	service, err := newService(source, &documentFixtureCapturer{raw: "A short technical document about the rollback plan and its owner.", title: "Rollback plan - Editor"}, sink, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	title := ""
+	service.SetDocumentNotify(func(summary capture.CaptureSummary, _ bool) {
+		title = summary.Header().Title()
+		cancel()
+	})
+	if err := service.Run(ctx); err != context.Canceled {
+		t.Fatal(err)
+	}
+	if title != "Rollback plan - Editor" || len(sink.receipts) == 0 || sink.receipts[0].Edition.Summary.Header().Title() != title {
+		t.Fatalf("sink title = %q", title)
 	}
 }

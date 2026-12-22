@@ -199,6 +199,9 @@ func TestPublishedMultipartCaptureSyncsWithPublicationAndDeletion(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := builder.SetContext("Deploy log - Terminal", "AXTextArea", "Shell", "Window"); err != nil {
+		t.Fatal(err)
+	}
 	input := strings.Repeat("agent_build_01 deployment finished successfully. ", 1800)
 	var parts []capture.CapturePart
 	sink := func(_ context.Context, batch []capture.CapturePart) error {
@@ -254,6 +257,9 @@ func TestPublishedMultipartCaptureSyncsWithPublicationAndDeletion(t *testing.T) 
 	got, found, err := b.store.GetCapture(ctx, summary.ContentID())
 	if err != nil || !found || got.Publication != origin.Publication {
 		t.Fatalf("origin publication not preserved: %+v found=%v err=%v", got, found, err)
+	}
+	if h := got.Summary.Header(); h.Title() != "Deploy log - Terminal" || h.FocusedName() != "Shell" {
+		t.Fatalf("window title lost in sync: %q %q", h.Title(), h.FocusedName())
 	}
 	// A later pass and a reopened state file must continue after the imported
 	// sidecar, rather than repeatedly consuming the same bounded import budget.

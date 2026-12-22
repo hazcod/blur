@@ -491,3 +491,24 @@ func TestLegacyCompleteSnapshotNotifiesAfterPolicyAdmission(t *testing.T) {
 		t.Fatalf("complete legacy visits lost shared notification/dedup: observations=%d callbacks=%d error=%v", len(page.Observations), notifications, err)
 	}
 }
+
+func TestDOMDocumentCarriesThePageTitleAsCaptureContext(t *testing.T) {
+	r, grant, store, now := documentReceiver(t)
+	if err := r.Accept(context.Background(), documentWire(t, grant, now, 1, 0, "A page body with enough text to keep as a capture.", true, false)); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.published) != 1 || store.published[0].Header().Title() != "Project" {
+		t.Fatalf("published titles: %+v", store.published)
+	}
+}
+
+func TestDOMDocumentNeverKeepsAPrivateWindowTitle(t *testing.T) {
+	r, grant, store, now := documentReceiver(t)
+	wire := changeDocumentWire(t, grant, now, documentWire(t, grant, now, 1, 0, "A page body with enough text to keep as a capture.", true, false), func(p map[string]any) { p["title"] = "Holiday plans (Private Browsing)" })
+	if err := r.Accept(context.Background(), wire); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.published) != 1 || store.published[0].Header().Title() != "" {
+		t.Fatalf("private title kept: %d", len(store.published))
+	}
+}

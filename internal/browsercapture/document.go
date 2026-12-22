@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hazcod/blur/internal/browserprivacy"
 	"github.com/hazcod/blur/internal/capture"
 	"github.com/hazcod/blur/internal/ingest"
 )
@@ -121,6 +122,14 @@ func (r *Receiver) persistDocument(ctx context.Context, page Snapshot, selector 
 		builder, err := capture.NewCaptureBuilder(SafariBundleID, selector.Domain(), page.SourceKey, at)
 		if err != nil {
 			return work, err
+		}
+		// The page title labels the capture as it does a single snapshot, and a
+		// private-window title is never kept.
+		if title := strings.TrimSpace(page.Title); title != "" && !browserprivacy.IsPrivateWindowTitle(title) {
+			if err := builder.SetContext(title, "", "", ""); err != nil {
+				builder.Abort()
+				return work, err
+			}
 		}
 		if err := sink.BeginCapture(ctx, builder.Header()); err != nil {
 			builder.Abort()
