@@ -82,6 +82,7 @@ type Evidence struct {
 	CapturedAt            time.Time // capture time, or the start of an hour/digest span
 	EndAt                 time.Time // end of an hour/digest span; zero for raw captures
 	Document              DocumentProvenance
+	Task                  *TaskFacts `json:"-"` // for showing a saved task to its owner; Text is what models read
 }
 
 // DocumentProvenance binds a multipart source to one authenticated, published

@@ -12,7 +12,7 @@ const headerTitleRunes = 80
 
 // passageHeader says where and when a quoted passage was seen, for the person
 // reading the answer: the app and window of a screen capture, or that it is a
-// note or a voice note of their own. Summaries and tasks get no header. now
+// note or a voice note of their own. Summaries and tasks get no header here; see TaskPassage. now
 // carries the person's time zone.
 func passageHeader(item Evidence, now time.Time) string {
 	if item.Layer != LayerSource || item.Origin != "" && item.Origin != OriginRelatedProject {
@@ -36,23 +36,28 @@ func passageHeader(item Evidence, now time.Time) string {
 		}
 		header = app
 		if title := windowLabel(item.Title, app); title != "" {
-			header += " · " + title
+			header += ", " + title
 		}
 	}
 	if item.TimeUnknown || item.CapturedAt.IsZero() {
 		return header
 	}
-	at := item.CapturedAt.In(now.Location())
-	day := func(t time.Time) string { return t.Format("2006-01-02") }
+	return header + ", " + passageTime(item.CapturedAt, now)
+}
+
+// passageTime says when something was saved, in the person's time zone.
+func passageTime(value, now time.Time) string {
+	at := value.In(now.Location())
+	day := func(t time.Time) string { return t.Format(time.DateOnly) }
 	switch {
 	case day(at) == day(now):
-		return header + " · today " + at.Format("15:04")
+		return "today " + at.Format("15:04")
 	case day(at) == day(now.AddDate(0, 0, -1)):
-		return header + " · yesterday " + at.Format("15:04")
+		return "yesterday " + at.Format("15:04")
 	case at.Year() == now.Year():
-		return header + " · " + at.Format("Mon 2 Jan, 15:04")
+		return at.Format("Mon 2 Jan, 15:04")
 	}
-	return header + " · " + at.Format("Mon 2 Jan 2006, 15:04")
+	return at.Format("Mon 2 Jan 2006, 15:04")
 }
 
 // windowLabel drops the app name that many windows append to their title, so

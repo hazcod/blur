@@ -774,6 +774,11 @@ func EmptyAnswerText(plan Plan, d Diagnosis) string {
 		return "I couldn’t check all Library details, so relevant information may still be missing."
 	}
 	if plan.Kind == KindLookup || plan.Kind == KindEntity {
+		// Nothing failed when the person switched AI off: there is no model
+		// or meaning search to repair, so say what was found out instead.
+		if d.AIOff && d.SemanticIssue != "limited" {
+			d.SemanticIssue = ""
+		}
 		switch d.SemanticIssue {
 		case "limited":
 			return "I couldn’t find that in your saved memory, though something may still be there. Try a word you remember seeing, the app, or the day."
@@ -830,6 +835,9 @@ func EmptyAnswerText(plan Plan, d Diagnosis) string {
 	}
 	if IsOutstandingQuestion(plan.Question) {
 		return "I couldn't find any saved open work for that project."
+	}
+	if d.AIOff && (plan.Kind == KindLookup || plan.Kind == KindEntity) {
+		return "I found nothing about that in what you saved. AI is off, so I matched exact words only; try a word you remember seeing, the app, or the day."
 	}
 	return "I couldn't find that in your memory. Try naming the app, the day, or a word on screen."
 }

@@ -308,7 +308,9 @@ func (c *Client) validateTaskTargets(ctx context.Context, result assistant.Resul
 
 // Keep a bounded mixture of matching current tasks and source memory. A large
 // set of semantic task candidates cannot displace every exact source match.
-func mergeTaskEvidence(memory []assistant.Evidence, page taskSearchPage, limit int) ([]assistant.Evidence, []assistant.TargetRef) {
+// For a question about what somebody said, the saved sources answer it and the
+// person's own tasks follow them.
+func mergeTaskEvidence(memory []assistant.Evidence, page taskSearchPage, limit int, sourcesFirst bool) ([]assistant.Evidence, []assistant.TargetRef) {
 	var evidence []assistant.Evidence
 	var targets []assistant.TargetRef
 	used := 0
@@ -334,6 +336,11 @@ func mergeTaskEvidence(memory []assistant.Evidence, page taskSearchPage, limit i
 		if index < len(memory) {
 			add(memory[index], nil)
 		}
+	}
+	if sourcesFirst {
+		sort.SliceStable(evidence, func(i, j int) bool {
+			return evidence[i].Origin != assistant.OriginTask && evidence[j].Origin == assistant.OriginTask
+		})
 	}
 	return evidence, targets
 }

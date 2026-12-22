@@ -528,6 +528,7 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 		return retrieval, coverageErr
 	}
 	retrieval.Diagnosis.IndexingPending = pending
+	retrieval.Diagnosis.AIOff = c.answerModelOff()
 	if c.memoryIndex != nil {
 		switch c.MemoryIndexStatus().State {
 		case "disabled":
@@ -717,7 +718,7 @@ func (c *Client) retrievePlan(ctx context.Context, plan assistant.Plan, expansio
 		if taskErr != nil {
 			return assistant.Retrieval{}, taskErr
 		}
-		retrieval.Evidence, retrieval.Targets = mergeTaskEvidence(retrieval.Evidence, taskPage, planEvidenceItems)
+		retrieval.Evidence, retrieval.Targets = mergeTaskEvidence(retrieval.Evidence, taskPage, planEvidenceItems, questionHasSpeechVerb(plan.Question))
 		retrieval.Diagnosis.TaskSearchLimited = taskPage.hasMore
 		if taskPage.semanticIssue != "" {
 			retrieval.Diagnosis.SemanticIssue = taskPage.semanticIssue

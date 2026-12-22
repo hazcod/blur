@@ -274,7 +274,11 @@ func quickTurnMeta(turn quickConversationTurn) string {
 		line += fmt.Sprintf("; %d preferences omitted", turn.preferencesOmitted)
 	}
 	if turn.coverageLimited {
-		line += "; " + answerCoverageNotice(true, turn.plan.Kind == assistant.KindRecap, turn.partialCapture, turn.excerptOnly)
+		notice := answerCoverageNotice(true, turn.plan.Kind == assistant.KindRecap, turn.partialCapture, turn.excerptOnly)
+		// Without a source there are no selected passages to speak of.
+		if notice != selectedPassageCoverageNotice || turn.sources > 0 {
+			line = strings.TrimPrefix(line+"; "+notice, "; ")
+		}
 	}
 	if turn.general && turn.conversation > 0 {
 		line += fmt.Sprintf("; %d earlier exchange", turn.conversation)

@@ -126,6 +126,7 @@ type Diagnosis struct {
 	TaskSearchLimited          bool          // bounded current-task recall omitted candidates
 	LibraryRecallLimited       bool          // bounded Library lookup omitted candidate entries or details
 	SemanticIssue              string        // closed retrieval coverage: disabled, loading, unavailable, limited
+	AIOff                      bool          // the person switched AI off, so no model was there to fail
 	IndexingPending            bool          // saved sources still have exact-search work queued
 	CapturePaused              bool          // capture is off or paused right now
 	PausedSince                time.Time     // when it was paused, if known

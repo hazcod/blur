@@ -248,7 +248,7 @@ func sourceKind(hit SearchHit) string {
 		return "Voice note"
 	case hit.AppID == "sh.blur.notes":
 		return "Note"
-	case hit.Task != nil:
+	case hit.Task != nil || hit.AppID == "blur.tasks":
 		return "Task"
 	case hit.Domain != "":
 		return "Page"

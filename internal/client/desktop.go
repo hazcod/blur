@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/golang-gui/goui/core/geometry"
@@ -962,11 +963,8 @@ func (d *desktop) askView() ui.View {
 				d.expandedAnswer = !d.expandedAnswer
 				d.app.RequestUpdate()
 			}, "")...))
-			if line := answerSentLine(result.General, result.Direct, result.SentItems, len(result.Sources)); line != "" && !result.General && result.GenerationIssue != assistant.GenerationInvalidResponse {
-				if result.AppliedRules > 0 {
-					line += fmt.Sprintf("; %d writing rules applied", result.AppliedRules)
-				}
-				rows = append(rows, wrapLabel(line).Style(modern.MutedText))
+			if made, _ := askAnswerNotes(*result, settings); made != "" {
+				rows = append(rows, wrapLabel(made).Style(modern.MutedText))
 			}
 			if result.IndexingPending {
 				rows = append(rows, wrapLabel(pendingExactIndexCopy).Style(styleMeta))
@@ -975,14 +973,16 @@ func (d *desktop) askView() ui.View {
 				rows = append(rows, wrapLabel(fmt.Sprintf("%d saved preferences did not fit this answer. Review them in Preferences.", result.PreferencesOmitted)).Style(styleMeta))
 			}
 		}
-		if result.CoverageLimited {
-			notice := answerCoverageNotice(true, result.Plan.Kind == assistant.KindRecap, hasPartialCapture(result.Sources), result.ExcerptOnly)
+		if _, notice := askAnswerNotes(*result, settings); notice != "" {
 			rows = append(rows, wrapLabel(notice).Style(styleMeta))
 		}
 		var sourceBlocks, recapBlocks, capturedBlocks []ui.View
 		for _, source := range result.Sources {
-			sourceText := source.Text
-			sourceLabel := sourceKind(SearchHit{AppID: source.AppID, Domain: source.Domain})
+			sourceLabel, sourceText, sourceCaption := askSourceCopy(source, time.Now())
+			fullText := source.Text
+			if source.Origin == assistant.OriginTask {
+				fullText = sourceText
+			}
 			if source.AppName == "Library" {
 				sourceLabel = "Library"
 			}
@@ -1001,12 +1001,12 @@ func (d *desktop) askView() ui.View {
 			preview, truncated := searchPreview(sourceText)
 			content := preview
 			if d.expandedSourceID == source.SourceID {
-				content = source.Text
+				content = fullText
 			}
 			sourceRows := []ui.View{
 				d.memorySourceHeading(SearchHit{AppID: source.AppID, Domain: source.Domain}, sourceLabel),
 				wrapLabel(content),
-				wrapLabel(askEvidenceCaption(source)).Style(styleMeta),
+				wrapLabel(sourceCaption).Style(styleMeta),
 			}
 			if action := d.memoryVoiceSourceAction(source.SourceID, source.AppID); action != nil {
 				sourceRows = append(sourceRows, action)
@@ -1074,6 +1074,41 @@ func (d *desktop) askView() ui.View {
 	rows = append(rows, d.memoryResultViews()...)
 	rows = append(rows, wrapLabel(askProcessingDisclosure(settings)).Style(styleMeta))
 	return memoryKeyboardMount(d, pageScroll(ui.VBox(hugButtons(rows)...).Spacing(14).CrossAlign(layout.CrossStretch).ID("memory-composer-root")))
+}
+
+// askSourceCopy is what one row of the Sources list says.
+func askSourceCopy(source assistant.Evidence, now time.Time) (label, text, caption string) {
+	label = sourceKind(SearchHit{AppID: source.AppID, Domain: source.Domain})
+	if source.Origin == assistant.OriginTask && source.Task != nil {
+		header, body := assistant.TaskPassage(source, now)
+		if _, saved, found := strings.Cut(header, ", saved "); found {
+			caption = "Saved " + saved
+		}
+		return label, body, caption
+	}
+	return label, source.Text, askEvidenceCaption(source)
+}
+
+// askAnswerNotes are the grey lines under an answer: how it was made, and what
+// it may leave out. Each fact is said once on the page.
+func askAnswerNotes(result assistant.Result, settings LocalAISettings) (made, coverage string) {
+	// With AI off the line under the page already says passages are shown
+	// without a model.
+	shownByDefault := !settings.Enabled && result.Direct
+	if !result.Answer.InsufficientEvidence && !result.General && !shownByDefault && result.GenerationIssue != assistant.GenerationInvalidResponse {
+		made = answerSentLine(result.General, result.Direct, result.SentItems, len(result.Sources))
+		if made != "" && result.AppliedRules > 0 {
+			made += fmt.Sprintf("; %d writing rules applied", result.AppliedRules)
+		}
+	}
+	if result.CoverageLimited {
+		coverage = answerCoverageNotice(true, result.Plan.Kind == assistant.KindRecap, hasPartialCapture(result.Sources), result.ExcerptOnly)
+		// Without a source there are no selected passages to speak of.
+		if coverage == selectedPassageCoverageNotice && len(result.Sources) == 0 {
+			coverage = ""
+		}
+	}
+	return made, coverage
 }
 
 func (d *desktop) askProgressCopy(settings LocalAISettings) string {
@@ -2425,7 +2460,7 @@ func boundedPreview(text string, maxRunes int) (string, bool) {
 	count := 0
 	for offset := range text {
 		if count == maxRunes {
-			return text[:offset] + "…", true
+			return cutAtWord(text, offset) + "…", true
 		}
 		count++
 	}
@@ -2433,6 +2468,21 @@ func boundedPreview(text string, maxRunes int) (string, bool) {
 		return strings.ToValidUTF8(text, "�"), false
 	}
 	return text, false
+}
+
+// cutAtWord shortens text to at most cut bytes, ending on a whole word. A run
+// with no space near the end, such as a long address, is cut where it is.
+func cutAtWord(text string, cut int) string {
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	head := text[:cut]
+	if next, _ := utf8.DecodeRuneInString(text[cut:]); !unicode.IsSpace(next) {
+		if space := strings.LastIndexFunc(head, unicode.IsSpace); space > len(head)/2 {
+			head = head[:space]
+		}
+	}
+	return strings.TrimRightFunc(head, unicode.IsSpace)
 }
 
 func answerViews(text string, expanded bool, onToggle func(), textStyle string) []ui.View {

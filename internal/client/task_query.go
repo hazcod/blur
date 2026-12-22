@@ -388,7 +388,23 @@ func taskEvidence(item tasks.Item, at time.Time, historyState tasks.State) (assi
 	}
 	sum := sha256.Sum256([]byte("blur-task-v1:" + item.ID + ":" + strconv.FormatUint(item.Revision, 10) + ":" + text))
 	id := hex.EncodeToString(sum[:])
-	return assistant.Evidence{SourceID: id, AppID: "blur.tasks", AppName: "Saved task", Text: text, Origin: assistant.OriginTask, CapturedAt: at, MatchEnd: matchEnd}, assistant.TargetRef{Kind: "task", ID: item.ID, Revision: item.Revision, SourceID: id}
+	facts := assistant.TaskFacts{Title: item.Title, State: string(item.State), SavedAt: item.CreatedAt, Event: string(historyState)}
+	if historyState != "" {
+		facts.EventAt = at
+	}
+	if reminder := item.Reminder; reminder != nil {
+		facts.ReminderAt, facts.ReminderState = reminder.DueAt, string(item.Delivery.State)
+		if !item.Delivery.NextAt.IsZero() {
+			facts.ReminderAt = item.Delivery.NextAt
+		}
+		if zone, err := time.LoadLocation(reminder.Timezone); err == nil {
+			facts.ReminderAt = facts.ReminderAt.In(zone)
+		}
+		if reminder.Repeat == tasks.Daily || reminder.Repeat == tasks.Weekly {
+			facts.Repeat = string(reminder.Repeat)
+		}
+	}
+	return assistant.Evidence{Task: &facts, SourceID: id, AppID: "blur.tasks", AppName: "Saved task", Text: text, Origin: assistant.OriginTask, CapturedAt: at, MatchEnd: matchEnd}, assistant.TargetRef{Kind: "task", ID: item.ID, Revision: item.Revision, SourceID: id}
 }
 
 // Structural task vocabulary is removed only for title matching. The original

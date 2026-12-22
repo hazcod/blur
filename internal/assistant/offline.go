@@ -74,10 +74,15 @@ func quotedEvidenceAnswer(question string, plan Plan, evidence []Evidence, diagn
 				text.WriteString("\n\n")
 			}
 			text.WriteString("[" + strconv.Itoa(i+1) + "] ")
-			if header := passageHeader(source, now); header != "" {
-				text.WriteString(header + "\n")
+			if source.Origin == OriginTask && source.Task != nil {
+				header, body := TaskPassage(source, now)
+				text.WriteString(header + "\n" + body)
+			} else {
+				if header := passageHeader(source, now); header != "" {
+					text.WriteString(header + "\n")
+				}
+				text.WriteString("“" + item.Text + "”")
 			}
-			text.WriteString("“" + item.Text + "”")
 		}
 		sources = append(sources, source)
 		partial = partial || source.Partial

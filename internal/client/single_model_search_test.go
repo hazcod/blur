@@ -1251,7 +1251,7 @@ func TestSingleModelRecallPacksMultiplePassagesWithinProviderBudget(t *testing.T
 }
 
 func TestSingleModelCoverageCopyDescribesRecallInQuickPanel(t *testing.T) {
-	turn := quickConversationTurn{direct: true, coverageLimited: true, plan: assistant.Plan{Kind: assistant.KindLookup}}
+	turn := quickConversationTurn{direct: true, coverageLimited: true, sources: 2, plan: assistant.Plan{Kind: assistant.KindLookup}}
 	text := quickTurnMeta(turn)
 	if !strings.Contains(text, "selected saved passages") || !strings.Contains(text, "may not be included") || strings.Contains(text, "recap") || strings.Contains(text, "without a model") {
 		t.Fatal("recall was described as model-free recap", text)

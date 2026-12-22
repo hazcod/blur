@@ -1,5 +1,13 @@
 package client
 
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/hazcod/blur/internal/assistant"
+)
+
 // Questions the way people actually type them: lowercase names, plurals,
 // "my doctor's appointment", Dutch, and everyday content next to work
 // content. Each scenario checks one thing, so a knownGap names one cause.
@@ -12,6 +20,9 @@ func findingScenarios() []recallScenario {
 		{name: "parcel-arrival", question: "when will my parcel arrive", mustCite: []string{"safari-parcel"}},
 		{name: "mama-message", question: "did mama message me", lead: "wa-mama-dinner", mustNotCite: []string{"slack-*"}},
 		{name: "lotte-plumber", question: "what did lotte say about the plumber", lead: "wa-lotte-plumber", mustNotCite: []string{"wa-mama-dinner"}},
+		// A person's message answers what they said; the user's own task about
+		// the same thing follows it.
+		{name: "said-before-task", question: "what did Lotte say about the plumber visit", custom: saidBeforeTask},
 		{name: "lotte-talk", question: "what did I talk about with lotte", mustCite: []string{"wa-lotte-*"}, minCite: 2, mustNotCite: []string{"wa-mama-dinner"}},
 		{name: "dentist-dutch", question: "wanneer is de afspraak bij de tandarts", mustCite: []string{"wa-lotte-nl"}},
 		{name: "dima-retest-casual", question: "what did dima say about the retest", lead: "slack-dima-retest", mustNotCite: []string{"slack-samira-*"}},
@@ -31,7 +42,7 @@ func findingScenarios() []recallScenario {
 func readingScenarios() []recallScenario {
 	return []recallScenario{
 		{name: "grandma-dinner", question: "when is grandma's birthday dinner", mustCite: []string{"wa-mama-dinner"},
-			answerHas: []string{"Saturday 21 November at 18:30", "WhatsApp · Mama", "11 Nov"}, answerLacks: []string{"Search or start a new chat", "Archived", "Voetbal ouders U9"}},
+			answerHas: []string{"Saturday 21 November at 18:30", "WhatsApp, Mama", "11 Nov"}, answerLacks: []string{"Search or start a new chat", "Archived", "Voetbal ouders U9"}},
 		{name: "mama-bring", question: "what did mama ask me to bring", mustCite: []string{"wa-mama-dinner"},
 			answerHas: []string{"Can you bring the dessert?"}, answerLacks: []string{"Search or start a new chat"}},
 		{name: "plumber-when", question: "when does the plumber come", mustCite: []string{"wa-lotte-plumber"},
@@ -51,7 +62,7 @@ func readingScenarios() []recallScenario {
 		{name: "parent-teacher", question: "when is the parent teacher meeting", mustCite: []string{"preview-school"},
 			answerHas: []string{"Thursday 26 November at 19:00"}, answerLacks: []string{"File Edit View Go Tools"}},
 		{name: "dima-retest-readable", question: "what did Dima say about the pentest retest?", mustCite: []string{"slack-dima-retest"},
-			answerHas: []string{"the Orfit external retest is scheduled for Thursday 20 November", "Slack · Dima Vermeulen"}, answerLacks: []string{"Direct messages", "# general", "File Edit View"}},
+			answerHas: []string{"the Orfit external retest is scheduled for Thursday 20 November", "Slack, Dima Vermeulen"}, answerLacks: []string{"Direct messages", "# general", "File Edit View"}},
 		{name: "venice-key-readable", question: "where is the API key for venice stored again?", mustCite: []string{"terminal-venice"},
 			answerHas: []string{"op://Infra/venice/api-key"}, answerLacks: []string{"fix flaky test 12"}},
 		{name: "thermal-limits", question: "what did the article say about thermal limits", mustCite: []string{"orion-article"},
@@ -138,4 +149,31 @@ func precisionScenarios() []recallScenario {
 		{name: "retest-we-friday", question: "what did we decide about the retest on friday",
 			mustNotCite: []string{"slack-dima-retest"}, answerLacks: []string{"from any time"}},
 	}
+}
+
+// saidBeforeTask saves a task that matches the same words as Lotte's message,
+// asks what Lotte said, and removes the task again.
+func saidBeforeTask(ctx context.Context, c *scenarioCorpus) scenarioOutcome {
+	created, err := c.client.CreateTask(ctx, "Plan the plumber visit with Lotte", nil)
+	if err != nil {
+		return scenarioOutcome{err: err}
+	}
+	defer func() { _ = c.client.DeleteTask(ctx, created.Item.ID, created.Item.Revision) }()
+	result, err := c.ask(ctx, modeNoModel, "what did Lotte say about the plumber visit", nil)
+	if err != nil {
+		return scenarioOutcome{err: err}
+	}
+	out := scenarioOutcome{cited: c.citedLabels(result), answer: result.Answer.Text, insufficient: result.Answer.InsufficientEvidence}
+	message, task := -1, -1
+	for i, source := range result.Sources {
+		if source.Origin == assistant.OriginTask {
+			task = i
+		} else if message < 0 && slices.Contains(c.evidenceLabels(source.SourceID, source.Text, false), "wa-lotte-plumber") {
+			message = i
+		}
+	}
+	if task < 0 || message < 0 || message > task {
+		out.notes = append(out.notes, fmt.Sprintf("message at %d, task at %d, want the message first", message, task))
+	}
+	return out
 }

@@ -28,6 +28,19 @@ func (c *Client) beginAIAsk(ctx context.Context) (*assistant.Service, context.Co
 	}, nil
 }
 
+// answerModelOff reports that the person switched AI off, as opposed to a
+// selected model that is not working.
+func (c *Client) answerModelOff() bool {
+	c.aiPolicyMu.RLock()
+	defer c.aiPolicyMu.RUnlock()
+	if c.localAI == nil {
+		return false
+	}
+	c.localAI.mu.RLock()
+	defer c.localAI.mu.RUnlock()
+	return !c.localAI.settings.Enabled && !c.localAI.needsRepair
+}
+
 func (c *Client) configureAIPolicy(ctx context.Context, settings LocalAISettings, credential ...string) error {
 	opCtx, done, err := c.beginOperation(ctx, noteOperationTimeout)
 	if err != nil {
